@@ -270,7 +270,8 @@ end
   that buffer and the reason; save it (`:w {file}`) or discard it (`:bdelete!`,
   or `:qa!` for all) and close again. If Neovim waits at a prompt ("Press
   ENTER"), answer it first. A Neovim that does not answer within 5 seconds does
-  not block closing; its unsaved changes stay in its swap files.
+  not block closing; its unsaved changes stay in its swap files. On macOS, quitting
+  from the Dock or logging out also saves first, but cannot keep the app open.
 - **Colors** of the whole app follow your colorscheme (`Normal`, `NormalFloat`,
   `Comment`, `WinSeparator`, `Title`, `Visual`, `Pmenu`, `PmenuSel`,
   `DiagnosticError`, `DiagnosticWarn`, `'background'`) and change with

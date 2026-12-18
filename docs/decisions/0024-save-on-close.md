@@ -44,5 +44,12 @@ expect their SQL files to survive closing the window (#37).
 - Closing takes as long as writing the files (format-on-save hooks included).
 - A plugin's hidden, unnamed, modified buffer blocks closing until discarded, the
   same as with `:qa`.
+- 2026-12-18: On macOS, the default Quit menu item (Cmd+Q, also the Dock and
+  logout) terminates the app without an `ExitRequested` (tao implements no
+  `applicationShouldTerminate:`), so nothing was saved (#92). The app menu's Quit
+  is now our own item that requests the exit. Exits that still bypass the request
+  (Dock, logout) save in `RunEvent::Exit` (`CloseGuard::last_save`, same timeout);
+  nothing can be asked there, so open transactions end with the process and what
+  cannot be saved stays in swap files.
 - The decision logic is pure Rust (`QuitOutcome::may_close`, `CloseGuard`) and Lua,
   tested against a real headless Neovim.

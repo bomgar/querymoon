@@ -1,6 +1,7 @@
 //! Closing the app without losing edits: a close or quit request first asks
 //! about open transactions (decision record 0027), then lets Neovim save its
-//! modified buffers and quit (decision record 0024).
+//! modified buffers and quit (decision record 0024). An exit that skipped the
+//! request (on macOS, Quit from the Dock or logging out) gets a last save.
 
 use querymoon_nvim::session::QuitOutcome;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -68,6 +69,33 @@ impl CloseGuard {
             Phase::Open
         };
         may_close
+    }
+
+    /// The app's final exit: if nothing saved yet (the exit skipped the close
+    /// request), runs `save` and returns its outcome. No question can be asked
+    /// at this point; what Neovim could not save stays in its swap files.
+    pub async fn last_save<F>(&self, save: F) -> Option<QuitOutcome>
+    where
+        F: Future<Output = QuitOutcome>,
+    {
+        {
+            let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
+            if *phase == Phase::Closing {
+                return None;
+            }
+            *phase = Phase::Closing;
+        }
+        tracing::warn!("exiting without a close request; saving first");
+        let outcome = save.await;
+        if matches!(outcome, QuitOutcome::NotRunning | QuitOutcome::Quit(_)) {
+            tracing::info!("exiting: {}", outcome.describe());
+        } else {
+            tracing::warn!(
+                "exiting: {}; unsaved changes remain in Neovim's swap files",
+                outcome.describe()
+            );
+        }
+        Some(outcome)
     }
 
     /// Handles a close or exit request: returns true if it may proceed now.
@@ -217,6 +245,42 @@ mod tests {
             || {},
             || {}
         ));
+    }
+
+    #[tokio::test]
+    async fn an_exit_without_a_close_request_saves_once() {
+        let guard = CloseGuard::default();
+        let saved = guard.last_save(async { QuitOutcome::NotRunning }).await;
+        assert_eq!(saved, Some(QuitOutcome::NotRunning));
+        assert_eq!(guard.last_save(async { panic!("saved twice") }).await, None);
+        assert_eq!(guard.request(false), CloseStep::Allow);
+    }
+
+    #[tokio::test]
+    async fn an_exit_while_saving_or_after_a_refusal_saves_again() {
+        let guard = CloseGuard::default();
+        assert_eq!(guard.request(false), CloseStep::Save);
+        assert_eq!(
+            guard.last_save(async { unsaved() }).await,
+            Some(unsaved()),
+            "saving"
+        );
+        let guard = CloseGuard::default();
+        assert_eq!(guard.request(false), CloseStep::Save);
+        assert!(!guard.finish(&unsaved()));
+        assert_eq!(
+            guard.last_save(async { QuitOutcome::Prompt }).await,
+            Some(QuitOutcome::Prompt),
+            "refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_exit_after_saving_does_not_save_again() {
+        let guard = CloseGuard::default();
+        assert_eq!(guard.request(false), CloseStep::Save);
+        assert!(guard.finish(&QuitOutcome::NotRunning));
+        assert_eq!(guard.last_save(async { panic!("saved again") }).await, None);
     }
 
     #[test]

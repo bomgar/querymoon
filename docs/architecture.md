@@ -70,14 +70,17 @@ See [ADR 0035](decisions/0035-typescript-types-from-rust.md).
 ## Closing
 
 A window close (`CloseRequested`) or app exit request (`ExitRequested`, e.g.
-Cmd+Q) is prevented first (`closing.rs`). The app runs `querymoon/save.lua` over
+Cmd+Q) is prevented first (`closing.rs`). On macOS, the app menu's Quit is our own
+item that requests the exit (the default one terminates the app without a
+request). The app runs `querymoon/save.lua` over
 RPC: it writes every loaded, modified buffer of type `""`/`acwrite`, then
 `:qall`, so no swap files remain, and the app exits. If a buffer cannot be written
 (no name, read-only, write error, failing write hook), Neovim keeps running, shows
 the first such buffer and an error, and the app stays open. Neovim at a prompt
 also keeps the app open; a Neovim that does not answer within 5 s is killed and
-the app closes (logged). Restarting the editor saves the same way first. See
-decision 0024.
+the app closes (logged). Restarting the editor saves the same way first. An exit
+without a request (macOS: Quit from the Dock, logging out) saves in `RunEvent::Exit`
+before the process ends, without asking anything. See decision 0024.
 
 ## Editor rendering
 

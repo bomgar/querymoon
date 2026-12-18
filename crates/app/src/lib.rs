@@ -87,7 +87,11 @@ pub fn run() {
     );
     let window_closer = closer.clone();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Linux has no default menu (bar); keep it that way.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu);
+    builder
         .manage(workspace)
         .manage(Arc::clone(&editor))
         .manage(icon_fonts)
@@ -109,6 +113,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(handlers())
+        .on_menu_event(|handle, event| on_menu_event(handle, &event))
         .on_window_event(move |window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && !request_close(window.app_handle(), &window_closer)
@@ -154,19 +159,65 @@ fn on_run_event(
     runtime_path: Option<&std::path::Path>,
 ) {
     match event {
-        // E.g. Cmd+Q on macOS; also our own exit after saving (then allowed).
+        // Our Quit menu item (Cmd+Q on macOS); also our own exit after saving
+        // (then allowed).
         RunEvent::ExitRequested { api, .. } => {
             if !request_close(handle, closer) {
                 api.prevent_exit();
             }
         }
+        // Also reached without a request: on macOS, Quit from the Dock or
+        // logging out terminates the app directly.
         RunEvent::Exit => {
+            let (guard, editor, _) = closer;
+            tauri::async_runtime::block_on(guard.last_save(editor.save_and_quit()));
             if let Some(path) = runtime_path {
                 // The process exits without dropping managed state.
                 let _ = std::fs::remove_dir_all(path);
             }
         }
         _ => {}
+    }
+}
+
+/// Menu id of our own Quit item.
+const QUIT_MENU_ID: &str = "querymoon-quit";
+
+/// The macOS app menu: Tauri's default, except that Quit is our own item. The
+/// default one terminates the app directly (no exit request, so nothing would
+/// be saved); ours requests the exit like closing the window.
+#[cfg(target_os = "macos")]
+fn app_menu(handle: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::MenuItem;
+    let menu = tauri::menu::Menu::default(handle)?;
+    let Some(app) = menu
+        .items()?
+        .into_iter()
+        .find_map(|item| item.as_submenu().cloned())
+    else {
+        tracing::warn!("no app menu; Quit does not save first");
+        return Ok(menu);
+    };
+    let quit = app.items()?.iter().position(|item| {
+        item.as_predefined_menuitem()
+            .and_then(|p| p.text().ok())
+            .is_some_and(|text| text.starts_with("Quit"))
+    });
+    let Some(position) = quit else {
+        tracing::warn!("no Quit item in the app menu; Quit does not save first");
+        return Ok(menu);
+    };
+    let text = format!("Quit {}", handle.package_info().name);
+    let item = MenuItem::with_id(handle, QUIT_MENU_ID, text, true, Some("CmdOrCtrl+Q"))?;
+    app.remove_at(position)?;
+    app.insert(&item, position)?;
+    Ok(menu)
+}
+
+/// Our Quit item requests the exit (which saves first, see `request_close`).
+fn on_menu_event(handle: &AppHandle, event: &tauri::menu::MenuEvent) {
+    if event.id() == QUIT_MENU_ID {
+        handle.exit(0);
     }
 }
 
