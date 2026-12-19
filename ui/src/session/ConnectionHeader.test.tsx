@@ -16,10 +16,11 @@ describe("ConnectionHeader", () => {
 
   it("keeps its strip while the session state of a connection loads", async () => {
     const fake = fakeSessionBackend();
-    render(<ConnectionHeader connectionId="pg" backend={fake.backend} />);
-    expect(screen.getByText("No connection")).toHaveClass("connection-header");
-    await toolbar();
+    const { container } = render(<ConnectionHeader connectionId="pg" backend={fake.backend} />);
+    const strip = container.querySelector(".connection-header");
+    expect(strip).toBeEmptyDOMElement();
     expect(screen.queryByText("No connection")).toBeNull();
+    await toolbar();
   });
 
   it("shows the connection with auto-commit on and nothing to end", async () => {

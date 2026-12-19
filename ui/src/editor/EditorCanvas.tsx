@@ -83,7 +83,6 @@ function themeColors(element: Element): ThemeColors {
 
 const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
-/** Builds error handlers that prefix what failed. */
 /**
  * The default error handler. A module constant: the canvas setup depends on it,
  * and a new function per render would tear the canvas down and attach again on
@@ -91,6 +90,7 @@ const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform
  */
 const logError = (message: string) => console.error(message);
 
+/** Builds error handlers that prefix what failed. */
 const reporter = (onError: (message: string) => void) => (what: string) => (err: unknown) =>
   onError(`${what}: ${describeError(err)}`);
 

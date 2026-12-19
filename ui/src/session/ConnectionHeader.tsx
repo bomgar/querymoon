@@ -63,8 +63,12 @@ export function ConnectionHeader({
   const [state, apply] = useSessionState(connectionId, backend);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!connectionId || !state) {
+  if (!connectionId) {
     return <div className="connection-header connection-header--none">No connection</div>;
+  }
+  if (!state) {
+    // Its state is loading (or could not be read): an empty strip of the same height.
+    return <div className="connection-header connection-header--loading" />;
   }
   const act = (action: () => Promise<SessionState>) => {
     setBusy(true);
