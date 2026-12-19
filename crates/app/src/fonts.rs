@@ -143,10 +143,21 @@ pub fn detect_icon_fallbacks() -> Vec<String> {
 }
 
 /// Detects the fallbacks once (in the background) and caches them.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct IconFonts(tokio::sync::OnceCell<Vec<String>>);
 
 impl IconFonts {
+    /// Fallbacks that are already known (no detection).
+    #[must_use]
+    pub fn known(fallbacks: Vec<String>) -> Self {
+        Self(tokio::sync::OnceCell::new_with(Some(fallbacks)))
+    }
+
+    /// Whether a font with Nerd Font icons is installed (detecting first if needed).
+    pub async fn nerd_font(&self) -> bool {
+        !self.get_or_detect(detect_icon_fallbacks).await.is_empty()
+    }
+
     /// The cached fallbacks, running `detect` on a blocking thread the first time.
     pub async fn get_or_detect<F>(&self, detect: F) -> Vec<String>
     where
@@ -269,6 +280,16 @@ mod tests {
         let second = fonts.get_or_detect(|| vec!["other".into()]).await;
         assert_eq!(first, ["X Nerd Font Mono"]);
         assert_eq!(second, first);
+    }
+
+    #[tokio::test]
+    async fn known_fallbacks_tell_whether_a_nerd_font_is_installed() {
+        assert!(
+            IconFonts::known(vec!["X Nerd Font Mono".into()])
+                .nerd_font()
+                .await
+        );
+        assert!(!IconFonts::known(Vec::new()).nerd_font().await);
     }
 
     #[tokio::test]

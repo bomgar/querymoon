@@ -80,6 +80,8 @@ pub struct PluginSetup {
     pub socket: PathBuf,
     /// Buffer-local mappings in SQL buffers: (plugin action, keys).
     pub keymaps: Vec<(String, String)>,
+    /// Installed icon fonts: with a Nerd Font, the run signs use its icons.
+    pub icon_fonts: Arc<crate::fonts::IconFonts>,
 }
 
 /// The buffer currently shown in Neovim, as far as the app cares.
@@ -208,7 +210,12 @@ pub async fn launch(input: LaunchInput, handler: RedrawHandler) -> (EditorStatus
     };
     if let Some(plugin) = &input.plugin
         && let Err(err) = session
-            .attach_plugin(&plugin.socket, &input.working_dir, &plugin.keymaps)
+            .attach_plugin(
+                &plugin.socket,
+                &input.working_dir,
+                &plugin.keymaps,
+                plugin.icon_fonts.nerd_font().await,
+            )
             .await
     {
         // The editor still works; only SQL language features are missing.
@@ -1345,6 +1352,7 @@ mod tests {
             runtime: runtime.runtime(),
             socket: runtime.socket(),
             keymaps: crate::config::Keymaps::default().enabled(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
         });
         editor.configure(launch_input, Arc::new(|_| {}));
         editor.start().await.unwrap();
@@ -1437,6 +1445,17 @@ mod tests {
             })
             .collect();
         assert_eq!(statements, [1, 1, 2, 2]);
+        // Both statements of the file run show as done in the sign column.
+        wait_for("the run signs", async || {
+            let signs = lua("local s = {} \
+                 for _, sign in ipairs(require('querymoon.signs')._signs(0)) do \
+                   table.insert(s, sign[1] .. ':' .. sign[4]) \
+                 end \
+                 return table.concat(s, ' ')")
+            .await;
+            (signs.as_str() == Some("0:ok 1:ok")).then_some(())
+        })
+        .await;
 
         // Live check while typing, without running: an unknown column is a warning.
         let runs_before = finished_runs(&events.lock().unwrap());
@@ -1660,6 +1679,7 @@ mod tests {
             runtime: runtime.runtime(),
             socket: runtime.socket(),
             keymaps: Vec::new(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
         });
         editor.configure(launch_input, Arc::new(|_| {}));
         let buffers: Arc<Mutex<Vec<ActiveBuffer>>> = Arc::default();
@@ -1757,6 +1777,7 @@ mod tests {
             runtime: runtime.runtime(),
             socket: runtime.socket(),
             keymaps: crate::config::Keymaps::default().enabled(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
         });
         editor.configure(launch_input, Arc::new(|_| {}));
         editor.start().await.unwrap();
@@ -2104,6 +2125,7 @@ mod tests {
             runtime: runtime.runtime(),
             socket: runtime.socket(),
             keymaps: Vec::new(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
         });
         let editor = Arc::new(Editor::default());
         editor.configure(launch_input, Arc::new(|_| {}));
