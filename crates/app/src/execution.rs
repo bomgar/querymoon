@@ -847,7 +847,11 @@ impl Execution {
             Err(err) => return reject(format!("Cannot connect to {connection_id}: {err}")),
         };
         // Open the execution connection first, so cancelling can reach it at once.
-        if let Err(err) = session.prepare_execution().await {
+        let prepared = session.prepare_execution().await;
+        if self.typed_rollback_of_lost(&request, &session).await {
+            return self.roll_back_lost(&request, &session, &progress).await;
+        }
+        if let Err(err) = prepared {
             // A transaction lost with the connection is gone: show it.
             self.refresh_transaction(&request.connection, &session)
                 .await;

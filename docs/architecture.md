@@ -186,7 +186,8 @@ transaction is guarded by a savepoint, so closing it early does not fail the
 transaction. When the execution connection is lost while a transaction was open
 on it (as last known; `driver/watch.rs`), the state becomes `lost` wherever the
 loss is noticed, and stays until rolled back: commit, statements and edits are
-refused with `LOST_TRANSACTION` instead of reconnecting silently.
+refused with `LOST_TRANSACTION` instead of reconnecting silently. A run of a
+lone plain `ROLLBACK` (`split::plain_rollback`) then acts as Rollback.
 Commit/rollback come from the header (`transaction_end`) or Neovim
 (`querymoon.commit`, `querymoon.rollback`, `querymoon.toggleAutoCommit` LSP
 commands; `Executor::transaction`). Actions that end a session ask first

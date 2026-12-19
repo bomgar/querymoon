@@ -481,6 +481,44 @@ pub fn read_only(sql: &str, dialect: Dialect) -> bool {
     }
 }
 
+/// Whether a statement only ends the open transaction by rolling it back:
+/// `ROLLBACK`, with the dialect's optional noise word (`WORK` or `TRANSACTION`
+/// on PostgreSQL, `WORK` on MySQL/MariaDB, `TRANSACTION` on SQLite), or
+/// PostgreSQL's `ABORT` (likewise). Case, comments and trailing `;` do not
+/// matter. Anything more is not: `ROLLBACK TO SAVEPOINT` keeps the transaction,
+/// `ROLLBACK PREPARED` ends another one, `AND CHAIN` opens a new one, and a
+/// second statement does more.
+#[must_use]
+pub fn plain_rollback(sql: &str, dialect: Dialect) -> bool {
+    let tokens = significant(sql, dialect);
+    let end = tokens
+        .iter()
+        .rposition(|t| *t != Sig::Semicolon)
+        .map_or(0, |last| last + 1);
+    let words: Option<Vec<&str>> = tokens[..end]
+        .iter()
+        .map(|t| match t {
+            Sig::Word(w) => Some(w.as_str()),
+            _ => None,
+        })
+        .collect();
+    let Some(words) = words else {
+        return false;
+    };
+    let noise = |word: &str| match dialect {
+        Dialect::Postgres => matches!(word, "WORK" | "TRANSACTION"),
+        Dialect::Mysql => word == "WORK",
+        Dialect::Sqlite => word == "TRANSACTION",
+    };
+    match words.as_slice() {
+        ["ROLLBACK"] => true,
+        ["ABORT"] => dialect == Dialect::Postgres,
+        ["ROLLBACK", word] => noise(word),
+        ["ABORT", word] => dialect == Dialect::Postgres && noise(word),
+        _ => false,
+    }
+}
+
 #[allow(clippy::naive_bytecount)] // Statements are short; not worth a dependency.
 fn line_of(sql: &str, offset: usize) -> usize {
     sql.as_bytes()[..offset.min(sql.len())]
@@ -865,5 +903,65 @@ mod tests {
         ] {
             assert!(!lite(sql), "{sql}");
         }
+    }
+
+    #[test]
+    fn plain_rollback_only_ends_the_transaction() {
+        use Dialect::{Mysql, Postgres, Sqlite};
+        for dialect in [Postgres, Mysql, Sqlite] {
+            for sql in [
+                "ROLLBACK",
+                "rollback",
+                "  Rollback ;",
+                "rollback;;",
+                "-- undo\nrollback /* all */ ;",
+            ] {
+                assert!(plain_rollback(sql, dialect), "{sql} ({dialect:?})");
+            }
+            for sql in [
+                "",
+                ";",
+                "commit",
+                "rollback to savepoint s",
+                "rollback to s",
+                "rollback; select 1",
+                "select 1; rollback",
+                "rollback; rollback",
+                "rollback 'x'",
+                "rollback work work",
+                "release savepoint s",
+                "begin",
+            ] {
+                assert!(!plain_rollback(sql, dialect), "{sql} ({dialect:?})");
+            }
+        }
+        for sql in [
+            "rollback work",
+            "ROLLBACK TRANSACTION;",
+            "abort",
+            "Abort Work",
+            "abort transaction;",
+        ] {
+            assert!(plain_rollback(sql, Postgres), "{sql}");
+        }
+        for sql in [
+            "rollback prepared 'tx'",
+            "rollback and chain",
+            "rollback and no chain",
+            "abort and chain",
+        ] {
+            assert!(!plain_rollback(sql, Postgres), "{sql}");
+        }
+        assert!(plain_rollback("ROLLBACK WORK", Mysql));
+        assert!(!plain_rollback("rollback transaction", Mysql));
+        assert!(!plain_rollback("abort", Mysql));
+        assert!(!plain_rollback("rollback work release", Mysql));
+        assert!(plain_rollback("rollback transaction", Sqlite));
+        assert!(!plain_rollback("rollback work", Sqlite));
+        assert!(!plain_rollback("abort", Sqlite));
+        assert!(!plain_rollback(
+            "rollback transaction to savepoint s",
+            Sqlite
+        ));
     }
 }

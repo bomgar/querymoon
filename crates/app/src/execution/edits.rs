@@ -527,7 +527,7 @@ pub(super) mod tests {
         })
     }
 
-    fn mysql(var: &str) -> Option<ConnectTarget> {
+    pub(in crate::execution) fn mysql(var: &str) -> Option<ConnectTarget> {
         let url = std::env::var(var).ok()?;
         let (user, password, host, port, _) = parts(url.trim_end_matches('/'));
         Some(ConnectTarget::Mysql {
@@ -545,7 +545,7 @@ pub(super) mod tests {
 
     pub(in crate::execution) struct Fixture {
         pub(in crate::execution) execution: Execution,
-        events: Arc<Mutex<Vec<QueryEvent>>>,
+        pub(in crate::execution) events: Arc<Mutex<Vec<QueryEvent>>>,
     }
 
     pub(in crate::execution) fn fixture(target: ConnectTarget) -> Fixture {

@@ -80,7 +80,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   Rollback buttons; the same from Neovim (commands and keymaps). With
   auto-commit off a run opens a transaction that stays open until Commit or
   Rollback. The state comes from the database; a transaction lost with its
-  connection shows as lost (until rolled back), never as committed.
+  connection shows as lost (until rolled back, also by running a lone
+  `ROLLBACK`), never as committed.
   Disconnecting, saving or deleting the connection, or quitting with an open
   transaction asks to commit, roll back or cancel.
 

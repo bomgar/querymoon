@@ -66,6 +66,11 @@ an open transaction back without a word (#16).
   the server was lost; the server rolled back the open transaction. Roll it
   back to continue." (`LOST_TRANSACTION`), runs and edits are refused with the
   same message, and Rollback only clears it (the next run reconnects).
+  2026-12-19: a run of a single plain `ROLLBACK` (`ROLLBACK [WORK |
+  TRANSACTION]`, PostgreSQL also `ABORT`; case, comments and a trailing `;`
+  do not matter) clears it the same way and is reported as a statement that
+  ran; nothing is sent to the dead connection. `ROLLBACK TO SAVEPOINT`, other
+  forms (`AND CHAIN`, `PREPARED`) and runs with more statements stay refused.
   Rejected: reporting the loss once and going on, since every path that
   happens to notice it first (e.g. the state refresh after a run) would have
   to tell the user. PostgreSQL and MySQL/MariaDB alike; SQLite cannot lose its
