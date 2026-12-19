@@ -2403,6 +2403,25 @@ mod tests {
         assert_eq!(message, "db: saved 2 rows of people");
         // `names` orders by id: the empty blob first.
         assert_eq!(names(&f).await, [Some("bobby".into()), Some("anna".into())]);
+        // A key too long for the grid was cut: its row cannot be identified.
+        run_ok(&f, &["insert into people values (zeroblob(6000), 'cy', 1)"]).await;
+        let run = run_ok(&f, &["select id, name, age from people where name = 'cy'"]).await;
+        let session = f.execution.sessions.session(&id("db")).await.unwrap();
+        let Outcome::Rows { page, .. } = session
+            .execute("select id from people where name = 'cy'", 10)
+            .await
+            .unwrap()
+        else {
+            panic!("no rows")
+        };
+        let key = page.rows[0][0].clone();
+        let edit = change(0, [key.as_deref(), Some("cy"), Some("1")], 1, Some("x"));
+        let err = f
+            .execution
+            .preview_edits(run, 0, &[edit])
+            .await
+            .unwrap_err();
+        assert!(err.contains("its key id is cut"), "{err}");
     }
 
     #[tokio::test]

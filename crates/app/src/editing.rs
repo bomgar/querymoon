@@ -6,7 +6,7 @@
 //! and by the loaded values of the edited columns, so a row changed by someone
 //! else since it was loaded matches nothing (a conflict).
 
-use querymoon_db::driver::{Cell, Column, ColumnKind, MAX_CELL_CHARS, SourceColumn};
+use querymoon_db::driver::{Cell, CellValues, Column, ColumnKind, SourceColumn};
 use querymoon_db::split::Dialect;
 use querymoon_lsp::reserved::is_reserved;
 use serde::{Deserialize, Serialize};
@@ -238,11 +238,10 @@ pub fn reads_rows_once(sql: &str, dialect: Dialect) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a value was cut for the grid (see [`MAX_CELL_CHARS`]).
+/// Whether a value was cut for the grid (see [`CellValues::is_clipped`]).
 #[must_use]
 pub fn clipped(cell: &Cell) -> bool {
-    cell.as_deref()
-        .is_some_and(|text| text.ends_with('…') && text.chars().count() == MAX_CELL_CHARS + 1)
+    cell.as_deref().is_some_and(CellValues::is_clipped)
 }
 
 /// A plain number that can be written as a SQL literal as it is:
@@ -518,6 +517,7 @@ impl EditTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use querymoon_db::driver::MAX_CELL_CHARS;
 
     #[allow(clippy::unnecessary_wraps)] // Sources are optional where they are used.
     fn source(table: &str, column: &str) -> Option<SourceColumn> {
@@ -786,7 +786,8 @@ mod tests {
 
     #[test]
     fn binary_keys_that_are_no_bytes_are_refused() {
-        let long = format!("\\x{}…", "0".repeat(MAX_CELL_CHARS - 2));
+        // As the drivers cut a binary value.
+        let long = CellValues::Clipped.hex(&[0u8; MAX_CELL_CHARS / 2 + 1]);
         assert!(clipped(&Some(long.clone())));
         for dialect in [Dialect::Sqlite, Dialect::Mysql, Dialect::Postgres] {
             let t = blob_keyed(dialect);
