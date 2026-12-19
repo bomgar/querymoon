@@ -163,6 +163,18 @@ impl Execution {
         connection: &ConnectionId,
         end: TransactionEnd,
     ) -> Result<SessionState, String> {
+        // A commit or rollback that was sent finishes and updates the header,
+        // also when the request is dropped.
+        let connection = connection.clone();
+        self.to_completion(move |me| async move { me.end_transaction_now(&connection, end).await })
+            .await
+    }
+
+    async fn end_transaction_now(
+        &self,
+        connection: &ConnectionId,
+        end: TransactionEnd,
+    ) -> Result<SessionState, String> {
         if self.flags(connection).transaction == TransactionState::Idle {
             return Ok(self.session_state(connection));
         }

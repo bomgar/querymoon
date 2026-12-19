@@ -328,6 +328,9 @@ pub struct Execution {
     session_events: SessionSink,
     /// Edits shown in Neovim, waiting to be applied or aborted (one at a time).
     pending_edits: Mutex<Option<edits::PendingEdits>>,
+    /// The `Arc` this lives in (see [`Execution::shared`]), for work that runs
+    /// in its own task.
+    me: std::sync::Weak<Execution>,
 }
 
 /// A table or view to show in the connection tree.
@@ -436,7 +439,35 @@ impl Execution {
             transactions: Mutex::default(),
             session_events: Arc::new(|_| {}),
             pending_edits: Mutex::default(),
+            me: std::sync::Weak::new(),
         }
+    }
+
+    /// Puts the execution in the `Arc` it is used from; commit, rollback and
+    /// applying edits run in tasks of their own that hold it.
+    #[must_use]
+    pub fn shared(self) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            ..self
+        })
+    }
+
+    /// Runs `work` in a task of its own, so it finishes even when the caller is
+    /// dropped (the language server aborts its requests on exit): a commit or
+    /// an apply must not be cut off after it started.
+    async fn to_completion<T, F>(&self, work: impl FnOnce(Arc<Self>) -> F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, String>> + Send + 'static,
+    {
+        let me = self
+            .me
+            .upgrade()
+            .expect("an Execution is created with `shared`");
+        tokio::spawn(work(me))
+            .await
+            .map_err(|err| format!("stopped unexpectedly: {err}"))?
     }
 
     /// Keeps a run's statements; the buffer's previous run is forgotten.
@@ -1154,18 +1185,17 @@ mod tests {
         let record = Arc::clone(&events);
         let states: Arc<Mutex<Vec<SessionState>>> = Arc::default();
         let record_state = Arc::clone(&states);
-        let execution = Arc::new(
-            Execution::new(
-                Arc::new(SqliteSessions {
-                    path,
-                    session: tokio::sync::OnceCell::new(),
-                }),
-                Arc::new(move |e| record.lock().unwrap().push(e)),
-                page_size,
-                idle_timeout,
-            )
-            .with_session_events(Arc::new(move |s| record_state.lock().unwrap().push(s))),
-        );
+        let execution = Execution::new(
+            Arc::new(SqliteSessions {
+                path,
+                session: tokio::sync::OnceCell::new(),
+            }),
+            Arc::new(move |e| record.lock().unwrap().push(e)),
+            page_size,
+            idle_timeout,
+        )
+        .with_session_events(Arc::new(move |s| record_state.lock().unwrap().push(s)))
+        .shared();
         Fixture {
             dir,
             execution,
@@ -2585,26 +2615,61 @@ mod tests {
         assert!(err.contains("a query is running on db"), "{err}");
     }
 
-    /// Polls `future` until it has marked `connection` busy and is still waiting,
-    /// then drops it, as the language server does with requests on exit. False
-    /// when it finished first.
-    async fn drop_mid_flight(
-        running: &RunningMap,
-        connection: &ConnectionId,
-        future: impl Future,
-    ) -> bool {
+    /// Polls `future` until `ready` says the work it started got where the test
+    /// wants it, then drops it, as the language server does with requests on exit.
+    async fn drop_when(future: impl Future, ready: impl Fn() -> bool) {
         let mut future = std::pin::pin!(future);
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let poll =
                 std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await;
-            if poll.is_ready() {
-                return false;
+            assert!(poll.is_pending(), "finished before it could be dropped");
+            if ready() {
+                return;
             }
-            if lock(running).contains_key(connection) {
-                return true;
-            }
-            tokio::task::yield_now().await;
+            assert!(Instant::now() < deadline, "never got there");
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    /// Waits until `done` holds.
+    async fn eventually(done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "never happened");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// A connection of the test's own to the fixture's database, failing at
+    /// once when it is locked.
+    fn probe(f: &Fixture) -> rusqlite::Connection {
+        let probe = rusqlite::Connection::open(f.dir.path().join("x.db")).unwrap();
+        probe.busy_timeout(Duration::ZERO).unwrap();
+        probe
+    }
+
+    /// A commit waits for its lock: it holds SQLite's pending lock meanwhile,
+    /// which keeps new readers out.
+    fn commit_waits(probe: &rusqlite::Connection) -> bool {
+        match probe.query_row("select count(*) from n", [], |r| r.get::<_, i64>(0)) {
+            Ok(_) => false,
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::DatabaseBusy =>
+            {
+                true
+            }
+            Err(err) => panic!("{err}"),
+        }
+    }
+
+    fn column(probe: &rusqlite::Connection, sql: &str) -> Vec<Option<String>> {
+        let mut statement = probe.prepare(sql).unwrap();
+        statement
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
     }
 
     /// The connection takes runs, commits and rollbacks again.
@@ -2655,9 +2720,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dropped_commit_or_rollback_leaves_the_connection_usable() {
+    async fn a_dropped_commit_or_rollback_still_ends_the_transaction() {
         let f = fixture(10);
         let db = id("db");
+        let probe = probe(&f);
         f.execution.set_auto_commit(&db, false);
         run_ok(&f, &["delete from n where v > 20"]).await;
         // A reader keeps the commit waiting for its lock.
@@ -2666,34 +2732,39 @@ mod tests {
         reader
             .query_row("select count(*) from n", [], |r| r.get::<_, i64>(0))
             .unwrap();
+        assert!(!commit_waits(&probe));
         let commit = f.execution.end_transaction(&db, TransactionEnd::Commit);
-        assert!(drop_mid_flight(&f.execution.running, &db, commit).await);
+        drop_when(commit, || commit_waits(&probe)).await;
         reader.execute_batch("commit").unwrap();
+        // The commit went through, and the header was told.
+        eventually(|| transaction(&f) == TransactionState::Idle).await;
+        assert!(!lock(&f.execution.running).contains_key(&db));
+        assert_eq!(
+            column(&probe, "select cast(count(*) as text) from n"),
+            [Some("20".into())]
+        );
         usable(&f).await;
-        // A rollback cannot be held up by a lock: drop it while it waits for
-        // its first step.
+        // A rollback dropped at once still rolls back.
         f.execution.set_auto_commit(&db, false);
-        let mut dropped = false;
-        for _ in 0..20 {
-            run_ok(&f, &["delete from n where v = 1"]).await;
-            let rollback = f.execution.end_transaction(&db, TransactionEnd::Rollback);
-            if drop_mid_flight(&f.execution.running, &db, rollback).await {
-                dropped = true;
-                break;
-            }
-        }
-        assert!(
-            dropped,
-            "every rollback finished before it could be dropped"
+        run_ok(&f, &["delete from n where v = 1"]).await;
+        assert_eq!(transaction(&f), TransactionState::Active);
+        let rollback = f.execution.end_transaction(&db, TransactionEnd::Rollback);
+        drop_when(rollback, || true).await;
+        eventually(|| transaction(&f) == TransactionState::Idle).await;
+        assert!(!lock(&f.execution.running).contains_key(&db));
+        assert_eq!(
+            column(&probe, "select cast(min(v) as text) from n"),
+            [Some("1".into())]
         );
         f.execution.set_auto_commit(&db, true);
         usable(&f).await;
     }
 
     #[tokio::test]
-    async fn a_dropped_apply_tells_the_panel_and_leaves_the_connection_usable() {
+    async fn a_dropped_apply_still_finishes_and_tells_the_panel() {
         let f = fixture(10);
         let db = id("db");
+        let probe = probe(&f);
         let run = people(&f).await;
         let edits = [change(
             0,
@@ -2702,28 +2773,39 @@ mod tests {
             Some("anna"),
         )];
         let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
-        // A writer keeps the update waiting for its lock.
-        let writer = rusqlite::Connection::open(f.dir.path().join("x.db")).unwrap();
-        writer.execute_batch("begin immediate").unwrap();
+        // A reader keeps the apply's commit waiting for its lock, after its
+        // transaction began and the row was updated.
+        let reader = rusqlite::Connection::open(f.dir.path().join("x.db")).unwrap();
+        reader.execute_batch("begin").unwrap();
+        reader
+            .query_row("select count(*) from people", [], |r| r.get::<_, i64>(0))
+            .unwrap();
         f.events.lock().unwrap().clear();
         let apply = f.execution.apply_edits(preview.id);
-        assert!(drop_mid_flight(&f.execution.running, &db, apply).await);
+        drop_when(apply, || commit_waits(&probe)).await;
+        reader.execute_batch("commit").unwrap();
+        let applied = QueryEvent::EditsApplied {
+            run_id: run,
+            index: 0,
+            message: "db: saved 1 row of people".into(),
+        };
+        eventually(|| f.events.lock().unwrap().contains(&applied)).await;
+        assert_eq!(*f.events.lock().unwrap(), [applied]);
+        assert!(!lock(&f.execution.running).contains_key(&db));
+        assert_eq!(transaction(&f), TransactionState::Idle);
         assert_eq!(
-            *f.events.lock().unwrap(),
-            [QueryEvent::EditsFailed {
-                run_id: run,
-                index: 0,
-                row: None,
-                message: edits::INTERRUPTED.to_owned(),
-            }]
+            column(&probe, "select name from people order by id"),
+            [Some("anna".into()), Some("bob".into())]
         );
-        writer.execute_batch("rollback").unwrap();
         usable(&f).await;
         // Applying works again too.
         let run = run_ok(&f, &["select id, name, age from people order by id"]).await;
         let edits = [change(1, [Some("2"), Some("bob"), None], 1, Some("bobby"))];
         let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
         f.execution.apply_edits(preview.id).await.unwrap();
-        assert_eq!(names(&f).await[1], Some("bobby".into()));
+        assert_eq!(
+            column(&probe, "select name from people order by id"),
+            [Some("anna".into()), Some("bobby".into())]
+        );
     }
 }

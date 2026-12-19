@@ -1319,12 +1319,13 @@ mod tests {
         ));
         let events: Arc<Mutex<Vec<QueryEvent>>> = Arc::default();
         let record = Arc::clone(&events);
-        let execution = Arc::new(Execution::new(
+        let execution = Execution::new(
             connections,
             Arc::new(move |e| record.lock().unwrap().push(e)),
             100,
             None,
-        ));
+        )
+        .shared();
         let runtime = crate::runtime_dir::RuntimeDir::create_in(home.path()).unwrap();
         let documents = querymoon_lsp::Documents::new(&wd);
         let _socket = querymoon_lsp::socket::LspSocket::bind(
