@@ -44,8 +44,7 @@ M.glyphs = {
 M.FRAME_MS = 100
 
 -- How long after a change of its signs a buffer's 'statuscolumn' is drawn
--- again: longer than a statuscolumn caches signs (snacks.nvim: 50 ms), shorter
--- than a spinner frame, so a spinning sign does not keep postponing it.
+-- again: longer than a statuscolumn caches signs (snacks.nvim: 50 ms).
 M.REFRESH_MS = 75
 
 local options = {
@@ -63,7 +62,7 @@ local state = {
   watched = {},
   frame = 1,
   timer = nil,
-  -- Per buffer: the latest pending statuscolumn refresh.
+  -- Per buffer: the pending statuscolumn refresh ({ again = changed since }).
   refresh = {},
 }
 
@@ -154,17 +153,27 @@ end
 --- Neovim redraws the lines whose signs change at once, but a statuscolumn
 --- that caches signs (e.g. snacks.nvim's) may answer from a cache filled just
 --- before the change, and nothing redraws those lines after the cache expires.
---- Changes within `REFRESH_MS` of each other share one refresh.
+--- A pending refresh is not postponed by later changes (updates may keep
+--- coming faster than `REFRESH_MS`); changes while it is pending get one more.
 local function refresh(buf)
-  local pending = (state.refresh[buf] or 0) + 1
+  local pending = state.refresh[buf]
+  if pending then
+    pending.again = true
+    return
+  end
+  pending = { again = false }
   state.refresh[buf] = pending
   vim.defer_fn(function()
     if state.refresh[buf] ~= pending then
-      return -- a later change has its own
+      return
     end
     state.refresh[buf] = nil
-    if vim.api.nvim_buf_is_valid(buf) then
-      pcall(vim.api.nvim__redraw, { buf = buf, statuscolumn = true })
+    if not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    pcall(vim.api.nvim__redraw, { buf = buf, statuscolumn = true })
+    if pending.again then
+      refresh(buf)
     end
   end, M.REFRESH_MS)
 end

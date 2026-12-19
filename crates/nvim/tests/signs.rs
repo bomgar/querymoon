@@ -347,4 +347,57 @@ async fn a_caching_statuscolumn_shows_the_current_signs() {
     ]});
     lua(&session, &redraw_then_update(second)).await;
     wait_for_drawn(&session, &json!(["-", "-", "-", "✓"])).await;
+
+    // Editing the statement drops its sign (the plugin notices on the next
+    // tick, after a redraw that cached the sign). Wait for the run's
+    // refreshes to be over first.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    lua(
+        &session,
+        "vim.api.nvim_buf_set_text(0, 3, 7, 3, 8, { '9' }) vim.cmd('redraw') return true",
+    )
+    .await;
+    wait_for_drawn(&session, &json!(["-", "-", "-", "-"])).await;
+
+    // Turning signs off clears them.
+    lua(&session, &redraw_then_update(run(3, ["ok", "ok", "ok"]))).await;
+    wait_for_drawn(&session, &json!(["✓", "✓", "-", "✓"])).await;
+    lua(
+        &session,
+        "vim.cmd('redraw!') require('querymoon').setup({ signs = false }) return true",
+    )
+    .await;
+    wait_for_drawn(&session, &json!(["-", "-", "-", "-"])).await;
+}
+
+#[tokio::test]
+async fn a_caching_statuscolumn_is_refreshed_while_updates_keep_coming() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let session = start(sandbox.path(), CACHING_STATUSCOLUMN, false).await;
+    // A script of short statements: an update every 20 ms for 1.5 s, each
+    // right after a redraw of another line (which fills the cache). The signs'
+    // lines are only drawn when they change, and by the plugin's refresh.
+    let params = run(1, ["ok", "ok", "ok"]).to_string();
+    lua(
+        &session,
+        &format!(
+            "local params, count = vim.json.decode({params:?}), 0 \
+             local timer = vim.uv.new_timer() \
+             timer:start(0, 20, vim.schedule_wrap(function() \
+               count = count + 1 \
+               if count > 75 then timer:stop() timer:close() return end \
+               vim.api.nvim__redraw({{ buf = 0, range = {{ 2, 3 }}, flush = true }}) \
+               require('querymoon.signs').update(0, params, 'utf-16') \
+             end)) return true"
+        ),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+    while drawn_signs(&session).await != json!(["✓", "✓", "-", "✓"]) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the signs were not drawn while updates kept coming"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
