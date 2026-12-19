@@ -390,6 +390,13 @@ impl PgSession {
     }
 
     pub async fn check(&self, sql: &str) -> Result<Option<Problem>, DbError> {
+        if let Some(refusal) = super::pg_exec::copy_refusal(sql) {
+            return Ok(Some(Problem {
+                message: refusal.message,
+                position: refusal.position,
+                severity: Severity::Error,
+            }));
+        }
         match self.client.prepare(sql).await {
             Ok(_) => Ok(None),
             Err(err) => classify(&err, sql),

@@ -1189,3 +1189,65 @@ async fn updates_never_run_on_a_replaced_connection() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn copy_with_the_client_stream_is_refused_and_keeps_the_transaction() {
+    use querymoon_db::driver::Severity;
+    let session = require_session!();
+    let table = format!("querymoon_copy_{}", std::process::id());
+    let file = format!("/tmp/{table}.csv");
+    session
+        .execute(&format!("create temp table {table} (x int)"), 10)
+        .await
+        .unwrap();
+    session.begin().await.unwrap();
+    session
+        .execute(&format!("insert into {table} values (1), (2)"), 10)
+        .await
+        .unwrap();
+    for sql in [
+        format!("copy {table} from stdin"),
+        format!("COPY {table} (x) FROM STDIN WITH (FORMAT csv, HEADER true)"),
+        format!("copy (select x from {table}) to stdout"),
+        format!("/* c */ Copy {table} To StdOut"),
+    ] {
+        let err = session.execute(&sql, 10).await.unwrap_err();
+        assert!(err.message.contains("not supported"), "{sql}: {err}");
+        let word = sql.to_ascii_lowercase().rfind("std").unwrap();
+        assert_eq!(err.position, Some(word), "{sql}");
+        // Live checks report it too, without asking the server.
+        let problem = session.check(&sql).await.unwrap().unwrap();
+        assert_eq!(problem.severity, Severity::Error, "{sql}");
+        assert_eq!(problem.position, Some(word), "{sql}");
+        // Nothing was sent: the connection and its transaction are intact.
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Active,
+            "{sql}"
+        );
+    }
+    // COPY to and from a file on the server keeps working.
+    let outcome = session
+        .execute(&format!("copy {table} to '{file}' with (format csv)"), 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            command: "COPY".into(),
+            rows_affected: Some(2),
+        }
+    );
+    session
+        .execute(&format!("copy {table} from '{file}' with (format csv)"), 10)
+        .await
+        .unwrap();
+    session.commit().await.unwrap();
+    let (_, page) = rows(
+        session
+            .execute(&format!("select count(*) from {table}"), 10)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(cells(&page.rows[0]), [Some("4")]);
+}

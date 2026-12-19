@@ -403,6 +403,67 @@ fn significant(sql: &str, dialect: Dialect) -> Vec<Sig> {
     tokens
 }
 
+/// Where a PostgreSQL `COPY ... FROM STDIN` or `COPY ... TO STDOUT` names its
+/// client-side stream: the byte range of the `STDIN` / `STDOUT` word, judged from
+/// the words outside strings, comments and parentheses (the column list, a
+/// `(query)` source, the options). Such a statement switches the connection into
+/// the copy sub-protocol, which the client cannot run; `COPY` to or from a server
+/// file or program is not affected. `None` for anything else.
+#[must_use]
+pub fn copy_stream(sql: &str, dialect: Dialect) -> Option<Range<usize>> {
+    if dialect != Dialect::Postgres {
+        return None;
+    }
+    let scanner = Scanner {
+        s: sql.as_bytes(),
+        dialect,
+    };
+    let mut first = true;
+    let mut depth = 0usize;
+    // The previous significant token was `FROM` / `TO` at the top level.
+    let mut after_direction = false;
+    let mut i = 0;
+    while i < sql.len() {
+        let (token, next) = scanner.token(i);
+        let i_was = i;
+        i = next;
+        let word = match token {
+            Token::Trivia => continue,
+            Token::Semicolon => return None,
+            Token::Word(range) => Some(range),
+            Token::Atom => {
+                match sql.as_bytes()[i_was] {
+                    b'(' if next == i_was + 1 => depth += 1,
+                    b')' if next == i_was + 1 => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                None
+            }
+        };
+        if std::mem::take(&mut first) {
+            if !word.is_some_and(|w| sql[w].eq_ignore_ascii_case("COPY")) {
+                return None;
+            }
+            continue;
+        }
+        let at_top = depth == 0;
+        match word {
+            Some(w) if at_top && after_direction => {
+                let name = &sql[w.clone()];
+                return (name.eq_ignore_ascii_case("STDIN") || name.eq_ignore_ascii_case("STDOUT"))
+                    .then_some(w);
+            }
+            Some(w) if at_top => {
+                let name = &sql[w];
+                after_direction =
+                    name.eq_ignore_ascii_case("FROM") || name.eq_ignore_ascii_case("TO");
+            }
+            _ => after_direction = false,
+        }
+    }
+    None
+}
+
 /// SQLite pragmas that take an argument in parentheses and only read.
 const READING_PRAGMAS: &[&str] = &[
     "TABLE_INFO",
@@ -810,6 +871,43 @@ mod tests {
         assert!(!pg("select 1"));
         assert!(!pg(""));
         assert!(!pg("-- only a comment"));
+    }
+
+    #[test]
+    fn recognises_copy_with_the_client_stream() {
+        fn word(sql: &str) -> Option<&str> {
+            copy_stream(sql, Dialect::Postgres).map(|r| &sql[r])
+        }
+        assert_eq!(word("copy t from stdin"), Some("stdin"));
+        assert_eq!(word("COPY t TO STDOUT"), Some("STDOUT"));
+        assert_eq!(
+            word("-- load\n Copy s.t (a, b) From StdIn With (format csv, header)"),
+            Some("StdIn")
+        );
+        assert_eq!(
+            word("copy (select a from t where b in (select 1)) to stdout with csv"),
+            Some("stdout")
+        );
+        assert_eq!(word("copy binary t from stdin"), Some("stdin"));
+        assert_eq!(word("copy t from /* x */ stdin"), Some("stdin"));
+        for sql in [
+            "copy t from '/tmp/t.csv'",
+            "copy t to '/tmp/stdout'",
+            "copy t to program 'gzip > /tmp/t.gz'",
+            "copy (select 'from stdin') to '/tmp/x'",
+            "copy (select stdin from t) to '/tmp/x'",
+            "copy t (\"to\") from '/tmp/x'",
+            "copy t from \"stdin\"",
+            "select * from stdin",
+            "-- copy t from stdin\nselect 1",
+            "copy t to '/x'; copy t from stdin",
+            "copy",
+            "",
+        ] {
+            assert_eq!(word(sql), None, "{sql}");
+        }
+        assert_eq!(copy_stream("copy t from stdin", Dialect::Sqlite), None);
+        assert_eq!(copy_stream("copy t from stdin", Dialect::Mysql), None);
     }
 
     #[test]
