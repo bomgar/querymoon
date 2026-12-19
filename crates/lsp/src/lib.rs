@@ -8,6 +8,7 @@ pub mod execute;
 pub mod intelligence;
 pub mod position;
 pub mod reserved;
+pub mod run_state;
 pub mod server;
 pub mod socket;
 

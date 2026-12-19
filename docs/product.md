@@ -73,6 +73,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   connection's `sql/` folder) says why and what to do instead.
 - Results belong to the buffer that ran them; large results are paged and load
   on scroll; cancel from Neovim or the panel.
+- Each statement of the latest run shows its state (queued, running, done,
+  failed, skipped) in the sign column until the file runs again or the
+  statement is edited; glyphs configurable, Nerd Font icons when installed.
 - Transactions per connection: a connection's buffers share one session, so they
   share one transaction. The connection header above the editor shows the
   current buffer's connection with an Auto-commit toggle (on by default, per

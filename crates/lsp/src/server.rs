@@ -13,6 +13,7 @@ use crate::execute::{
 use crate::intelligence;
 use crate::position::Encoding;
 use crate::position::offset_of;
+use crate::run_state::{RunStateNotification, RunTracker};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -329,6 +330,90 @@ async fn begin_progress(
     )
 }
 
+static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
+
+/// Tells the client the state of a run's statements, for its sign column.
+struct RunSigns<'a> {
+    shared: &'a Shared,
+    uri: &'a str,
+    run: u64,
+    planned_text: &'a str,
+    planned: &'a [PlannedStatement],
+    tracker: Mutex<RunTracker>,
+    /// The statements' ranges, worked out when the run is first reported.
+    ranges: Mutex<Option<Vec<Option<Range>>>>,
+}
+
+impl<'a> RunSigns<'a> {
+    fn new(
+        shared: &'a Shared,
+        uri: &'a str,
+        planned_text: &'a str,
+        planned: &'a [PlannedStatement],
+    ) -> Self {
+        Self {
+            shared,
+            uri,
+            run: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
+            planned_text,
+            planned,
+            tracker: Mutex::new(RunTracker::new(planned.len())),
+            ranges: Mutex::new(None),
+        }
+    }
+
+    async fn started(&self, index: usize) {
+        self.tracker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .started(index);
+        self.send().await;
+    }
+
+    async fn finished(&self, outcome: &RunOutcome) {
+        let reported = {
+            let mut tracker = self.tracker.lock().unwrap_or_else(PoisonError::into_inner);
+            tracker.finished(outcome);
+            tracker.reported(outcome)
+        };
+        if reported {
+            self.send().await;
+        }
+    }
+
+    async fn send(&self) {
+        let ranges = {
+            let mut ranges = self.ranges.lock().unwrap_or_else(PoisonError::into_inner);
+            ranges
+                .get_or_insert_with(|| {
+                    // The document may have been edited since the run was planned.
+                    let current = self
+                        .shared
+                        .context
+                        .documents
+                        .get(self.uri)
+                        .map_or_else(|| self.planned_text.to_owned(), |d| d.text);
+                    crate::run_state::ranges(
+                        self.planned,
+                        self.planned_text,
+                        &current,
+                        self.shared.encoding(),
+                    )
+                })
+                .clone()
+        };
+        let params = self
+            .tracker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .params(self.uri, self.run, &ranges);
+        self.shared
+            .client
+            .send_notification::<RunStateNotification>(params)
+            .await;
+    }
+}
+
 /// Runs SQL for a document: plans, hands the run to the executor, reports progress
 /// and publishes a diagnostic if a statement fails.
 async fn run(shared: Shared, args: RunArgs) {
@@ -378,6 +463,7 @@ async fn run(shared: Shared, args: RunArgs) {
     let progress =
         begin_progress(&client, negotiated.progress.load(Ordering::Relaxed), total).await;
     let (sink, mut started) = tokio::sync::mpsc::unbounded_channel();
+    let signs = RunSigns::new(&shared, &args.uri, &document.text, &planned);
     let request = RunRequest {
         uri: args.uri.clone(),
         path: document.path.clone(),
@@ -386,6 +472,7 @@ async fn run(shared: Shared, args: RunArgs) {
     };
     let report = async {
         while let Some(index) = started.recv().await {
+            signs.started(index).await;
             if let Some(progress) = &progress {
                 let percentage = u32::try_from(index * 100 / total.max(1)).unwrap_or(100);
                 progress
@@ -395,6 +482,7 @@ async fn run(shared: Shared, args: RunArgs) {
         }
     };
     let (outcome, ()) = tokio::join!(context.executor.run(request, sink), report);
+    signs.finished(&outcome).await;
     let summary = match outcome {
         RunOutcome::Completed => "done".to_owned(),
         RunOutcome::Failed {

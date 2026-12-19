@@ -173,6 +173,11 @@ connection's catalog, its open result and a remembered check failure.
 5. Progress is reported with `$/progress`; failures become diagnostics on the
    failed statement and are shown in the panel. Cancel is repeated until the run
    stops.
+6. Each statement's state goes to Neovim as the custom `querymoon/runState`
+   notification (`lsp/src/run_state.rs`, from the progress and the outcome;
+   first sent when a statement starts). The plugin's `signs.lua` shows it as
+   extmark signs and drops a statement's sign when its text is edited
+   (decision record 0033).
 
 ## Transactions
 

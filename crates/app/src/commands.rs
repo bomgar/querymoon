@@ -140,7 +140,7 @@ pub async fn editor_restart(editor: tauri::State<'_, Arc<Editor>>) -> Result<(),
 /// Never; async commands with `State` must return a `Result`.
 #[tauri::command]
 pub async fn editor_font_fallbacks(
-    fonts: tauri::State<'_, IconFonts>,
+    fonts: tauri::State<'_, Arc<IconFonts>>,
 ) -> Result<Vec<String>, String> {
     Ok(fonts
         .get_or_detect(crate::fonts::detect_icon_fallbacks)

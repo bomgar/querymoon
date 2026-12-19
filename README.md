@@ -406,6 +406,25 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   run again.
 - **Progress** is reported through LSP progress (e.g. `vim.lsp.status()` in your
   statusline); the panel's toolbar has a Cancel button.
+- **Signs:** each statement of the latest run shows its state in the sign
+  column, on its first line: queued, running (a spinner), done, failed, or
+  skipped (cancelled, or not reached after a failure). They stay until the
+  file runs again; editing a statement removes its sign. With a Nerd Font
+  installed they are its icons, otherwise `○ ⠋ ✓ ✗ ⊘`. Your own, or none:
+
+  ```lua
+  require("querymoon").setup({
+    signs = {
+      queued = "·", running = { "◐", "◓", "◑", "◒" }, ok = "✔", failed = "✘", skipped = "–",
+      priority = 20, -- against other signs on the line (diagnostics: 10)
+    },
+  })
+  require("querymoon").setup({ signs = false }) -- no signs
+  ```
+
+  Colors: highlight groups `QuerymoonSignQueued`, `QuerymoonSignRunning`,
+  `QuerymoonSignOk`, `QuerymoonSignFailed`, `QuerymoonSignSkipped` (linked to
+  `Comment` and `DiagnosticSign*`). With `signcolumn=no` no signs show.
 - **Transactions:** each connection keeps one session for running SQL, shared by
   its files, so they share one transaction. The strip above the editor shows the
   current file's connection with an **Auto-commit** checkbox, "Transaction open"

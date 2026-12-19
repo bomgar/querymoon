@@ -71,7 +71,7 @@ async fn start(sandbox: &Path, init_lua: &str) -> (Session, PathBuf) {
         .map(|(a, k)| ((*a).to_owned(), (*k).to_owned()))
         .collect();
     session
-        .attach_plugin(&sandbox.join("lsp.sock"), &opts.cwd, &keymaps)
+        .attach_plugin(&sandbox.join("lsp.sock"), &opts.cwd, &keymaps, false)
         .await
         .unwrap();
     (session, opts.cwd)

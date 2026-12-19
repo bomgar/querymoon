@@ -223,7 +223,7 @@ async fn plugin_reports_buffers_and_opens_files() {
     let mut session = Session::start(&opts, handler).await.unwrap();
     session.info().await.unwrap();
     session
-        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[])
+        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[], false)
         .await
         .unwrap();
     wait_for_event(&events, |e| {
@@ -269,7 +269,7 @@ async fn start_screens_give_way_to_an_empty_buffer_without_welcome_page() {
     let mut session = Session::start(&opts, handler).await.unwrap();
     session.info().await.unwrap();
     session
-        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[])
+        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[], false)
         .await
         .unwrap();
     let probe = "return { vim.bo.filetype, vim.api.nvim_buf_get_name(0), \
@@ -306,7 +306,7 @@ async fn user_config_can_customize_opening() {
     let mut session = Session::start(&opts, handler).await.unwrap();
     session.info().await.unwrap();
     session
-        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[])
+        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[], false)
         .await
         .unwrap();
     session
@@ -331,7 +331,7 @@ async fn attach_survives_a_runtimepath_reset() {
     let mut session = Session::start(&opts, handler).await.unwrap();
     session.info().await.unwrap();
     session
-        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[])
+        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[], false)
         .await
         .unwrap();
     wait_for_event(&events, |e| matches!(e, PluginEvent::BufEnter { .. })).await;
@@ -346,7 +346,7 @@ async fn health_check_reports_attach_state() {
     let mut session = Session::start(&opts, handler).await.unwrap();
     session.info().await.unwrap();
     session
-        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[])
+        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[], false)
         .await
         .unwrap();
     session.nvim.command("checkhealth querymoon").await.unwrap();
@@ -382,7 +382,7 @@ async fn attach_without_runtime_fails_clearly() {
     let mut session = Session::start(&opts, IgnoreNotifications).await.unwrap();
     session.info().await.unwrap();
     let err = session
-        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[])
+        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[], false)
         .await
         .unwrap_err();
     assert!(err.contains("querymoon plugin"), "{err}");
@@ -441,7 +441,7 @@ async fn plugin_reports_the_colorscheme() {
     let mut session = Session::start(&opts, handler).await.unwrap();
     session.info().await.unwrap();
     session
-        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[])
+        .attach_plugin(&sandbox.path().join("lsp.sock"), &opts.cwd, &[], false)
         .await
         .unwrap();
     // Once on attach, with the groups the app needs.
