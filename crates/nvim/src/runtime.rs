@@ -13,10 +13,6 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../runtime/lua/querymoon/save.lua"),
     ),
     (
-        "lua/querymoon/save.lua",
-        include_str!("../runtime/lua/querymoon/save.lua"),
-    ),
-    (
         "lua/querymoon/health.lua",
         include_str!("../runtime/lua/querymoon/health.lua"),
     ),
@@ -51,6 +47,14 @@ mod tests {
                 &std::fs::read_to_string(dir.path().join(relative)).unwrap(),
                 contents
             );
+        }
+    }
+
+    #[test]
+    fn paths_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for (relative, _) in FILES {
+            assert!(seen.insert(relative), "{relative} is listed twice");
         }
     }
 
