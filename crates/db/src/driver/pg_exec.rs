@@ -215,6 +215,15 @@ impl PgExec {
         self.client.is_closed()
     }
 
+    /// Whether the connection is gone, after a command failed. Does not rely
+    /// on timing: a server-side `FATAL` (e.g. `pg_terminate_backend`) reaches
+    /// the failed command before the connection task sees the socket close,
+    /// so an empty query is sent, which fails on a lost connection.
+    pub async fn is_lost(&self) -> bool {
+        self.open.is_none()
+            && (self.client.is_closed() || self.client.simple_query("").await.is_err())
+    }
+
     /// Ends the open result, if any: the server is asked to cancel the query and
     /// its remaining output is discarded, so the connection is free again.
     async fn close_open(&mut self) {

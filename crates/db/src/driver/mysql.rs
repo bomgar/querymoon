@@ -3,6 +3,7 @@
 
 use super::my_exec::MyExec;
 use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
+use super::watch::TransactionWatch;
 use super::{
     Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
     RelationKind, TransactionState, referential_action,
@@ -266,6 +267,8 @@ pub struct MySession {
     exec_db_stale: std::sync::atomic::AtomicBool,
     /// Counts execution connections opened: a transaction lives on one.
     exec_generation: std::sync::atomic::AtomicU64,
+    /// Whether a transaction lives on the execution connection (lost with it).
+    watch: TransactionWatch,
 }
 
 impl MySession {
@@ -291,6 +294,7 @@ impl MySession {
             default_database: Mutex::new(config.database.clone()),
             exec_db_stale: std::sync::atomic::AtomicBool::new(false),
             exec_generation: std::sync::atomic::AtomicU64::new(0),
+            watch: TransactionWatch::default(),
         })
     }
 
@@ -366,15 +370,47 @@ impl MySession {
         self.killer.clone()
     }
 
-    /// Opens the execution connection if it is not open (or was lost).
+    /// Forgets a lost execution connection; a transaction open on it is lost.
+    fn drop_lost(&self, exec: &mut Option<MyExec>) {
+        if let Some(old) = exec.take() {
+            old.close();
+        }
+        self.watch.connection_lost();
+    }
+
+    /// After a command on the execution connection failed: if the connection
+    /// is gone, forgets it, and a lost transaction becomes the error.
+    /// When the command was a commit (`commit`), the transaction is not lost
+    /// but its outcome unknown ([`super::COMMIT_OUTCOME_UNKNOWN`]): the server
+    /// may have committed before the connection went.
+    async fn check_lost<E: From<DbError>>(
+        &self,
+        exec: &mut Option<MyExec>,
+        commit: bool,
+    ) -> Result<(), E> {
+        if let Some(open) = exec.as_ref()
+            && open.is_lost().await
+        {
+            let unknown = commit.then(|| self.watch.commit_interrupted()).flatten();
+            self.drop_lost(exec);
+            if let Some(err) = unknown {
+                return Err(err.into());
+            }
+            self.watch.refuse()?;
+        }
+        Ok(())
+    }
+
+    /// Opens the execution connection if it is not open (or was lost). Refuses
+    /// while a transaction lost with the old one is not rolled back, so nothing
+    /// runs as if that transaction were still open.
     async fn ensure_exec(&self, exec: &mut Option<MyExec>) -> Result<(), DbError> {
         if let Some(open) = exec.as_ref() {
             open.check().await;
         }
         if exec.as_ref().is_none_or(MyExec::is_closed) {
-            if let Some(old) = exec.take() {
-                old.close();
-            }
+            self.drop_lost(exec);
+            self.watch.refuse()?;
             // A fresh connection is in the current default. Cleared before the
             // default is read, so a change meanwhile marks it stale again.
             self.exec_db_stale
@@ -406,13 +442,33 @@ impl MySession {
         page_size: usize,
         values: CellValues,
     ) -> Result<Outcome, ExecError> {
-        let mut exec = self.exec.lock().await;
-        self.ensure_exec(&mut exec).await?;
-        let Some(exec) = exec.as_ref() else {
+        let mut guard = self.exec.lock().await;
+        self.ensure_exec(&mut guard).await?;
+        let Some(exec) = guard.as_ref() else {
             return Err(ExecError::new("no execution connection"));
         };
-        self.sync_database(exec).await?;
-        exec.execute(sql, page_size, values).await
+        let result = async {
+            self.sync_database(exec).await?;
+            exec.execute(sql, page_size, values).await
+        }
+        .await;
+        match result {
+            // Every statement reports the state it left (OK packet), which
+            // keeps the watch current within a run: a `BEGIN`, `COMMIT`, an
+            // implicit commit (DDL) count before the run ends (#103).
+            Ok((outcome, state)) => {
+                self.watch.observed(state);
+                Ok(outcome)
+            }
+            // Failed because the connection was lost: with a transaction, that
+            // is what the user needs to know (a typed commit: that its outcome
+            // is unknown).
+            Err(err) => {
+                let commit = super::command_of(sql) == "COMMIT";
+                self.check_lost::<ExecError>(&mut guard, commit).await?;
+                Err(err)
+            }
+        }
     }
 
     /// `USE`s the default database on the execution connection when it
@@ -442,35 +498,69 @@ impl MySession {
     /// new one: a transaction begun on the old one is gone); returns the rows
     /// it matched.
     pub async fn update(&self, sql: &str, generation: u64) -> Result<u64, ExecError> {
-        let exec = self.exec.lock().await;
+        let mut exec = self.exec.lock().await;
         let lost = || ExecError::new("the connection to the server was lost");
         if self.exec_generation() != generation {
             return Err(lost());
         }
-        let Some(exec) = exec.as_ref().filter(|e| !e.is_closed()) else {
+        let Some(open) = exec.as_ref().filter(|e| !e.is_closed()) else {
+            self.drop_lost(&mut exec);
             return Err(lost());
         };
-        self.sync_database(exec).await?;
-        exec.update(sql).await
+        let result = async {
+            self.sync_database(open).await?;
+            open.update(sql).await
+        }
+        .await;
+        if result.is_err() {
+            self.check_lost::<ExecError>(&mut exec, false).await?;
+        }
+        result
     }
 
-    /// The transaction state of the execution connection (idle when it is not
-    /// open: a lost connection lost its transaction).
+    /// The transaction state of the execution connection: idle when it is not
+    /// open, lost when it was lost with a transaction (until rolled back).
     pub async fn transaction_state(&self) -> Result<TransactionState, DbError> {
-        match self.exec.lock().await.as_ref() {
-            Some(exec) if !exec.is_closed() => exec.transaction_state().await,
-            _ => Ok(TransactionState::Idle),
+        let mut guard = self.exec.lock().await;
+        if let Some(exec) = guard.as_ref().filter(|e| !e.is_closed()) {
+            match exec.transaction_state().await {
+                Ok(state) => {
+                    self.watch.observed(state);
+                    return Ok(state);
+                }
+                Err(err) if !exec.is_lost().await => return Err(err),
+                Err(_) => {} // Lost (also while asking).
+            }
         }
+        self.drop_lost(&mut guard);
+        Ok(self.watch.lost().unwrap_or(TransactionState::Idle))
     }
 
     /// Runs a transaction statement (`begin`, `commit`, `rollback`) on the
     /// execution connection, closing its open result first.
+    /// While a transaction is lost only `rollback` works (it just forgets it).
     pub async fn transaction(&self, sql: &str) -> Result<(), DbError> {
         let mut exec = self.exec.lock().await;
+        if let Some(lost) = self.watch.end_lost(sql) {
+            return lost;
+        }
         self.ensure_exec(&mut exec).await?;
-        match exec.as_ref() {
-            Some(exec) => exec.batch(sql).await,
-            None => Err(DbError("no execution connection".into())),
+        let Some(open) = exec.as_ref() else {
+            return Err(DbError("no execution connection".into()));
+        };
+        match open.batch(sql).await {
+            Ok(()) => {
+                self.watch.ended_or_begun(sql);
+                Ok(())
+            }
+            Err(err) => {
+                // A lost connection leaves the transaction lost (state); lost
+                // during a commit, its outcome is unknown (the error).
+                match self.check_lost::<DbError>(&mut exec, sql == "commit").await {
+                    Err(unknown) if sql == "commit" => Err(unknown),
+                    _ => Err(err),
+                }
+            }
         }
     }
 
@@ -481,10 +571,15 @@ impl MySession {
     }
 
     pub async fn fetch(&self, page_size: usize) -> Result<Page, DbError> {
-        match self.exec.lock().await.as_ref() {
-            Some(exec) => exec.fetch(page_size).await,
-            None => Err(DbError("nothing has been executed yet".into())),
+        let mut guard = self.exec.lock().await;
+        let Some(exec) = guard.as_ref() else {
+            return Err(DbError("nothing has been executed yet".into()));
+        };
+        let page = exec.fetch(page_size).await;
+        if page.is_err() {
+            self.check_lost::<DbError>(&mut guard, false).await?;
         }
+        page
     }
 
     /// Checks a statement by preparing it on the metadata connection (nothing

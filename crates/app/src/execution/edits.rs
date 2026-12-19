@@ -5,7 +5,9 @@
 use super::{Execution, QueryEvent, Running, lock};
 use crate::editing::{self, EditTarget, Editability, RowEdit, RowUpdate};
 use querymoon_db::config::ConnectionId;
-use querymoon_db::driver::{FAILED_TRANSACTION, ResultColumn, Session, TransactionState};
+use querymoon_db::driver::{
+    FAILED_TRANSACTION, LOST_TRANSACTION, ResultColumn, Session, TransactionState,
+};
 use serde::Serialize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -282,10 +284,11 @@ impl Execution {
             .session(connection)
             .await
             .map_err(Failure::new)?;
-        session
-            .prepare_execution()
-            .await
-            .map_err(|e| Failure::new(e.0))?;
+        if let Err(err) = session.prepare_execution().await {
+            // A transaction lost with the connection shows in the header.
+            self.refresh_transaction(connection, &session).await;
+            return Err(Failure::new(err.0));
+        }
         {
             let mut running = lock(&self.running);
             if running.contains_key(connection) {
@@ -349,8 +352,10 @@ async fn apply_in_session(
 ) -> Result<bool, Failure> {
     let db = |e: querymoon_db::driver::DbError| Failure::new(e.0);
     let state = session.transaction_state().await.map_err(db)?;
-    if state == TransactionState::Failed {
-        return Err(Failure::new(FAILED_TRANSACTION));
+    match state {
+        TransactionState::Failed => return Err(Failure::new(FAILED_TRANSACTION)),
+        TransactionState::Lost => return Err(Failure::new(LOST_TRANSACTION)),
+        TransactionState::Idle | TransactionState::Active => {}
     }
     let own = state == TransactionState::Idle && auto_commit;
     if state == TransactionState::Idle {
@@ -440,7 +445,7 @@ async fn run_updates(
 /// badly (json, floats, booleans, time stamps), and a failure inside an open
 /// transaction leaves it usable.
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::execution::{QueryEvent, Sessions, StatementResult};
     use querymoon_db::config::{MysqlConfig, PasswordSource, PostgresConfig, SslMode};
@@ -501,7 +506,7 @@ mod tests {
         )
     }
 
-    fn postgres() -> Option<ConnectTarget> {
+    pub(in crate::execution) fn postgres() -> Option<ConnectTarget> {
         let url = std::env::var("QUERYMOON_TEST_POSTGRES_URL").ok()?;
         let (user, password, host, port, path) = parts(&url);
         Some(ConnectTarget::Postgres {
@@ -522,7 +527,7 @@ mod tests {
         })
     }
 
-    fn mysql(var: &str) -> Option<ConnectTarget> {
+    pub(in crate::execution) fn mysql(var: &str) -> Option<ConnectTarget> {
         let url = std::env::var(var).ok()?;
         let (user, password, host, port, _) = parts(url.trim_end_matches('/'));
         Some(ConnectTarget::Mysql {
@@ -538,12 +543,12 @@ mod tests {
         })
     }
 
-    struct Fixture {
-        execution: Execution,
-        events: Arc<Mutex<Vec<QueryEvent>>>,
+    pub(in crate::execution) struct Fixture {
+        pub(in crate::execution) execution: Execution,
+        pub(in crate::execution) events: Arc<Mutex<Vec<QueryEvent>>>,
     }
 
-    fn fixture(target: ConnectTarget) -> Fixture {
+    pub(in crate::execution) fn fixture(target: ConnectTarget) -> Fixture {
         let events: Arc<Mutex<Vec<QueryEvent>>> = Arc::default();
         let record = Arc::clone(&events);
         Fixture {
@@ -560,12 +565,12 @@ mod tests {
         }
     }
 
-    fn db() -> ConnectionId {
+    pub(in crate::execution) fn db() -> ConnectionId {
         ConnectionId::new("db").unwrap()
     }
 
     /// Runs one statement; returns the run id and the rows it returned.
-    async fn run(f: &Fixture, sql: &str) -> (u64, Vec<Vec<Cell>>) {
+    pub(in crate::execution) async fn run(f: &Fixture, sql: &str) -> (u64, Vec<Vec<Cell>>) {
         let (progress, _) = tokio::sync::mpsc::unbounded_channel();
         let outcome = f
             .execution
@@ -609,7 +614,7 @@ mod tests {
     }
 
     /// Edits every column but the first (the key) of the first loaded row.
-    fn edit_all(original: &[Cell], values: &[&str]) -> RowEdit {
+    pub(in crate::execution) fn edit_all(original: &[Cell], values: &[&str]) -> RowEdit {
         RowEdit {
             row: 0,
             original: original.to_vec(),
@@ -624,7 +629,11 @@ mod tests {
         }
     }
 
-    async fn apply(f: &Fixture, run_id: u64, edits: &[RowEdit]) -> Result<String, String> {
+    pub(in crate::execution) async fn apply(
+        f: &Fixture,
+        run_id: u64,
+        edits: &[RowEdit],
+    ) -> Result<String, String> {
         let preview = f.execution.preview_edits(run_id, 0, edits).await?;
         f.execution.apply_edits(preview.id).await
     }

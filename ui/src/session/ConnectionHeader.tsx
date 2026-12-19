@@ -6,6 +6,22 @@ import { defaultSessionBackend, type SessionBackend, useSessionState } from "./u
 /** Why a failed transaction offers no commit. */
 export const FAILED_HINT = "The transaction failed: roll it back (nothing can be committed)";
 
+/** Why a lost transaction offers no commit. */
+export const LOST_HINT =
+  "The connection to the server was lost and the server rolled back the transaction: roll it back to continue";
+
+/** Why a transaction that is not open offers no commit, if it is failed or lost. */
+export function noCommitHint(state: SessionState): string | undefined {
+  switch (state.transaction) {
+    case "failed":
+      return FAILED_HINT;
+    case "lost":
+      return LOST_HINT;
+    default:
+      return undefined;
+  }
+}
+
 function TransactionBadge({ state }: { state: SessionState }) {
   switch (state.transaction) {
     case "active":
@@ -18,6 +34,12 @@ function TransactionBadge({ state }: { state: SessionState }) {
       return (
         <span className="connection-header-badge failed" role="status" title={FAILED_HINT}>
           Transaction failed
+        </span>
+      );
+    case "lost":
+      return (
+        <span className="connection-header-badge failed" role="status" title={LOST_HINT}>
+          Transaction lost
         </span>
       );
     case "idle":
@@ -82,7 +104,7 @@ export function ConnectionHeader({
         type="button"
         className="result-toolbar-button"
         disabled={busy || state.transaction !== "active"}
-        title={state.transaction === "failed" ? FAILED_HINT : "Commit the open transaction"}
+        title={noCommitHint(state) ?? "Commit the open transaction"}
         onClick={() => end("commit")}
       >
         Commit

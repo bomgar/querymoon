@@ -7,8 +7,8 @@
 use querymoon_db::config::{MysqlConfig, PasswordSource, SslMode};
 use querymoon_db::driver::{
     CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, ForeignKeyTarget,
-    Index, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn,
-    Session, Severity, TransactionState, test_connection,
+    Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation,
+    RelationKind, ResultColumn, Session, Severity, TransactionState, test_connection,
 };
 use querymoon_db::split::Dialect;
 use std::time::{Duration, Instant};
@@ -1083,6 +1083,176 @@ async fn columns_know_their_table_column() {
                 .await
                 .is_err()
         );
+        server.drop_database(session, &db).await;
+    }
+}
+
+/// The connection id of the session's execution connection.
+async fn connection_id(session: &Session) -> String {
+    let (_, page) = rows(session.execute("select connection_id()", 1).await.unwrap());
+    page.rows[0][0].clone().unwrap()
+}
+
+/// Kills the execution connection of `session` from `other`.
+async fn kill_execution(session: &Session, other: &Session) {
+    let id = connection_id(session).await;
+    other.execute(&format!("kill {id}"), 1).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// The session refuses everything until the lost transaction is rolled back.
+async fn assert_lost(session: &Session) {
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Lost
+    );
+    assert_eq!(session.commit().await.unwrap_err().0, LOST_TRANSACTION);
+    let err = session.execute("select 1", 1).await.unwrap_err();
+    assert_eq!(err.message, LOST_TRANSACTION);
+    session.rollback().await.unwrap();
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Idle
+    );
+    session.execute("select 1", 1).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_transaction_lost_with_its_connection_stays_lost_until_rolled_back() {
+    for server in servers() {
+        let (session, db) = server.with_database("qm_lost_tx").await;
+        let other = server.connect().await;
+        session
+            .execute("create table t (id int primary key, v text)", 1)
+            .await
+            .unwrap();
+        let count = async || {
+            let (_, page) = rows(
+                other
+                    .execute(&format!("select count(*) from {db}.t"), 1)
+                    .await
+                    .unwrap(),
+            );
+            page.rows[0][0].clone().unwrap()
+        };
+
+        // Commit after the loss fails and says why; nothing was stored.
+        session.begin().await.unwrap();
+        session
+            .execute("insert into t values (1, 'a')", 1)
+            .await
+            .unwrap();
+        kill_execution(&session, &other).await;
+        assert_eq!(session.commit().await.unwrap_err().0, LOST_TRANSACTION);
+        assert_lost(&session).await;
+        assert_eq!(count().await, "0");
+
+        // Opened by SQL; the next statement finds the connection lost.
+        session.execute("start transaction", 1).await.unwrap();
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Active
+        );
+        kill_execution(&session, &other).await;
+        let err = session
+            .execute("insert into t values (2, 'b')", 1)
+            .await
+            .unwrap_err();
+        assert_eq!(err.message, LOST_TRANSACTION);
+        assert_lost(&session).await;
+        assert_eq!(count().await, "0");
+
+        // While a statement runs.
+        session.begin().await.unwrap();
+        let id = connection_id(&session).await;
+        let (result, ()) = tokio::join!(session.execute("select sleep(10)", 1), async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            other.execute(&format!("kill {id}"), 1).await.unwrap();
+        });
+        assert_eq!(result.unwrap_err().message, LOST_TRANSACTION);
+        assert_lost(&session).await;
+
+        // An edited cell's UPDATE.
+        session
+            .execute("insert into t values (1, 'a')", 1)
+            .await
+            .unwrap();
+        session.begin().await.unwrap();
+        let generation = session.exec_generation();
+        kill_execution(&session, &other).await;
+        let update = "update t set v = 'b' where id = 1";
+        assert!(session.execute_update(update, generation).await.is_err());
+        assert_lost(&session).await;
+
+        // Lost without a transaction: it just reconnects.
+        kill_execution(&session, &other).await;
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Idle
+        );
+        session.execute("select 1", 1).await.unwrap();
+        other.close().await;
+        server.drop_database(session, &db).await;
+    }
+}
+
+#[tokio::test]
+async fn a_transaction_begun_or_ended_by_sql_in_a_run_counts_when_the_connection_is_lost() {
+    for server in servers() {
+        let (session, db) = server.with_database("qm_lost_run").await;
+        let other = server.connect().await;
+        session
+            .execute("create table t (id int primary key)", 1)
+            .await
+            .unwrap();
+        let count = async || {
+            let (_, page) = rows(
+                other
+                    .execute(&format!("select count(*) from {db}.t"), 1)
+                    .await
+                    .unwrap(),
+            );
+            page.rows[0][0].clone().unwrap()
+        };
+        let killed_during = async |sql: &str| {
+            let id = connection_id(&session).await;
+            let (result, ()) = tokio::join!(session.execute(sql, 1), async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                other.execute(&format!("kill {id}"), 1).await.unwrap();
+            });
+            result.unwrap_err().message
+        };
+
+        // Auto-commit: `start transaction; insert …; select sleep(…)` in one
+        // run (the state is not asked between its statements).
+        session.execute("start transaction", 1).await.unwrap();
+        session
+            .execute("insert into t values (1)", 1)
+            .await
+            .unwrap();
+        assert_eq!(killed_during("select sleep(10)").await, LOST_TRANSACTION);
+        assert_lost(&session).await;
+        assert_eq!(count().await, "0");
+
+        // Manual: `commit; select sleep(…)` after a begun transaction: the
+        // work was committed, so the loss is not a lost transaction.
+        session.begin().await.unwrap();
+        session
+            .execute("insert into t values (2)", 1)
+            .await
+            .unwrap();
+        session.execute("commit", 1).await.unwrap();
+        assert_ne!(killed_during("select sleep(10)").await, LOST_TRANSACTION);
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Idle,
+            "mariadb: {}",
+            server.mariadb
+        );
+        session.execute("select 1", 1).await.unwrap();
+        assert_eq!(count().await, "1");
+
+        other.close().await;
         server.drop_database(session, &db).await;
     }
 }

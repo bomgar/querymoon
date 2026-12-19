@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { fakeSessionBackend, sessionState } from "../test/sessionBackend";
+import { LOST_HINT } from "./ConnectionHeader";
 import {
   type TransactionGuard,
   TransactionGuardProvider,
@@ -115,6 +116,20 @@ describe("transaction guard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
     await expect(result).resolves.toBe(true);
     expect(fake.calls).toEqual(["rollback pg", "rollback lite"]);
+  });
+
+  it("offers only rollback for a lost transaction", async () => {
+    const fake = fakeSessionBackend([sessionState({ transaction: "lost" })]);
+    const ask = setup(fake.backend);
+    const result = ask(["pg"], "quitting");
+    await screen.findByRole("dialog");
+    expect(screen.getByText(/lost transaction/)).toBeInTheDocument();
+    const commit = screen.getByRole("button", { name: "Commit" });
+    expect(commit).toBeDisabled();
+    expect(commit).toHaveAttribute("title", LOST_HINT);
+    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+    await expect(result).resolves.toBe(true);
+    expect(fake.calls).toEqual(["rollback pg"]);
   });
 
   it("a newer question replaces an unanswered one", async () => {
