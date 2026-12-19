@@ -2371,6 +2371,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn edits_rows_keyed_by_a_blob() {
+        let f = fixture(10);
+        run_ok(
+            &f,
+            &[
+                "create table people (id blob primary key, name text, age integer)",
+                "insert into people values (x'01ff', 'ann', 30), (x'', 'bob', null)",
+            ],
+        )
+        .await;
+        let run = run_ok(&f, &["select id, name, age from people order by id desc"]).await;
+        let edits = [
+            change(
+                0,
+                [Some("\\x01ff"), Some("ann"), Some("30")],
+                1,
+                Some("anna"),
+            ),
+            change(1, [Some("\\x"), Some("bob"), None], 1, Some("bobby")),
+        ];
+        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        assert_eq!(
+            preview.statements,
+            [
+                "update people\nset name = 'anna'\nwhere id = X'01ff' and name = 'ann';",
+                "update people\nset name = 'bobby'\nwhere id = X'' and name = 'bob';",
+            ]
+        );
+        let message = f.execution.apply_edits(preview.id).await.unwrap();
+        assert_eq!(message, "db: saved 2 rows of people");
+        // `names` orders by id: the empty blob first.
+        assert_eq!(names(&f).await, [Some("bobby".into()), Some("anna".into())]);
+        // A key too long for the grid was cut: its row cannot be identified.
+        run_ok(&f, &["insert into people values (zeroblob(6000), 'cy', 1)"]).await;
+        let run = run_ok(&f, &["select id, name, age from people where name = 'cy'"]).await;
+        let session = f.execution.sessions.session(&id("db")).await.unwrap();
+        let Outcome::Rows { page, .. } = session
+            .execute("select id from people where name = 'cy'", 10)
+            .await
+            .unwrap()
+        else {
+            panic!("no rows")
+        };
+        let key = page.rows[0][0].clone();
+        let edit = change(0, [key.as_deref(), Some("cy"), Some("1")], 1, Some("x"));
+        let err = f
+            .execution
+            .preview_edits(run, 0, &[edit])
+            .await
+            .unwrap_err();
+        assert!(err.contains("its key id is cut"), "{err}");
+    }
+
+    #[tokio::test]
     async fn a_conflict_saves_nothing() {
         let f = fixture(10);
         let run = people(&f).await;

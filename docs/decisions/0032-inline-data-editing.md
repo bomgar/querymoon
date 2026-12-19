@@ -42,7 +42,10 @@ overwritten silently, and the webview must not send SQL to run (ADR 0025).
   `cast(col as char) = '…'` (so `json`, floats and time stamps compare as
   shown; literals with a backslash as `_utf8mb4 X'…'`, which is coercible like a
   quoted string, so its collation never clashes with the connection's), SQLite
-  by value; `is null` for `NULL`. **Every statement must match
+  by value; `is null` for `NULL`. A binary key matches by its bytes (from the
+  `\x…` the grid shows): `X'…'` on SQLite and MySQL/MariaDB, `E'\\x…'::bytea`
+  on PostgreSQL; a cut or malformed one leaves the row unidentified (2026-12-19,
+  #122). **Every statement must match
   exactly one row** (MySQL: rows *matched*, from the server's info, since
   affected rows leave out unchanged ones); otherwise nothing is saved and the
   row is marked.

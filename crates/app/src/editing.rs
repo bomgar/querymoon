@@ -6,7 +6,7 @@
 //! and by the loaded values of the edited columns, so a row changed by someone
 //! else since it was loaded matches nothing (a conflict).
 
-use querymoon_db::driver::{Cell, Column, ColumnKind, MAX_CELL_CHARS, SourceColumn};
+use querymoon_db::driver::{Cell, CellValues, Column, ColumnKind, SourceColumn};
 use querymoon_db::split::Dialect;
 use querymoon_lsp::reserved::is_reserved;
 use serde::{Deserialize, Serialize};
@@ -238,11 +238,10 @@ pub fn reads_rows_once(sql: &str, dialect: Dialect) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a value was cut for the grid (see [`MAX_CELL_CHARS`]).
+/// Whether a value was cut for the grid (see [`CellValues::is_clipped`]).
 #[must_use]
 pub fn clipped(cell: &Cell) -> bool {
-    cell.as_deref()
-        .is_some_and(|text| text.ends_with('…') && text.chars().count() == MAX_CELL_CHARS + 1)
+    cell.as_deref().is_some_and(CellValues::is_clipped)
 }
 
 /// A plain number that can be written as a SQL literal as it is:
@@ -319,6 +318,22 @@ pub fn string_literal(text: &str, dialect: Dialect) -> String {
         }
         _ => format!("'{doubled}'"),
     }
+}
+
+/// A binary value, given as the grid shows it (`\x0aff`, see
+/// `CellValues::hex`), as a literal of the dialect; `None` when the text is
+/// no such value (no `\x`, an odd number of digits, a non-hex digit).
+fn binary_literal(text: &str, dialect: Dialect) -> Option<String> {
+    let digits = text.strip_prefix("\\x")?;
+    if digits.len() % 2 != 0 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(match dialect {
+        Dialect::Sqlite | Dialect::Mysql => format!("X'{digits}'"),
+        // A `bytea` in its hex input format, as an escape string so that the
+        // backslash is kept whatever `standard_conforming_strings` is.
+        Dialect::Postgres => format!("{}::bytea", string_literal(text, dialect)),
+    })
 }
 
 /// A value as SQL: `null`, a number as it is (number columns), else a string.
@@ -441,11 +456,19 @@ impl EditTarget {
                     if loaded.is_none() { "NULL" } else { "cut" }
                 ));
             }
-            conditions.push(format!(
-                "{} = {}",
-                self.column(index),
-                value(loaded, self.kind(index), self.dialect)
-            ));
+            let literal = match (self.kind(index), loaded) {
+                (ColumnKind::Binary, Some(text)) => {
+                    binary_literal(text, self.dialect).ok_or_else(|| {
+                        format!(
+                            "Row {row} cannot be identified: its key {} is no binary value \
+                             (expected \\x and hex digits)",
+                            self.columns[index]
+                        )
+                    })?
+                }
+                _ => value(loaded, self.kind(index), self.dialect),
+            };
+            conditions.push(format!("{} = {literal}", self.column(index)));
         }
         for index in checks {
             conditions.push(self.unchanged(index, &edit.original[index]));
@@ -494,6 +517,7 @@ impl EditTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use querymoon_db::driver::MAX_CELL_CHARS;
 
     #[allow(clippy::unnecessary_wraps)] // Sources are optional where they are used.
     fn source(table: &str, column: &str) -> Option<SourceColumn> {
@@ -720,6 +744,66 @@ mod tests {
         for (edit, expected) in cases {
             let err = t.update(&edit).unwrap_err();
             assert!(err.contains(expected), "{err}");
+        }
+    }
+
+    fn blob_keyed(dialect: Dialect) -> EditTarget {
+        target(
+            dialect,
+            ("main".into(), "t".into()),
+            &[source("t", "k"), source("t", "a")],
+            &[ColumnKind::Binary, ColumnKind::Text],
+            &[column("k", true), column("a", false)],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn binary_keys_compare_as_bytes() {
+        let change = edit(0, &[Some("\\x01aF"), Some("x")], &[(1, Some("y"))]);
+        let sql = |dialect| blob_keyed(dialect).update(&change).unwrap().unwrap().sql;
+        assert_eq!(
+            sql(Dialect::Sqlite),
+            "update t\nset a = 'y'\nwhere k = X'01aF' and a = 'x'"
+        );
+        assert_eq!(
+            sql(Dialect::Mysql),
+            "update main.t\nset a = 'y'\nwhere k = X'01aF' and cast(a as char) = 'x'"
+        );
+        assert_eq!(
+            sql(Dialect::Postgres),
+            "update main.t\nset a = 'y'\nwhere k = E'\\\\x01aF'::bytea and a::text = 'x'"
+        );
+        // An empty value is a value too.
+        let empty = edit(0, &[Some("\\x"), Some("x")], &[(1, Some("y"))]);
+        let sql = blob_keyed(Dialect::Sqlite)
+            .update(&empty)
+            .unwrap()
+            .unwrap()
+            .sql;
+        assert!(sql.contains("where k = X''"), "{sql}");
+    }
+
+    #[test]
+    fn binary_keys_that_are_no_bytes_are_refused() {
+        // As the drivers cut a binary value.
+        let long = CellValues::Clipped.hex(&[0u8; MAX_CELL_CHARS / 2 + 1]);
+        assert!(clipped(&Some(long.clone())));
+        for dialect in [Dialect::Sqlite, Dialect::Mysql, Dialect::Postgres] {
+            let t = blob_keyed(dialect);
+            for (key, expected) in [
+                ("\\x012", "no binary value"),
+                ("\\x0g", "no binary value"),
+                ("0102", "no binary value"),
+                ("\\x01'; drop table t; --", "no binary value"),
+                ("\\xé1", "no binary value"),
+                (long.as_str(), "key k is cut"),
+            ] {
+                let err = t
+                    .update(&edit(0, &[Some(key), Some("x")], &[(1, Some("y"))]))
+                    .unwrap_err();
+                assert!(err.contains(expected), "{key}: {err}");
+            }
         }
     }
 

@@ -112,6 +112,21 @@ impl CellValues {
         }
         text
     }
+
+    /// Whether a value shown in the grid was cut by [`text`](Self::text) or
+    /// [`hex`](Self::hex) when clipped: a value that is cut is longer than any
+    /// shown in full, so the shape is enough to tell.
+    #[must_use]
+    pub fn is_clipped(shown: &str) -> bool {
+        if !shown.ends_with('…') {
+            return false;
+        }
+        let chars = shown.chars().count();
+        // Text: `MAX_CELL_CHARS` characters; bytes: `\x` and two hex digits
+        // for each of `MAX_CELL_CHARS / 2` bytes.
+        chars == MAX_CELL_CHARS + 1
+            || (chars == 2 + 2 * (MAX_CELL_CHARS / 2) + 1 && shown.starts_with("\\x"))
+    }
 }
 
 /// A page of rows; `more` says whether further rows can be fetched.
@@ -268,6 +283,28 @@ mod tests {
         let full = CellValues::Full.hex(&big);
         assert_eq!(full.len(), 2 + 2 * MAX_CELL_CHARS);
         assert!(!full.ends_with('…'));
+    }
+
+    #[test]
+    fn clipped_values_are_recognised() {
+        let clipped = CellValues::Clipped;
+        let long_text = "a".repeat(MAX_CELL_CHARS + 1);
+        assert!(CellValues::is_clipped(&clipped.text(long_text.clone())));
+        assert!(CellValues::is_clipped(
+            &clipped.hex(&[7u8; MAX_CELL_CHARS / 2 + 1])
+        ));
+        // Values shown in full are not.
+        assert!(!CellValues::is_clipped(&clipped.text("ab…".into())));
+        assert!(!CellValues::is_clipped(
+            &clipped.text("…".repeat(MAX_CELL_CHARS))
+        ));
+        assert!(!CellValues::is_clipped(
+            &clipped.hex(&[7u8; MAX_CELL_CHARS / 2])
+        ));
+        assert!(!CellValues::is_clipped(&CellValues::Full.text(long_text)));
+        // The hex length without `\x` is text that was not cut.
+        let not_hex = format!("{}…", "a".repeat(MAX_CELL_CHARS + 2));
+        assert!(!CellValues::is_clipped(&not_hex));
     }
 
     #[test]
