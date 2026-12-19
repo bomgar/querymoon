@@ -343,7 +343,7 @@ opened from the tree or created with **New SQL file…** on a connection):
 | Keys (default) | Command | Runs |
 |---|---|---|
 | `<C-CR>` | `:QuerymoonRun` | the statement under the cursor |
-| `<C-CR>` in visual mode | `:'<,'>QuerymoonRun` | the selection (may hold several statements); the command with any range (`:2,5`, `:%`) runs exactly those lines |
+| `<C-CR>` in visual mode | `:'<,'>QuerymoonRun` | the selection (may hold several statements; characterwise too); the command with another range (`:2,5`, `:%`) runs exactly those lines |
 | `<C-S-CR>` | `:QuerymoonRunFile` | the whole file |
 | `<C-F2>` | `:QuerymoonCancel` | cancels the running query |
 | `<C-F3>` | `:QuerymoonCommit` | commits the connection's transaction |

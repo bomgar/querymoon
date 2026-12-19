@@ -389,9 +389,16 @@ local function define_commands()
 
   vim.api.nvim_create_user_command("QuerymoonRun", function(cmd)
     if cmd.range > 0 then
-      -- The command's own lines, not the visual marks: `:2,3QuerymoonRun` and
-      -- `:%QuerymoonRun` run exactly those lines (`:'<,'>` is the selection's).
-      M.run("selection", { cmd.line1, cmd.line2 })
+      -- The range is the last visual selection's lines (`:'<,'>`, typed after
+      -- selecting): run the selection itself, characterwise included. Any other
+      -- range (`:2,3`, `:%`) runs exactly its lines, whatever was selected last.
+      local s = vim.api.nvim_buf_get_mark(0, "<")[1]
+      local e = vim.api.nvim_buf_get_mark(0, ">")[1]
+      if s > 0 and math.min(s, e) == cmd.line1 and math.max(s, e) == cmd.line2 then
+        M.run("selection")
+      else
+        M.run("selection", { cmd.line1, cmd.line2 })
+      end
     else
       M.run("statement")
     end

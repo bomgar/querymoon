@@ -1,6 +1,7 @@
 //! The welcome page, messages for running SQL where it cannot run, and the run
-//! requests sent to the language server, against a real headless Neovim (0.13+). The user's config, data and state are isolated
-//! in a temporary directory.
+//! requests sent to the language server, against a real headless Neovim
+//! (0.13+). The user's config, data and state are isolated in a temporary
+//! directory.
 
 use querymoon_nvim::Value;
 use querymoon_nvim::discovery::{self, SearchContext};
@@ -385,5 +386,42 @@ async fn run_with_a_range_runs_exactly_those_lines() {
     assert_eq!(statement[1].as_u64(), Some(2));
     assert_eq!(statement[2].as_u64(), Some(2));
     assert_eq!(statement[3].as_bool(), Some(true));
+    session.kill().await;
+}
+
+#[tokio::test]
+async fn run_with_the_selection_range_keeps_a_characterwise_selection() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let (mut session, cwd) = start(sandbox.path(), "vim.g.querymoon_welcome = false").await;
+    sql_file_with_stub_client(&session, &cwd).await;
+
+    // "select" on line 2, characterwise.
+    lua(
+        &session,
+        "vim.cmd.normal({ '2Gv5l' .. vim.keycode('<Esc>'), bang = true })",
+    )
+    .await;
+    let range = lua(
+        &session,
+        "_G.captured = nil
+         vim.cmd(\"'<,'>QuerymoonRun\")
+         local r = _G.captured.range
+         return { _G.captured.mode, r.start.line, r.start.character,
+                  r['end'].line, r['end'].character }",
+    )
+    .await;
+    let range: Vec<_> = range.as_array().unwrap().iter().collect();
+    assert_eq!(range[0].as_str(), Some("selection"));
+    assert_eq!(
+        range[1..].iter().map(|v| v.as_u64()).collect::<Vec<_>>(),
+        [Some(1), Some(0), Some(1), Some(6)],
+        "exactly the selected characters"
+    );
+
+    // Another range still runs its own whole lines.
+    assert_eq!(
+        run_range(&session, "2,3QuerymoonRun").await,
+        ("selection".to_owned(), 1, 3)
+    );
     session.kill().await;
 }
