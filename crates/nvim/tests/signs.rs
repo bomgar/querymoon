@@ -282,3 +282,69 @@ async fn the_spinner_stops_with_the_buffer() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// A 'statuscolumn' that caches a buffer's signs for up to 50 ms and does not
+/// redraw when the cache expires (as snacks.nvim's does).
+const CACHING_STATUSCOLUMN: &str = r#"
+local cache = {}
+local timer = vim.uv.new_timer()
+timer:start(50, 50, function() cache = {} end)
+function _G.cached_signs()
+  local buf = vim.api.nvim_win_get_buf(vim.g.statusline_winid)
+  if not cache[buf] then
+    local rows = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true, type = "sign" })) do
+      rows[m[2] + 1] = vim.trim(m[4].sign_text or "")
+    end
+    cache[buf] = rows
+  end
+  return (cache[buf][vim.v.lnum] or "-") .. " "
+end
+vim.o.statuscolumn = "%!v:lua.cached_signs()"
+"#;
+
+/// The sign column of the first four screen rows, as drawn.
+async fn drawn_signs(session: &Session) -> Value {
+    lua(
+        session,
+        "local out = {} for row = 1, 4 do out[row] = vim.fn.screenstring(row, 1) end return out",
+    )
+    .await
+}
+
+/// Polls until the drawn signs are `expected`.
+async fn wait_for_drawn(session: &Session, expected: &Value) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let current = drawn_signs(session).await;
+        if &current == expected {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "drawn signs stayed {current}, expected {expected}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_caching_statuscolumn_shows_the_current_signs() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let session = start(sandbox.path(), CACHING_STATUSCOLUMN, false).await;
+    // Something redraws the buffer right before each change (a run starts by
+    // publishing diagnostics), so the statuscolumn caches the old signs.
+    let redraw_then_update = |params: Value| {
+        format!(
+            "vim.cmd('redraw!') require('querymoon.signs').update(0, vim.json.decode({:?}), 'utf-16') return true",
+            params.to_string()
+        )
+    };
+    lua(&session, &redraw_then_update(run(1, ["ok", "ok", "ok"]))).await;
+    wait_for_drawn(&session, &json!(["✓", "✓", "-", "✓"])).await;
+    let second = json!({"uri": "file:///q.sql", "run": 2, "statements": [
+        {"range": range((3, 0), (3, 8)), "state": "ok"},
+    ]});
+    lua(&session, &redraw_then_update(second)).await;
+    wait_for_drawn(&session, &json!(["-", "-", "-", "✓"])).await;
+}

@@ -43,6 +43,11 @@ M.glyphs = {
 -- How often the running sign moves to its next frame.
 M.FRAME_MS = 100
 
+-- How long after a change of its signs a buffer's 'statuscolumn' is drawn
+-- again: longer than a statuscolumn caches signs (snacks.nvim: 50 ms), shorter
+-- than a spinner frame, so a spinning sign does not keep postponing it.
+M.REFRESH_MS = 75
+
 local options = {
   enabled = true,
   -- User overrides by state; `running` may be a string or a list of frames.
@@ -58,6 +63,8 @@ local state = {
   watched = {},
   frame = 1,
   timer = nil,
+  -- Per buffer: the latest pending statuscolumn refresh.
+  refresh = {},
 }
 
 --- User configuration: false turns the signs off; a table sets glyphs by state
@@ -143,10 +150,30 @@ local function byte_position(buf, position, encoding)
   return row, ok and math.min(col, #line) or #line
 end
 
+--- Draws the buffer's 'statuscolumn' again a little after its signs changed.
+--- Neovim redraws the lines whose signs change at once, but a statuscolumn
+--- that caches signs (e.g. snacks.nvim's) may answer from a cache filled just
+--- before the change, and nothing redraws those lines after the cache expires.
+--- Changes within `REFRESH_MS` of each other share one refresh.
+local function refresh(buf)
+  local pending = (state.refresh[buf] or 0) + 1
+  state.refresh[buf] = pending
+  vim.defer_fn(function()
+    if state.refresh[buf] ~= pending then
+      return -- a later change has its own
+    end
+    state.refresh[buf] = nil
+    if vim.api.nvim_buf_is_valid(buf) then
+      pcall(vim.api.nvim__redraw, { buf = buf, statuscolumn = true })
+    end
+  end, M.REFRESH_MS)
+end
+
 local function clear(buf)
   state.runs[buf] = nil
   if vim.api.nvim_buf_is_valid(buf) then
     vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    refresh(buf)
   end
 end
 
@@ -176,6 +203,7 @@ local function check_edits(buf)
   if not run or not vim.api.nvim_buf_is_valid(buf) then
     return
   end
+  local dropped = false
   for index, mark in pairs(run.marks) do
     local row, col, end_row, end_col = position_of(buf, mark)
     if not row then
@@ -183,7 +211,11 @@ local function check_edits(buf)
     elseif statement_text(buf, row, col, end_row, end_col) ~= mark.text then
       pcall(vim.api.nvim_buf_del_extmark, buf, ns, mark.id)
       run.marks[index] = nil
+      dropped = true
     end
+  end
+  if dropped then
+    refresh(buf)
   end
   M._update_timer()
 end
@@ -246,10 +278,15 @@ function M._tick()
   state.frame = state.frame + 1
   for buf, run in pairs(state.runs) do
     if vim.api.nvim_buf_is_valid(buf) then
+      local spun = false
       for _, mark in pairs(run.marks) do
         if mark.state == "running" then
           redraw(buf, mark)
+          spun = true
         end
+      end
+      if spun then
+        refresh(buf)
       end
     end
   end
@@ -321,6 +358,7 @@ function M.update(buf, params, encoding)
       end
     end
   end
+  refresh(buf)
   M._update_timer()
 end
 
