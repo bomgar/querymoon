@@ -79,8 +79,8 @@ pub(super) fn exec_error(err: &tokio_postgres::Error, sql: &str) -> ExecError {
 /// cannot follow, breaking the connection and losing its transaction. Points at
 /// the `STDIN` / `STDOUT` word.
 pub(super) fn copy_refusal(sql: &str) -> Option<ExecError> {
-    let word = copy_stream(sql, Dialect::Postgres)?;
-    let (direction, example) = if sql[word.clone()].eq_ignore_ascii_case("STDIN") {
+    let stream = copy_stream(sql, Dialect::Postgres)?;
+    let (direction, example) = if stream.from {
         ("FROM STDIN", "FROM '/path/on/server'")
     } else {
         ("TO STDOUT", "TO '/path/on/server'")
@@ -90,7 +90,7 @@ pub(super) fn copy_refusal(sql: &str) -> Option<ExecError> {
             "COPY ... {direction} is not supported: it needs the client-side copy protocol. \
              Use COPY ... {example} with a file on the database server instead"
         ),
-        position: Some(word.start),
+        position: Some(stream.word.start),
     })
 }
 
@@ -446,6 +446,13 @@ mod tests {
         let err = copy_refusal("COPY (select 1) TO STDOUT").unwrap();
         assert!(err.message.contains("TO STDOUT is not supported"), "{err}");
         assert!(err.message.contains("TO '/path/on/server'"), "{err}");
+        // The keyword decides the direction, not the stream word.
+        let sql = "copy (select 1) to stdin";
+        let err = copy_refusal(sql).unwrap();
+        assert!(err.message.contains("TO STDOUT is not supported"), "{err}");
+        assert_eq!(err.position, sql.find("stdin"));
+        let err = copy_refusal("copy t from stdout").unwrap();
+        assert!(err.message.contains("FROM STDIN is not supported"), "{err}");
         assert!(copy_refusal("copy t from '/tmp/t.csv'").is_none());
         assert!(copy_refusal("select 1").is_none());
     }

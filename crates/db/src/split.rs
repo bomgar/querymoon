@@ -403,14 +403,24 @@ fn significant(sql: &str, dialect: Dialect) -> Vec<Sig> {
     tokens
 }
 
+/// A `COPY` statement's client-side stream, found by [`copy_stream`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyStream {
+    /// The byte range of the `STDIN` / `STDOUT` word.
+    pub word: Range<usize>,
+    /// `COPY ... FROM` (into a table) rather than `COPY ... TO`. The direction comes
+    /// from the keyword: PostgreSQL accepts either stream word after either one.
+    pub from: bool,
+}
+
 /// Where a PostgreSQL `COPY ... FROM STDIN` or `COPY ... TO STDOUT` names its
-/// client-side stream: the byte range of the `STDIN` / `STDOUT` word, judged from
+/// client-side stream (either word after either keyword), judged from
 /// the words outside strings, comments and parentheses (the column list, a
 /// `(query)` source, the options). Such a statement switches the connection into
 /// the copy sub-protocol, which the client cannot run; `COPY` to or from a server
 /// file or program is not affected. `None` for anything else.
 #[must_use]
-pub fn copy_stream(sql: &str, dialect: Dialect) -> Option<Range<usize>> {
+pub fn copy_stream(sql: &str, dialect: Dialect) -> Option<CopyStream> {
     if dialect != Dialect::Postgres {
         return None;
     }
@@ -420,8 +430,9 @@ pub fn copy_stream(sql: &str, dialect: Dialect) -> Option<Range<usize>> {
     };
     let mut first = true;
     let mut depth = 0usize;
-    // The previous significant token was `FROM` / `TO` at the top level.
-    let mut after_direction = false;
+    // The previous significant token was `FROM` (`Some(true)`) or `TO`
+    // (`Some(false)`) at the top level.
+    let mut direction: Option<bool> = None;
     let mut i = 0;
     while i < sql.len() {
         let (token, next) = scanner.token(i);
@@ -447,18 +458,23 @@ pub fn copy_stream(sql: &str, dialect: Dialect) -> Option<Range<usize>> {
             continue;
         }
         let at_top = depth == 0;
-        match word {
-            Some(w) if at_top && after_direction => {
+        match (word, direction) {
+            (Some(w), Some(from)) if at_top => {
                 let name = &sql[w.clone()];
                 return (name.eq_ignore_ascii_case("STDIN") || name.eq_ignore_ascii_case("STDOUT"))
-                    .then_some(w);
+                    .then_some(CopyStream { word: w, from });
             }
-            Some(w) if at_top => {
+            (Some(w), None) if at_top => {
                 let name = &sql[w];
-                after_direction =
-                    name.eq_ignore_ascii_case("FROM") || name.eq_ignore_ascii_case("TO");
+                direction = if name.eq_ignore_ascii_case("FROM") {
+                    Some(true)
+                } else if name.eq_ignore_ascii_case("TO") {
+                    Some(false)
+                } else {
+                    None
+                };
             }
-            _ => after_direction = false,
+            _ => direction = None,
         }
     }
     None
@@ -876,8 +892,19 @@ mod tests {
     #[test]
     fn recognises_copy_with_the_client_stream() {
         fn word(sql: &str) -> Option<&str> {
-            copy_stream(sql, Dialect::Postgres).map(|r| &sql[r])
+            copy_stream(sql, Dialect::Postgres).map(|c| &sql[c.word])
         }
+        fn from(sql: &str) -> Option<bool> {
+            copy_stream(sql, Dialect::Postgres).map(|c| c.from)
+        }
+        // The keyword decides the direction; either stream word goes with either.
+        assert_eq!(from("copy t from stdin"), Some(true));
+        assert_eq!(from("copy t to stdout"), Some(false));
+        assert_eq!(word("copy t to stdin"), Some("stdin"));
+        assert_eq!(from("copy t to stdin"), Some(false));
+        assert_eq!(word("copy t from stdout"), Some("stdout"));
+        assert_eq!(from("copy t from stdout"), Some(true));
+        assert_eq!(from("copy (select 1 from t) TO STDIN"), Some(false));
         assert_eq!(word("copy t from stdin"), Some("stdin"));
         assert_eq!(word("COPY t TO STDOUT"), Some("STDOUT"));
         assert_eq!(
