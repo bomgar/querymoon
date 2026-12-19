@@ -7,8 +7,8 @@
 use querymoon_db::config::{PasswordSource, PostgresConfig, SslMode};
 use querymoon_db::driver::{
     CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, FAILED_TRANSACTION,
-    ForeignKeyTarget, Index, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation,
-    RelationKind, ResultColumn, Session, TransactionState, test_connection,
+    ForeignKeyTarget, Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page,
+    Relation, RelationKind, ResultColumn, Session, TransactionState, test_connection,
 };
 use std::str::FromStr;
 use std::time::Duration;
@@ -1184,6 +1184,98 @@ async fn updates_never_run_on_a_replaced_connection() {
             .unwrap(),
         1
     );
+    other
+        .execute(&format!("drop table {table}"), 1)
+        .await
+        .unwrap();
+}
+
+/// Terminates the execution connection of `session` from `other`.
+async fn terminate_execution(session: &Session, other: &Session) {
+    let (_, page) = rows(session.execute("select pg_backend_pid()", 1).await.unwrap());
+    let pid = page.rows[0][0].clone().unwrap();
+    other
+        .execute(&format!("select pg_terminate_backend({pid})"), 1)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+#[tokio::test]
+async fn a_transaction_lost_with_its_connection_is_reported() {
+    let session = require_session!();
+    let other = require_session!();
+    let table = format!("querymoon_lost_tx_{}", std::process::id());
+    other
+        .execute(&format!("create table {table} (x int)"), 1)
+        .await
+        .unwrap();
+    let count = async || {
+        let (_, page) = rows(
+            other
+                .execute(&format!("select count(*) from {table}"), 1)
+                .await
+                .unwrap(),
+        );
+        page.rows[0][0].clone().unwrap()
+    };
+
+    // Commit: fails, says the transaction is gone; the state is idle after.
+    session.begin().await.unwrap();
+    session
+        .execute(&format!("insert into {table} values (1)"), 1)
+        .await
+        .unwrap();
+    terminate_execution(&session, &other).await;
+    assert_eq!(session.commit().await.unwrap_err().0, LOST_TRANSACTION);
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Idle
+    );
+    assert_eq!(count().await, "0");
+    // Committing again finds no transaction.
+    session.commit().await.unwrap();
+
+    // Running a statement: reported once, then it reconnects (auto-commit).
+    session.execute("begin", 1).await.unwrap();
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Active
+    );
+    let generation = session.exec_generation();
+    terminate_execution(&session, &other).await;
+    let err = session
+        .execute(&format!("insert into {table} values (2)"), 1)
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, LOST_TRANSACTION);
+    assert_eq!(count().await, "0");
+    session
+        .execute(&format!("insert into {table} values (3)"), 1)
+        .await
+        .unwrap();
+    assert_eq!(session.exec_generation(), generation + 1);
+    assert_eq!(count().await, "1");
+
+    // Rolling back a lost transaction succeeds: it was rolled back.
+    session.begin().await.unwrap();
+    terminate_execution(&session, &other).await;
+    session.rollback().await.unwrap();
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Idle
+    );
+
+    // Lost without a transaction: nothing to report, it reconnects.
+    session.execute("select 1", 1).await.unwrap();
+    session.transaction_state().await.unwrap();
+    terminate_execution(&session, &other).await;
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Idle
+    );
+    session.execute("select 1", 1).await.unwrap();
+
     other
         .execute(&format!("drop table {table}"), 1)
         .await

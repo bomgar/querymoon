@@ -14,7 +14,7 @@ pub use transactions::{
 use crate::connections::Connections;
 use querymoon_db::config::{ConnectionId, Engine};
 use querymoon_db::driver::catalog::Catalog;
-use querymoon_db::driver::{ExecError, Outcome, Page, ResultColumn, Session};
+use querymoon_db::driver::{ExecError, LOST_TRANSACTION, Outcome, Page, ResultColumn, Session};
 use querymoon_db::split::Dialect;
 use querymoon_lsp::execute::{
     BoxFuture, CheckUnavailable, Executor, Problem, ProgressSink, RunOutcome, RunRequest,
@@ -629,7 +629,11 @@ impl Execution {
             return Err(busy());
         }
         let session = self.sessions.session(connection).await?;
-        session.prepare_execution().await.map_err(|e| e.0)?;
+        if let Err(err) = session.prepare_execution().await {
+            // A transaction lost with the connection is gone: show it.
+            self.refresh_transaction(connection, &session).await;
+            return Err(err.0);
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         {
             let mut running = lock(&self.running);
@@ -844,7 +848,14 @@ impl Execution {
         };
         // Open the execution connection first, so cancelling can reach it at once.
         if let Err(err) = session.prepare_execution().await {
-            return reject(format!("Cannot connect to {connection_id}: {}", err.0));
+            // A transaction lost with the connection is gone: show it.
+            self.refresh_transaction(&request.connection, &session)
+                .await;
+            return reject(if err.0 == LOST_TRANSACTION {
+                format!("{connection_id}: {}", err.0)
+            } else {
+                format!("Cannot connect to {connection_id}: {}", err.0)
+            });
         }
         {
             let mut running = lock(&self.running);
@@ -864,9 +875,13 @@ impl Execution {
         }
         if let Err(err) = self.begin_if_manual(&request.connection, &session).await {
             lock(&self.running).remove(&request.connection);
-            return reject(format!(
-                "Cannot open a transaction on {connection_id}: {err}"
-            ));
+            self.refresh_transaction(&request.connection, &session)
+                .await;
+            return reject(if err == LOST_TRANSACTION {
+                format!("{connection_id}: {err}")
+            } else {
+                format!("Cannot open a transaction on {connection_id}: {err}")
+            });
         }
         let run_id = self.id();
         let dialect = session.dialect();

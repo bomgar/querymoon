@@ -411,9 +411,11 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   statement commits on its own unless your SQL starts a transaction (`BEGIN` …).
   With auto-commit off, a run opens a transaction, which stays open until you
   commit or roll back (strip, keys/commands above, or SQL). The state shown is the
-  one the database reports. Disconnecting, editing or deleting a connection, or
-  quitting the app while a transaction is open asks whether to commit, roll back
-  or cancel.
+  one the database reports. If the connection to the server is lost while a
+  transaction is open, the server rolls it back: Commit (or the next run) then
+  fails with that message, and the next run starts afresh. Disconnecting,
+  editing or deleting a connection, or quitting the app while a transaction is
+  open asks whether to commit, roll back or cancel.
 - **Paging** reads the query's result as it comes: nothing is added to your SQL,
   and pages never overlap or skip rows. A partly read result keeps its query open
   (in PostgreSQL: its snapshot and read locks; in MySQL a closed result's query is

@@ -211,6 +211,11 @@ pub enum TransactionState {
 pub const FAILED_TRANSACTION: &str =
     "The transaction failed; nothing can be committed. Roll it back.";
 
+/// Why a transaction cannot be committed (or the execution connection used)
+/// after the connection that held it was lost: the server rolled it back.
+pub const LOST_TRANSACTION: &str =
+    "The connection to the server was lost; its open transaction was rolled back.";
+
 /// An open connection to a database.
 pub enum Session {
     Postgres(Box<postgres::PgSession>),
@@ -546,7 +551,10 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The database could not be asked (e.g. the connection broke).
+    /// The database could not be asked, or the execution connection was lost
+    /// while a transaction was open on it ([`LOST_TRANSACTION`], reported once;
+    /// the state is idle afterwards). Running anything on the session reports
+    /// such a loss the same way before it reconnects.
     pub async fn transaction_state(&self) -> Result<TransactionState, DbError> {
         match self {
             Self::Postgres(s) => s.transaction_state().await,
@@ -577,8 +585,9 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The transaction failed ([`FAILED_TRANSACTION`]), or the commit did (it
-    /// then stays open on SQLite, e.g. while the database is locked).
+    /// The transaction failed ([`FAILED_TRANSACTION`]), its connection was lost
+    /// ([`LOST_TRANSACTION`]: it was rolled back), or the commit failed (it then
+    /// stays open on SQLite, e.g. while the database is locked).
     pub async fn commit(&self) -> Result<(), DbError> {
         match self.transaction_state().await? {
             TransactionState::Idle => Ok(()),
@@ -587,14 +596,19 @@ impl Session {
         }
     }
 
-    /// Rolls back the open (or failed) transaction; nothing happens without one.
-    /// Closes the open result.
+    /// Rolls back the open (or failed) transaction; nothing happens without one
+    /// (also when its connection was lost: the server rolled it back). Closes
+    /// the open result.
     ///
     /// # Errors
     ///
     /// The rollback failed.
     pub async fn rollback(&self) -> Result<(), DbError> {
-        match self.transaction_state().await? {
+        let state = match self.transaction_state().await {
+            Err(err) if err.0 == LOST_TRANSACTION => return Ok(()),
+            state => state?,
+        };
+        match state {
             TransactionState::Idle => Ok(()),
             TransactionState::Active | TransactionState::Failed => {
                 self.transaction("rollback").await

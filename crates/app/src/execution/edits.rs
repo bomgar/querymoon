@@ -440,7 +440,7 @@ async fn run_updates(
 /// badly (json, floats, booleans, time stamps), and a failure inside an open
 /// transaction leaves it usable.
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::execution::{QueryEvent, Sessions, StatementResult};
     use querymoon_db::config::{MysqlConfig, PasswordSource, PostgresConfig, SslMode};
@@ -501,7 +501,7 @@ mod tests {
         )
     }
 
-    fn postgres() -> Option<ConnectTarget> {
+    pub(in crate::execution) fn postgres() -> Option<ConnectTarget> {
         let url = std::env::var("QUERYMOON_TEST_POSTGRES_URL").ok()?;
         let (user, password, host, port, path) = parts(&url);
         Some(ConnectTarget::Postgres {
@@ -538,12 +538,12 @@ mod tests {
         })
     }
 
-    struct Fixture {
-        execution: Execution,
+    pub(in crate::execution) struct Fixture {
+        pub(in crate::execution) execution: Execution,
         events: Arc<Mutex<Vec<QueryEvent>>>,
     }
 
-    fn fixture(target: ConnectTarget) -> Fixture {
+    pub(in crate::execution) fn fixture(target: ConnectTarget) -> Fixture {
         let events: Arc<Mutex<Vec<QueryEvent>>> = Arc::default();
         let record = Arc::clone(&events);
         Fixture {
@@ -560,12 +560,12 @@ mod tests {
         }
     }
 
-    fn db() -> ConnectionId {
+    pub(in crate::execution) fn db() -> ConnectionId {
         ConnectionId::new("db").unwrap()
     }
 
     /// Runs one statement; returns the run id and the rows it returned.
-    async fn run(f: &Fixture, sql: &str) -> (u64, Vec<Vec<Cell>>) {
+    pub(in crate::execution) async fn run(f: &Fixture, sql: &str) -> (u64, Vec<Vec<Cell>>) {
         let (progress, _) = tokio::sync::mpsc::unbounded_channel();
         let outcome = f
             .execution

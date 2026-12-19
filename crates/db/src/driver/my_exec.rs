@@ -202,6 +202,13 @@ impl MyExec {
         self.ask(|reply| Command::Check { reply }).await;
     }
 
+    /// Whether the connection is gone, after a command failed: waits until the
+    /// task has handled the failure (it ends when the connection was lost).
+    pub async fn is_lost(&self) -> bool {
+        self.check().await;
+        self.is_closed()
+    }
+
     pub async fn execute(
         &self,
         sql: &str,
@@ -248,7 +255,7 @@ impl MyExec {
     pub async fn transaction_state(&self) -> Result<TransactionState, DbError> {
         self.ask(|reply| Command::State { reply })
             .await
-            .unwrap_or(Ok(TransactionState::Idle))
+            .unwrap_or_else(|| Err(gone()))
     }
 
     pub async fn close_result(&self) {
@@ -620,10 +627,7 @@ mod tests {
         assert!(exec.execute("select 1", 1, CellValues::Full).await.is_err());
         assert!(exec.fetch(1).await.is_err());
         assert!(exec.batch("commit").await.is_err());
-        assert_eq!(
-            exec.transaction_state().await.unwrap(),
-            TransactionState::Idle
-        );
+        assert!(exec.transaction_state().await.is_err());
         exec.close_result().await;
         exec.check().await;
         exec.close();

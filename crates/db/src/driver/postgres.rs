@@ -3,8 +3,8 @@
 use super::pg_exec::PgExec;
 use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
 use super::{
-    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
-    RelationKind, TransactionState,
+    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index,
+    LOST_TRANSACTION, Relation, RelationKind, TransactionState,
 };
 use crate::config::{PostgresConfig, SslMode};
 use std::fmt::Write as _;
@@ -31,6 +31,9 @@ pub struct PgSession {
     exec_path_stale: std::sync::atomic::AtomicBool,
     /// Counts execution connections opened: a transaction lives on one.
     exec_generation: std::sync::atomic::AtomicU64,
+    /// A transaction was open on the execution connection when last asked (or
+    /// begun): if that connection is lost, the loss is reported once.
+    exec_in_transaction: std::sync::atomic::AtomicBool,
 }
 
 /// The statement that makes `schema` the default (`None`: the server default).
@@ -178,6 +181,7 @@ impl PgSession {
             default_schema: Mutex::new(config.default_schema.clone()),
             exec_path_stale: std::sync::atomic::AtomicBool::new(false),
             exec_generation: std::sync::atomic::AtomicU64::new(0),
+            exec_in_transaction: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -209,12 +213,27 @@ impl PgSession {
         Arc::clone(&self.cancel)
     }
 
-    /// Opens the execution connection if it is not open (or was lost).
+    /// Forgets a lost execution connection. Fails with [`LOST_TRANSACTION`]
+    /// when a transaction was open on it (once: the next call finds none).
+    fn drop_lost(&self, exec: &mut Option<PgExec>) -> Result<(), DbError> {
+        if let Some(old) = exec.take() {
+            old.close();
+        }
+        if self
+            .exec_in_transaction
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(DbError(LOST_TRANSACTION.into()));
+        }
+        Ok(())
+    }
+
+    /// Opens the execution connection if it is not open (or was lost). A lost
+    /// one that held a transaction is reported ([`LOST_TRANSACTION`]) instead
+    /// of replaced, so nothing runs as if that transaction were still open.
     async fn ensure_exec(&self, exec: &mut Option<PgExec>) -> Result<(), DbError> {
         if exec.as_ref().is_none_or(PgExec::is_closed) {
-            if let Some(old) = exec.take() {
-                old.close();
-            }
+            self.drop_lost(exec)?;
             let (client, connection) = Self::open(&self.config, self.password.as_deref())
                 .await
                 .map_err(DbError::from)?;
@@ -281,30 +300,50 @@ impl PgSession {
         page_size: usize,
         values: CellValues,
     ) -> Result<Outcome, ExecError> {
-        let mut exec = self.exec.lock().await;
-        self.ensure_exec(&mut exec).await?;
-        if self
-            .exec_path_stale
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-            && let Some(exec) = exec.as_mut()
-        {
-            exec.batch(&search_path_sql(self.schema().as_deref()))
-                .await
-                .map_err(ExecError::from)?;
+        let mut guard = self.exec.lock().await;
+        self.ensure_exec(&mut guard).await?;
+        let Some(exec) = guard.as_mut() else {
+            return Err(ExecError::new("no execution connection"));
+        };
+        let result = async {
+            if self
+                .exec_path_stale
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                exec.batch(&search_path_sql(self.schema().as_deref()))
+                    .await
+                    .map_err(ExecError::from)?;
+            }
+            exec.execute(sql, page_size, values).await
         }
-        match exec.as_mut() {
-            Some(exec) => exec.execute(sql, page_size, values).await,
-            None => Err(ExecError::new("no execution connection")),
+        .await;
+        // Failed because the connection was lost: say what became of the
+        // transaction.
+        if result.is_err() && guard.as_ref().is_some_and(PgExec::is_closed) {
+            self.drop_lost(&mut guard)?;
         }
+        result
     }
 
-    /// The transaction state of the execution connection (idle when it is not
-    /// open: a lost connection lost its transaction).
+    /// The transaction state of the execution connection: idle when it is not
+    /// open, [`LOST_TRANSACTION`] (once) when it was lost with a transaction.
     pub async fn transaction_state(&self) -> Result<TransactionState, DbError> {
-        match self.exec.lock().await.as_mut() {
-            Some(exec) if !exec.is_closed() => exec.transaction_state().await,
-            _ => Ok(TransactionState::Idle),
+        let mut guard = self.exec.lock().await;
+        if let Some(exec) = guard.as_mut().filter(|e| !e.is_closed()) {
+            match exec.transaction_state().await {
+                Ok(state) => {
+                    self.exec_in_transaction.store(
+                        state != TransactionState::Idle,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                    return Ok(state);
+                }
+                Err(err) if !exec.is_closed() => return Err(err),
+                Err(_) => {} // Lost (also while asking).
+            }
         }
+        self.drop_lost(&mut guard)?;
+        Ok(TransactionState::Idle)
     }
 
     /// Runs a transaction statement (`begin`, `commit`, `rollback`) on the
@@ -313,7 +352,12 @@ impl PgSession {
         let mut exec = self.exec.lock().await;
         self.ensure_exec(&mut exec).await?;
         match exec.as_mut() {
-            Some(exec) => exec.batch(sql).await,
+            Some(exec) => {
+                exec.batch(sql).await?;
+                self.exec_in_transaction
+                    .store(sql == "begin", std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
             None => Err(DbError("no execution connection".into())),
         }
     }

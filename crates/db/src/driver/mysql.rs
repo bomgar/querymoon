@@ -4,8 +4,8 @@
 use super::my_exec::MyExec;
 use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
 use super::{
-    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
-    RelationKind, TransactionState, referential_action,
+    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index,
+    LOST_TRANSACTION, Relation, RelationKind, TransactionState, referential_action,
 };
 use crate::config::{MysqlConfig, SslMode};
 use mysql_async::prelude::Queryable;
@@ -265,6 +265,9 @@ pub struct MySession {
     exec_db_stale: std::sync::atomic::AtomicBool,
     /// Counts execution connections opened: a transaction lives on one.
     exec_generation: std::sync::atomic::AtomicU64,
+    /// A transaction was open on the execution connection when last asked (or
+    /// begun): if that connection is lost, the loss is reported once.
+    exec_in_transaction: std::sync::atomic::AtomicBool,
 }
 
 impl MySession {
@@ -290,6 +293,7 @@ impl MySession {
             default_database: Mutex::new(config.database.clone()),
             exec_db_stale: std::sync::atomic::AtomicBool::new(false),
             exec_generation: std::sync::atomic::AtomicU64::new(0),
+            exec_in_transaction: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -365,15 +369,30 @@ impl MySession {
         self.killer.clone()
     }
 
-    /// Opens the execution connection if it is not open (or was lost).
+    /// Forgets a lost execution connection. Fails with [`LOST_TRANSACTION`]
+    /// when a transaction was open on it (once: the next call finds none).
+    fn drop_lost(&self, exec: &mut Option<MyExec>) -> Result<(), DbError> {
+        if let Some(old) = exec.take() {
+            old.close();
+        }
+        if self
+            .exec_in_transaction
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(DbError(LOST_TRANSACTION.into()));
+        }
+        Ok(())
+    }
+
+    /// Opens the execution connection if it is not open (or was lost). A lost
+    /// one that held a transaction is reported ([`LOST_TRANSACTION`]) instead
+    /// of replaced, so nothing runs as if that transaction were still open.
     async fn ensure_exec(&self, exec: &mut Option<MyExec>) -> Result<(), DbError> {
         if let Some(open) = exec.as_ref() {
             open.check().await;
         }
         if exec.as_ref().is_none_or(MyExec::is_closed) {
-            if let Some(old) = exec.take() {
-                old.close();
-            }
+            self.drop_lost(exec)?;
             let database = self.database();
             let (mut conn, opts) =
                 connect(&self.config, self.password.as_deref(), database.as_deref())
@@ -404,19 +423,28 @@ impl MySession {
         page_size: usize,
         values: CellValues,
     ) -> Result<Outcome, ExecError> {
-        let mut exec = self.exec.lock().await;
-        self.ensure_exec(&mut exec).await?;
-        let Some(exec) = exec.as_ref() else {
+        let mut guard = self.exec.lock().await;
+        self.ensure_exec(&mut guard).await?;
+        let Some(exec) = guard.as_ref() else {
             return Err(ExecError::new("no execution connection"));
         };
-        if self
-            .exec_db_stale
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-            && let Some(database) = self.database()
-        {
-            exec.batch(&use_sql(&database)).await?;
+        let result = async {
+            if self
+                .exec_db_stale
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+                && let Some(database) = self.database()
+            {
+                exec.batch(&use_sql(&database)).await?;
+            }
+            exec.execute(sql, page_size, values).await
         }
-        exec.execute(sql, page_size, values).await
+        .await;
+        // Failed because the connection was lost: say what became of the
+        // transaction.
+        if result.is_err() && exec.is_lost().await {
+            self.drop_lost(&mut guard)?;
+        }
+        result
     }
 
     /// Which execution connection is open (changes when it is replaced).
@@ -447,13 +475,25 @@ impl MySession {
         exec.update(sql).await
     }
 
-    /// The transaction state of the execution connection (idle when it is not
-    /// open: a lost connection lost its transaction).
+    /// The transaction state of the execution connection: idle when it is not
+    /// open, [`LOST_TRANSACTION`] (once) when it was lost with a transaction.
     pub async fn transaction_state(&self) -> Result<TransactionState, DbError> {
-        match self.exec.lock().await.as_ref() {
-            Some(exec) if !exec.is_closed() => exec.transaction_state().await,
-            _ => Ok(TransactionState::Idle),
+        let mut guard = self.exec.lock().await;
+        if let Some(exec) = guard.as_ref().filter(|e| !e.is_closed()) {
+            match exec.transaction_state().await {
+                Ok(state) => {
+                    self.exec_in_transaction.store(
+                        state != TransactionState::Idle,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                    return Ok(state);
+                }
+                Err(err) if !exec.is_lost().await => return Err(err),
+                Err(_) => {} // Lost (also while asking).
+            }
         }
+        self.drop_lost(&mut guard)?;
+        Ok(TransactionState::Idle)
     }
 
     /// Runs a transaction statement (`begin`, `commit`, `rollback`) on the
@@ -462,7 +502,12 @@ impl MySession {
         let mut exec = self.exec.lock().await;
         self.ensure_exec(&mut exec).await?;
         match exec.as_ref() {
-            Some(exec) => exec.batch(sql).await,
+            Some(exec) => {
+                exec.batch(sql).await?;
+                self.exec_in_transaction
+                    .store(sql == "begin", std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
             None => Err(DbError("no execution connection".into())),
         }
     }

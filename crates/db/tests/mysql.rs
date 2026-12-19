@@ -7,8 +7,8 @@
 use querymoon_db::config::{MysqlConfig, PasswordSource, SslMode};
 use querymoon_db::driver::{
     CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, ForeignKeyTarget,
-    Index, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn,
-    Session, Severity, TransactionState, test_connection,
+    Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation,
+    RelationKind, ResultColumn, Session, Severity, TransactionState, test_connection,
 };
 use querymoon_db::split::Dialect;
 use std::time::{Duration, Instant};
@@ -1043,6 +1043,77 @@ async fn columns_know_their_table_column() {
                 .await
                 .is_err()
         );
+        server.drop_database(session, &db).await;
+    }
+}
+
+/// Kills the execution connection of `session` from `other`.
+async fn kill_execution(session: &Session, other: &Session) {
+    let (_, page) = rows(session.execute("select connection_id()", 1).await.unwrap());
+    let id = page.rows[0][0].clone().unwrap();
+    other.execute(&format!("kill {id}"), 1).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+#[tokio::test]
+async fn a_transaction_lost_with_its_connection_is_reported() {
+    for server in servers() {
+        let (session, db) = server.with_database("qm_lost_tx").await;
+        let other = server.connect().await;
+        session.execute("create table t (x int)", 1).await.unwrap();
+        let count = async || {
+            let (_, page) = rows(
+                other
+                    .execute(&format!("select count(*) from {db}.t"), 1)
+                    .await
+                    .unwrap(),
+            );
+            page.rows[0][0].clone().unwrap()
+        };
+
+        // Commit: fails, says the transaction is gone; the state is idle after.
+        session.begin().await.unwrap();
+        session
+            .execute("insert into t values (1)", 1)
+            .await
+            .unwrap();
+        kill_execution(&session, &other).await;
+        assert_eq!(session.commit().await.unwrap_err().0, LOST_TRANSACTION);
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Idle
+        );
+        assert_eq!(count().await, "0");
+        session.commit().await.unwrap();
+
+        // Running a statement: reported once, then it reconnects.
+        session.execute("start transaction", 1).await.unwrap();
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Active
+        );
+        kill_execution(&session, &other).await;
+        let err = session
+            .execute("insert into t values (2)", 1)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.message);
+        assert_eq!(err, Err(LOST_TRANSACTION.to_owned()));
+        session
+            .execute("insert into t values (3)", 1)
+            .await
+            .unwrap();
+        assert_eq!(count().await, "1");
+
+        // Rolling back a lost transaction succeeds: it was rolled back.
+        session.begin().await.unwrap();
+        kill_execution(&session, &other).await;
+        session.rollback().await.unwrap();
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Idle
+        );
+        other.close().await;
         server.drop_database(session, &db).await;
     }
 }
