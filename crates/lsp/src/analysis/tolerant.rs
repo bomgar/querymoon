@@ -351,9 +351,12 @@ fn select_items(
     (columns, star_from)
 }
 
-/// Table references and CTEs of the statement, each table with its group.
-fn scope(st: &Statement) -> (Vec<(usize, TableRef)>, Vec<Cte>) {
+/// Table references and CTEs of the statement, each table with its group, and the
+/// indices (into the tables) of derived tables' aliases: names in scope that
+/// read no table themselves.
+fn scope(st: &Statement) -> (Vec<(usize, TableRef)>, Vec<Cte>, Vec<usize>) {
     let mut tables: Vec<(usize, TableRef)> = Vec::new();
+    let mut derived_aliases = Vec::new();
     // Derived tables and CTE bodies: (alias/name, open index, explicit columns).
     let mut derived: Vec<(String, usize, Vec<String>, bool)> = Vec::new();
     // The indexed table: in scope for the whole statement (column list, INCLUDE,
@@ -395,13 +398,18 @@ fn scope(st: &Statement) -> (Vec<(usize, TableRef)>, Vec<Cte>) {
         if TABLE_WORDS.iter().any(|w| t.is(w)) {
             let list = t.is("from");
             let mut j = i + 1;
+            // The first derived table's body: scanned afterwards for its own
+            // tables (in its group), like any other subquery.
+            let mut first_body = None;
             loop {
                 if st.token(j).is_some_and(|n| n.kind == Kind::Open) {
                     // Derived table: ( select ... ) [AS] alias
+                    first_body.get_or_insert(j + 1);
                     let close = st.matching_close(j);
                     let (name, after) = alias(st, close + 1);
                     if let Some(name) = name {
                         derived.push((name.clone(), j, Vec::new(), false));
+                        derived_aliases.push(tables.len());
                         tables.push((
                             group,
                             TableRef {
@@ -436,7 +444,9 @@ fn scope(st: &Statement) -> (Vec<(usize, TableRef)>, Vec<Cte>) {
                     break;
                 }
             }
-            i = j.max(i + 1);
+            // Resume inside the first derived table. The rest of the list is
+            // scanned again, which only acts on later derived tables' bodies.
+            i = first_body.unwrap_or(j).max(i + 1);
             continue;
         }
         i += 1;
@@ -456,7 +466,7 @@ fn scope(st: &Statement) -> (Vec<(usize, TableRef)>, Vec<Cte>) {
             }
         })
         .collect();
-    (tables, ctes)
+    (tables, ctes, derived_aliases)
 }
 
 /// Parses CTE definitions after WITH.
@@ -581,7 +591,7 @@ impl SqlAnalysis for Tolerant {
             }
             Some(_) => Expected::Column,
         };
-        let (tables, ctes) = scope(&st);
+        let (tables, ctes, _) = scope(&st);
         CompletionContext {
             qualifier,
             prefix,
@@ -616,7 +626,7 @@ impl SqlAnalysis for Tolerant {
             parts.insert(0, st.tokens[i - 2].text.clone());
             i -= 2;
         }
-        let (tables, ctes) = scope(&st);
+        let (tables, ctes, _) = scope(&st);
         Some(Reference {
             parts,
             range: st.tokens[at].range.clone(),
@@ -636,7 +646,8 @@ pub struct Reads {
 }
 
 /// The tables a statement reads, from its tokens (no parse: an unusual
-/// statement may list too many, e.g. `extract(year from d)` reads "d").
+/// statement may list too many, e.g. `extract(year from d)` reads "d"). A derived
+/// table's alias is no read; the tables inside it are.
 #[must_use]
 pub fn reads(sql: &str, dialect: Dialect) -> Reads {
     let st = Statement::new(sql, 0, dialect);
@@ -644,8 +655,14 @@ pub fn reads(sql: &str, dialect: Dialect) -> Reads {
         .tokens
         .iter()
         .any(|t| t.is("union") || t.is("intersect") || t.is("except"));
+    let (tables, _, derived_aliases) = scope(&st);
     Reads {
-        tables: scope(&st).0.into_iter().map(|(_, table)| table).collect(),
+        tables: tables
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !derived_aliases.contains(i))
+            .map(|(_, (_, table))| table)
+            .collect(),
         compound,
     }
 }
@@ -674,6 +691,19 @@ mod tests {
         assert_eq!(
             names("with x as (select * from t) select * from x a join x b on true"),
             ["t", "x", "x"]
+        );
+        assert_eq!(
+            names("select * from orders o join (select * from orders) x on x.id = o.parent_id"),
+            ["orders", "orders"]
+        );
+        assert_eq!(
+            names("select * from (select * from (select id from a) i) o, (select 1 from b) p, c"),
+            ["c", "a", "b"]
+        );
+        // A derived table named like the table it reads reads that table once.
+        assert_eq!(
+            names("select * from (select * from orders where status = 'open') orders"),
+            ["orders"]
         );
         assert!(!reads("select a from t", Dialect::Postgres).compound);
         assert!(reads("select a from t union all select a from u", Dialect::Sqlite).compound);
@@ -796,6 +826,34 @@ mod tests {
         assert_eq!(c.ctes[2].columns, ["one", "x"]);
         assert!(c.tables.contains(&table(None, "recent", Some("r"))));
         assert!(c.tables.contains(&table(None, "d", None)));
+    }
+
+    #[test]
+    fn derived_tables_have_their_own_scope() {
+        // Inside the derived table: its own tables (and the outer ones).
+        let c = context("select * from a, (select | from users u) x");
+        assert_eq!(
+            c.tables,
+            [
+                table(None, "a", None),
+                table(None, "x", None),
+                table(None, "users", Some("u"))
+            ]
+        );
+        let c = context("select * from a join (select * from b where b.| ) y on true");
+        assert!(c.tables.contains(&table(None, "b", None)));
+        // Outside it: only the derived table, not what it reads.
+        let c = context("select | from (select * from orders) o");
+        assert_eq!(c.tables, [table(None, "o", None)]);
+        assert_eq!(c.ctes.len(), 1);
+        assert_eq!(c.ctes[0].name, "o");
+        assert_eq!(c.ctes[0].star_from, [table(None, "orders", None)]);
+        let c = context("select | from t join (select x.* from x, y) j on true");
+        assert_eq!(c.tables, [table(None, "t", None), table(None, "j", None)]);
+        assert_eq!(
+            c.ctes[0].star_from,
+            [table(None, "x", None), table(None, "y", None)]
+        );
     }
 
     #[test]

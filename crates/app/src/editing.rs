@@ -824,6 +824,19 @@ mod tests {
             .is_err()
         );
         let err = reads_rows_once(
+            "select * from orders o join (select * from orders) x on x.id = o.parent_id",
+            Dialect::Postgres,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("orders is read more than once"), "{err}");
+        assert_eq!(
+            reads_rows_once(
+                "select o.* from orders o join (select * from customers) c on c.id = o.customer_id",
+                Dialect::Postgres
+            ),
+            Ok(())
+        );
+        let err = reads_rows_once(
             "select id from a union all select id from b",
             Dialect::Sqlite,
         )
@@ -831,6 +844,23 @@ mod tests {
         assert!(err.contains("UNION"), "{err}");
         assert_eq!(
             reads_rows_once("select t.* from t join u on u.t_id = t.id", Dialect::Mysql),
+            Ok(())
+        );
+        // A derived table's alias is no second read, even when it is named like a
+        // table the statement reads.
+        assert_eq!(
+            reads_rows_once(
+                "select * from (select * from orders where status = 'open') orders",
+                Dialect::Postgres
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            reads_rows_once(
+                "select c.* from customers c join (select customer_id, count(*) n from orders \
+                 group by 1) orders on orders.customer_id = c.id",
+                Dialect::Postgres
+            ),
             Ok(())
         );
     }
