@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { fakeSessionBackend, sessionState } from "../test/sessionBackend";
-import { ConnectionHeader, FAILED_HINT } from "./ConnectionHeader";
+import { ConnectionHeader, FAILED_HINT, LOST_HINT } from "./ConnectionHeader";
 import type { SessionBackend } from "./useSessionState";
 
 const toolbar = () => screen.findByRole("toolbar", { name: "Connection" });
@@ -64,6 +64,19 @@ describe("ConnectionHeader", () => {
     const commit = screen.getByRole("button", { name: "Commit" });
     expect(commit).toBeDisabled();
     expect(commit).toHaveAttribute("title", FAILED_HINT);
+    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+    await waitFor(() => expect(fake.calls).toEqual(["rollback pg"]));
+  });
+
+  it("offers only rollback for a lost transaction", async () => {
+    const fake = fakeSessionBackend([sessionState({ transaction: "lost" })]);
+    render(<ConnectionHeader connectionId="pg" backend={fake.backend} />);
+    await toolbar();
+    expect(screen.getByRole("status")).toHaveTextContent("Transaction lost");
+    expect(screen.getByRole("status")).toHaveAttribute("title", LOST_HINT);
+    const commit = screen.getByRole("button", { name: "Commit" });
+    expect(commit).toBeDisabled();
+    expect(commit).toHaveAttribute("title", LOST_HINT);
     fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
     await waitFor(() => expect(fake.calls).toEqual(["rollback pg"]));
   });

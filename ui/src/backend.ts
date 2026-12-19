@@ -657,8 +657,12 @@ export function cancelQuery(connectionId: string): Promise<void> {
 
 // ---- Sessions & transactions -----------------------------------------------------
 
-/** Mirrors `driver::TransactionState`, as the database reports it. */
-export type TransactionState = "idle" | "active" | "failed";
+/**
+ * Mirrors `driver::TransactionState`, as the database reports it. `lost`: the
+ * connection was lost with the transaction open (the server rolled it back);
+ * nothing runs until it is rolled back here too.
+ */
+export type TransactionState = "idle" | "active" | "failed" | "lost";
 
 /**
  * Mirrors `execution::SessionState`: what the connection header shows about a

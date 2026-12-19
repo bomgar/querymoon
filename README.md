@@ -412,8 +412,8 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   With auto-commit off, a run opens a transaction, which stays open until you
   commit or roll back (strip, keys/commands above, or SQL). The state shown is the
   one the database reports. If the connection to the server is lost while a
-  transaction is open, the server rolls it back: Commit (or the next run) then
-  fails with that message, and the next run starts afresh. Disconnecting,
+  transaction is open, the server rolls it back: the strip shows "Transaction
+  lost", and Commit and runs are refused until you roll back. Disconnecting,
   editing or deleting a connection, or quitting the app while a transaction is
   open asks whether to commit, roll back or cancel.
 - **Paging** reads the query's result as it comes: nothing is added to your SQL,

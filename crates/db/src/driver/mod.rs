@@ -12,6 +12,7 @@ pub use postgres::search_path_sql;
 mod result;
 mod sqlite;
 mod sqlite_exec;
+mod watch;
 
 pub use result::{
     Cell, CellValues, ColumnKind, ColumnOrigin, ExecError, MAX_CELL_CHARS, MAX_MODIFYING_ROWS,
@@ -205,16 +206,20 @@ pub enum TransactionState {
     /// The transaction failed (PostgreSQL refuses every statement until it is
     /// rolled back); commit is not possible.
     Failed,
+    /// The execution connection was lost while the transaction was open: the
+    /// server rolled it back. Like a failed one, nothing runs until it is
+    /// rolled back here too; commit is not possible.
+    Lost,
 }
 
 /// Why a failed transaction cannot be committed.
 pub const FAILED_TRANSACTION: &str =
     "The transaction failed; nothing can be committed. Roll it back.";
 
-/// Why a transaction cannot be committed (or the execution connection used)
-/// after the connection that held it was lost: the server rolled it back.
-pub const LOST_TRANSACTION: &str =
-    "The connection to the server was lost; its open transaction was rolled back.";
+/// Why a lost transaction ([`TransactionState::Lost`]) cannot be committed,
+/// and nothing runs until it is rolled back.
+pub const LOST_TRANSACTION: &str = "The connection to the server was lost; the server rolled \
+     back the open transaction. Roll it back to continue.";
 
 /// An open connection to a database.
 pub enum Session {
@@ -551,10 +556,8 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The database could not be asked, or the execution connection was lost
-    /// while a transaction was open on it ([`LOST_TRANSACTION`], reported once;
-    /// the state is idle afterwards). Running anything on the session reports
-    /// such a loss the same way before it reconnects.
+    /// The database could not be asked. (A connection lost with a transaction
+    /// is [`TransactionState::Lost`]; one lost without is idle.)
     pub async fn transaction_state(&self) -> Result<TransactionState, DbError> {
         match self {
             Self::Postgres(s) => s.transaction_state().await,
@@ -586,31 +589,28 @@ impl Session {
     /// # Errors
     ///
     /// The transaction failed ([`FAILED_TRANSACTION`]), its connection was lost
-    /// ([`LOST_TRANSACTION`]: it was rolled back), or the commit failed (it then
-    /// stays open on SQLite, e.g. while the database is locked).
+    /// ([`LOST_TRANSACTION`]: the server rolled it back), or the commit failed
+    /// (it then stays open on SQLite, e.g. while the database is locked).
     pub async fn commit(&self) -> Result<(), DbError> {
         match self.transaction_state().await? {
             TransactionState::Idle => Ok(()),
             TransactionState::Failed => Err(DbError(FAILED_TRANSACTION.into())),
+            TransactionState::Lost => Err(DbError(LOST_TRANSACTION.into())),
             TransactionState::Active => self.transaction("commit").await,
         }
     }
 
-    /// Rolls back the open (or failed) transaction; nothing happens without one
-    /// (also when its connection was lost: the server rolled it back). Closes
-    /// the open result.
+    /// Rolls back the open, failed or lost transaction (a lost one was rolled
+    /// back by the server: the session just goes on); nothing happens without
+    /// one. Closes the open result.
     ///
     /// # Errors
     ///
     /// The rollback failed.
     pub async fn rollback(&self) -> Result<(), DbError> {
-        let state = match self.transaction_state().await {
-            Err(err) if err.0 == LOST_TRANSACTION => return Ok(()),
-            state => state?,
-        };
-        match state {
+        match self.transaction_state().await? {
             TransactionState::Idle => Ok(()),
-            TransactionState::Active | TransactionState::Failed => {
+            TransactionState::Active | TransactionState::Failed | TransactionState::Lost => {
                 self.transaction("rollback").await
             }
         }

@@ -1190,37 +1190,77 @@ async fn updates_never_run_on_a_replaced_connection() {
         .unwrap();
 }
 
-/// Terminates the execution connection of `session` from `other`.
-async fn terminate_execution(session: &Session, other: &Session) {
+/// The backend pid of the session's execution connection.
+async fn backend_pid(session: &Session) -> String {
     let (_, page) = rows(session.execute("select pg_backend_pid()", 1).await.unwrap());
-    let pid = page.rows[0][0].clone().unwrap();
+    page.rows[0][0].clone().unwrap()
+}
+
+/// Terminates backend `pid` from `other`.
+async fn terminate(other: &Session, pid: &str) {
     other
         .execute(&format!("select pg_terminate_backend({pid})"), 1)
         .await
         .unwrap();
+}
+
+/// Terminates the execution connection of `session` from `other` and waits
+/// until the client has seen it.
+async fn terminate_execution(session: &Session, other: &Session) {
+    let pid = backend_pid(session).await;
+    terminate(other, &pid).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 }
 
+/// The rows in `table`, counted from `other`.
+async fn count(other: &Session, table: &str) -> String {
+    let (_, page) = rows(
+        other
+            .execute(&format!("select count(*) from {table}"), 1)
+            .await
+            .unwrap(),
+    );
+    page.rows[0][0].clone().unwrap()
+}
+
+/// The session refuses everything until the lost transaction is rolled back.
+async fn assert_lost(session: &Session) {
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Lost
+    );
+    assert_eq!(session.commit().await.unwrap_err().0, LOST_TRANSACTION);
+    let err = session.execute("select 1", 1).await.unwrap_err();
+    assert_eq!(err.message, LOST_TRANSACTION);
+    assert_eq!(session.begin().await.unwrap_err().0, LOST_TRANSACTION);
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Lost,
+        "it stays lost"
+    );
+    session.rollback().await.unwrap();
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Idle
+    );
+    session.execute("select 1", 1).await.unwrap();
+}
+
 #[tokio::test]
-async fn a_transaction_lost_with_its_connection_is_reported() {
+async fn a_transaction_lost_with_its_connection_stays_lost_until_rolled_back() {
     let session = require_session!();
     let other = require_session!();
     let table = format!("querymoon_lost_tx_{}", std::process::id());
     other
+        .execute(&format!("drop table if exists {table}"), 1)
+        .await
+        .unwrap();
+    other
         .execute(&format!("create table {table} (x int)"), 1)
         .await
         .unwrap();
-    let count = async || {
-        let (_, page) = rows(
-            other
-                .execute(&format!("select count(*) from {table}"), 1)
-                .await
-                .unwrap(),
-        );
-        page.rows[0][0].clone().unwrap()
-    };
 
-    // Commit: fails, says the transaction is gone; the state is idle after.
+    // Commit after the loss fails and says why; nothing was stored.
     session.begin().await.unwrap();
     session
         .execute(&format!("insert into {table} values (1)"), 1)
@@ -1228,54 +1268,104 @@ async fn a_transaction_lost_with_its_connection_is_reported() {
         .unwrap();
     terminate_execution(&session, &other).await;
     assert_eq!(session.commit().await.unwrap_err().0, LOST_TRANSACTION);
-    assert_eq!(
-        session.transaction_state().await.unwrap(),
-        TransactionState::Idle
-    );
-    assert_eq!(count().await, "0");
-    // Committing again finds no transaction.
-    session.commit().await.unwrap();
+    assert_lost(&session).await;
+    assert_eq!(count(&other, &table).await, "0");
 
-    // Running a statement: reported once, then it reconnects (auto-commit).
+    // Opened by SQL; the next statement finds the connection lost.
     session.execute("begin", 1).await.unwrap();
+    session
+        .execute(&format!("insert into {table} values (2)"), 1)
+        .await
+        .unwrap();
     assert_eq!(
         session.transaction_state().await.unwrap(),
         TransactionState::Active
     );
-    let generation = session.exec_generation();
     terminate_execution(&session, &other).await;
     let err = session
-        .execute(&format!("insert into {table} values (2)"), 1)
+        .execute(&format!("insert into {table} values (3)"), 1)
         .await
         .unwrap_err();
     assert_eq!(err.message, LOST_TRANSACTION);
-    assert_eq!(count().await, "0");
-    session
-        .execute(&format!("insert into {table} values (3)"), 1)
+    assert_lost(&session).await;
+    assert_eq!(count(&other, &table).await, "0");
+
+    // Lost without a transaction: it just reconnects.
+    terminate_execution(&session, &other).await;
+    assert_eq!(
+        session.transaction_state().await.unwrap(),
+        TransactionState::Idle
+    );
+    session.execute("select 1", 1).await.unwrap();
+
+    other
+        .execute(&format!("drop table {table}"), 1)
         .await
         .unwrap();
-    assert_eq!(session.exec_generation(), generation + 1);
-    assert_eq!(count().await, "1");
+}
 
-    // Rolling back a lost transaction succeeds: it was rolled back.
+#[tokio::test]
+async fn a_transaction_lost_while_a_statement_runs_is_reported_by_it() {
+    let session = require_session!();
+    let other = require_session!();
     session.begin().await.unwrap();
-    terminate_execution(&session, &other).await;
-    session.rollback().await.unwrap();
-    assert_eq!(
-        session.transaction_state().await.unwrap(),
-        TransactionState::Idle
-    );
+    let pid = backend_pid(&session).await;
+    // No waiting: the statement gets the server's FATAL before the client
+    // has seen the connection close.
+    let (result, ()) = tokio::join!(session.execute("select pg_sleep(10)", 1), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        terminate(&other, &pid).await;
+    });
+    assert_eq!(result.unwrap_err().message, LOST_TRANSACTION);
+    assert_lost(&session).await;
+}
 
-    // Lost without a transaction: nothing to report, it reconnects.
-    session.execute("select 1", 1).await.unwrap();
-    session.transaction_state().await.unwrap();
-    terminate_execution(&session, &other).await;
-    assert_eq!(
-        session.transaction_state().await.unwrap(),
-        TransactionState::Idle
-    );
-    session.execute("select 1", 1).await.unwrap();
+#[tokio::test]
+async fn a_transaction_lost_while_paging_or_editing_is_reported() {
+    let session = require_session!();
+    let other = require_session!();
 
+    // Paging an open result inside a transaction.
+    session.begin().await.unwrap();
+    let pid = backend_pid(&session).await;
+    let (_, page) = rows(
+        session
+            .execute("select g from generate_series(1, 5000000) g", 10)
+            .await
+            .unwrap(),
+    );
+    assert!(page.more);
+    terminate(&other, &pid).await;
+    let err = loop {
+        match session.fetch(10_000).await {
+            Ok(page) => assert!(page.more, "the result ended before the loss"),
+            Err(err) => break err,
+        }
+    };
+    assert_eq!(err.0, LOST_TRANSACTION);
+    assert_lost(&session).await;
+
+    // An edited cell's UPDATE inside a transaction.
+    let table = format!("querymoon_lost_edit_{}", std::process::id());
+    other
+        .execute(&format!("drop table if exists {table}"), 1)
+        .await
+        .unwrap();
+    other
+        .execute(&format!("create table {table} (id int, v text)"), 1)
+        .await
+        .unwrap();
+    other
+        .execute(&format!("insert into {table} values (1, 'a')"), 1)
+        .await
+        .unwrap();
+    session.begin().await.unwrap();
+    let pid = backend_pid(&session).await;
+    let generation = session.exec_generation();
+    terminate(&other, &pid).await;
+    let update = format!("update {table} set v = 'b' where id = 1");
+    assert!(session.execute_update(&update, generation).await.is_err());
+    assert_lost(&session).await;
     other
         .execute(&format!("drop table {table}"), 1)
         .await

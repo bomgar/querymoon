@@ -52,18 +52,24 @@ an open transaction back without a word (#16).
 - **Commit** of a failed transaction is refused (PostgreSQL would silently roll
   it back); Rollback is offered. Commit and Rollback are refused while a query
   runs on the connection (cancel it first).
-- 2026-12-19 (#103): **A transaction lost with its connection is reported,
-  never passed off as committed.** The server rolls it back when the execution
-  connection is lost; a lost connection used to read as "no transaction", so
-  Commit reported success and a manual-mode run quietly began a new one. The
-  driver now remembers whether a transaction was open on the execution
-  connection (last probe, `begin`/`commit`/`rollback`); when that connection is
-  found lost, the next transaction-state read, commit or statement fails once
-  with "The connection to the server was lost; its open transaction was rolled
-  back." (`LOST_TRANSACTION`) instead of reconnecting silently. Afterwards the
-  state is idle and the next run reconnects (with auto-commit off it opens a
-  new transaction). Rollback of a lost transaction succeeds (it was rolled
-  back). PostgreSQL and MySQL/MariaDB alike; SQLite cannot lose its connection.
+- 2026-12-19 (#103): **A transaction lost with its connection is a state of
+  its own, `lost`, never passed off as committed.** The server rolls it back
+  when the execution connection is lost; a lost connection used to read as "no
+  transaction", so Commit reported success and a manual-mode run quietly began
+  a new one. The driver remembers whether a transaction was open on the
+  execution connection (last probe, `begin`/`commit`/`rollback`). Whatever
+  finds that connection lost (state probe, statement, page fetch, cell-edit
+  `UPDATE`, commit; after a failed command an empty query tells a lost
+  PostgreSQL connection apart without depending on timing) turns the state
+  into `lost`, which stays until rolled back, like a failed transaction: the
+  header shows "Transaction lost", Commit is refused with "The connection to
+  the server was lost; the server rolled back the open transaction. Roll it
+  back to continue." (`LOST_TRANSACTION`), runs and edits are refused with the
+  same message, and Rollback only clears it (the next run reconnects).
+  Rejected: reporting the loss once and going on, since every path that
+  happens to notice it first (e.g. the state refresh after a run) would have
+  to tell the user. PostgreSQL and MySQL/MariaDB alike; SQLite cannot lose its
+  connection.
 - **Neovim:** LSP commands `querymoon.commit`, `querymoon.rollback`,
   `querymoon.toggleAutoCommit`; user commands `:QuerymoonCommit`,
   `:QuerymoonRollback`, `:QuerymoonAutoCommit`; `<Plug>` mappings and keys in

@@ -5,7 +5,7 @@
 
 use super::{Execution, Running, lock};
 use querymoon_db::config::ConnectionId;
-use querymoon_db::driver::{Session, TransactionState};
+use querymoon_db::driver::{LOST_TRANSACTION, Session, TransactionState};
 use querymoon_lsp::execute::{BoxFuture, TransactionAction};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -100,7 +100,7 @@ impl Execution {
         self.update(connection, |flags| flags.auto_commit = on)
     }
 
-    /// Sessions with an open or failed transaction.
+    /// Sessions with an open, failed or lost transaction.
     #[must_use]
     pub fn open_transactions(&self) -> Vec<SessionState> {
         let mut open: Vec<ConnectionId> = lock(&self.transactions)
@@ -124,6 +124,7 @@ impl Execution {
     }
 
     /// With auto-commit off, opens a transaction unless one is open already.
+    /// A lost one is refused: it must be rolled back first.
     pub(super) async fn begin_if_manual(
         &self,
         connection: &ConnectionId,
@@ -135,6 +136,7 @@ impl Execution {
         match session.transaction_state().await.map_err(|e| e.0)? {
             TransactionState::Idle => session.begin().await.map_err(|e| e.0),
             TransactionState::Active | TransactionState::Failed => Ok(()),
+            TransactionState::Lost => Err(LOST_TRANSACTION.to_owned()),
         }
     }
 
@@ -231,18 +233,27 @@ impl Execution {
 }
 
 /// Against a real PostgreSQL (`QUERYMOON_TEST_POSTGRES_URL`): a transaction
-/// lost with its connection is reported, not committed or continued.
+/// lost with its connection is shown and refused, never committed or continued.
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::edits::tests::{Fixture, db, fixture, postgres, run};
-    use querymoon_db::driver::{ConnectTarget, LOST_TRANSACTION};
+    use crate::execution::edits::tests::{Fixture, apply, db, edit_all, fixture, postgres, run};
+    use querymoon_db::driver::ConnectTarget;
     use querymoon_lsp::execute::{Executor, RunOutcome, RunRequest};
+
+    /// The backend pid of the session's execution connection.
+    async fn backend_pid(f: &Fixture) -> String {
+        let (_, rows) = run(f, "select pg_backend_pid()").await;
+        rows[0][0].clone().unwrap()
+    }
 
     /// Terminates the session's execution connection from another one.
     async fn terminate(f: &Fixture, target: &ConnectTarget) {
-        let (_, rows) = run(f, "select pg_backend_pid()").await;
-        let pid = rows[0][0].clone().unwrap();
+        kill(target, &backend_pid(f).await).await;
+    }
+
+    /// Terminates backend `pid` from another connection.
+    async fn kill(target: &ConnectTarget, pid: &str) {
         let other = Session::connect(target).await.unwrap();
         other
             .execute(&format!("select pg_terminate_backend({pid})"), 1)
@@ -256,8 +267,43 @@ mod tests {
         f.execution.session_state(&db()).transaction
     }
 
+    async fn run_outcome(f: &Fixture, sql: &str) -> RunOutcome {
+        let (progress, _) = tokio::sync::mpsc::unbounded_channel();
+        let request = RunRequest {
+            uri: "file:///w/e.sql".into(),
+            path: Some("/w/e.sql".into()),
+            connection: db(),
+            statements: vec![sql.to_owned()],
+        };
+        f.execution.run(request, progress).await
+    }
+
+    /// Commit is refused and runs are, until Rollback; then all is well.
+    async fn refused_until_rolled_back(f: &Fixture, table: &str) {
+        assert_eq!(transaction(f), TransactionState::Lost);
+        let err = f
+            .execution
+            .transaction_action(&db(), TransactionAction::Commit)
+            .await
+            .unwrap_err();
+        assert_eq!(err, LOST_TRANSACTION, "never \"committed\"");
+        assert_eq!(
+            run_outcome(f, &format!("insert into {table} values (9, 'x')")).await,
+            RunOutcome::Rejected(format!("db: {LOST_TRANSACTION}"))
+        );
+        assert_eq!(transaction(f), TransactionState::Lost);
+        assert_eq!(f.execution.open_transactions().len(), 1);
+        let done = f
+            .execution
+            .transaction_action(&db(), TransactionAction::Rollback)
+            .await
+            .unwrap();
+        assert_eq!(done, "db: rolled back");
+        assert_eq!(transaction(f), TransactionState::Idle);
+    }
+
     #[tokio::test]
-    async fn a_lost_transaction_is_reported_not_committed_or_continued() {
+    async fn a_lost_transaction_is_shown_and_refused_until_rolled_back() {
         let Some(target) = postgres() else {
             eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
@@ -265,11 +311,16 @@ mod tests {
         let f = fixture(target.clone());
         let table = format!("qm_lost_tx_{}", std::process::id());
         run(&f, &format!("drop table if exists {table}")).await;
-        run(&f, &format!("create table {table} (x int)")).await;
+        run(
+            &f,
+            &format!("create table {table} (id int primary key, v text)"),
+        )
+        .await;
+        run(&f, &format!("insert into {table} values (1, 'a')")).await;
         f.execution.set_auto_commit(&db(), false);
 
-        // Commit after the loss fails and says why; the header shows idle.
-        run(&f, &format!("insert into {table} values (1)")).await;
+        // Commit after the loss fails and says why.
+        run(&f, &format!("insert into {table} values (2, 'b')")).await;
         assert_eq!(transaction(&f), TransactionState::Active);
         terminate(&f, &target).await;
         let err = f
@@ -278,30 +329,31 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, LOST_TRANSACTION);
-        assert_eq!(transaction(&f), TransactionState::Idle);
+        refused_until_rolled_back(&f, &table).await;
 
-        // A manual-mode run after the loss is refused with the reason, once.
-        run(&f, &format!("insert into {table} values (2)")).await;
-        assert_eq!(transaction(&f), TransactionState::Active);
+        // A manual-mode run after the loss is refused with the reason.
+        run(&f, &format!("insert into {table} values (3, 'c')")).await;
         terminate(&f, &target).await;
-        let (progress, _) = tokio::sync::mpsc::unbounded_channel();
-        let request = RunRequest {
-            uri: "file:///w/e.sql".into(),
-            path: Some("/w/e.sql".into()),
-            connection: db(),
-            statements: vec![format!("insert into {table} values (3)")],
-        };
-        let outcome = f.execution.run(request, progress).await;
         assert_eq!(
-            outcome,
+            run_outcome(&f, &format!("insert into {table} values (4, 'd')")).await,
             RunOutcome::Rejected(format!("db: {LOST_TRANSACTION}"))
         );
-        assert_eq!(transaction(&f), TransactionState::Idle);
+        refused_until_rolled_back(&f, &table).await;
+
+        // Applying edited cells after the loss.
+        let pid = backend_pid(&f).await;
+        let (run_id, rows) = run(&f, &format!("select * from {table}")).await;
+        kill(&target, &pid).await;
+        let err = apply(&f, run_id, &[edit_all(&rows[0], &["z"])])
+            .await
+            .unwrap_err();
+        assert_eq!(err, format!("Nothing saved: {LOST_TRANSACTION}"));
+        refused_until_rolled_back(&f, &table).await;
 
         // Nothing of the lost transactions arrived.
         f.execution.set_auto_commit(&db(), true);
-        let (_, rows) = run(&f, &format!("select count(*) from {table}")).await;
-        assert_eq!(rows[0][0].as_deref(), Some("0"));
+        let (_, rows) = run(&f, &format!("select id, v from {table}")).await;
+        assert_eq!(rows, [[Some("1".to_owned()), Some("a".to_owned())]]);
         run(&f, &format!("drop table {table}")).await;
     }
 }

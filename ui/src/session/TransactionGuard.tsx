@@ -2,7 +2,7 @@ import { createContext, type ReactNode, useCallback, useContext, useRef, useStat
 import type { SessionState, TransactionEnd } from "../backend";
 import { Modal } from "../connections/Modal";
 import { describeError } from "../errorForwarding";
-import { FAILED_HINT } from "./ConnectionHeader";
+import { noCommitHint } from "./ConnectionHeader";
 import { defaultSessionBackend, type SessionBackend } from "./useSessionState";
 
 /**
@@ -39,7 +39,7 @@ export function TransactionPrompt({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const failed = sessions.some((s) => s.transaction === "failed");
+  const noCommit = sessions.map(noCommitHint).find((hint) => hint !== undefined);
   const end = (how: TransactionEnd) => {
     setBusy(true);
     setError(null);
@@ -57,7 +57,7 @@ export function TransactionPrompt({
       {single ? (
         <p>
           Before {action}, commit or roll back the{" "}
-          {single.transaction === "failed" ? "failed " : ""}
+          {single.transaction === "active" ? "" : `${single.transaction} `}
           transaction on <strong>{single.label}</strong>.
         </p>
       ) : (
@@ -67,7 +67,7 @@ export function TransactionPrompt({
             {sessions.map((s) => (
               <li key={s.connectionId}>
                 <strong>{s.label}</strong>
-                {s.transaction === "failed" ? " (failed)" : ""}
+                {s.transaction === "active" ? "" : ` (${s.transaction})`}
               </li>
             ))}
           </ul>
@@ -88,8 +88,8 @@ export function TransactionPrompt({
         </button>
         <button
           type="button"
-          disabled={busy || failed}
-          title={failed ? FAILED_HINT : undefined}
+          disabled={busy || noCommit !== undefined}
+          title={noCommit}
           onClick={() => end("commit")}
         >
           Commit

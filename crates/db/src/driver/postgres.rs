@@ -2,9 +2,10 @@
 
 use super::pg_exec::PgExec;
 use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
+use super::watch::TransactionWatch;
 use super::{
-    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index,
-    LOST_TRANSACTION, Relation, RelationKind, TransactionState,
+    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
+    RelationKind, TransactionState,
 };
 use crate::config::{PostgresConfig, SslMode};
 use std::fmt::Write as _;
@@ -31,9 +32,8 @@ pub struct PgSession {
     exec_path_stale: std::sync::atomic::AtomicBool,
     /// Counts execution connections opened: a transaction lives on one.
     exec_generation: std::sync::atomic::AtomicU64,
-    /// A transaction was open on the execution connection when last asked (or
-    /// begun): if that connection is lost, the loss is reported once.
-    exec_in_transaction: std::sync::atomic::AtomicBool,
+    /// Whether a transaction lives on the execution connection (lost with it).
+    watch: TransactionWatch,
 }
 
 /// The statement that makes `schema` the default (`None`: the server default).
@@ -181,7 +181,7 @@ impl PgSession {
             default_schema: Mutex::new(config.default_schema.clone()),
             exec_path_stale: std::sync::atomic::AtomicBool::new(false),
             exec_generation: std::sync::atomic::AtomicU64::new(0),
-            exec_in_transaction: std::sync::atomic::AtomicBool::new(false),
+            watch: TransactionWatch::default(),
         })
     }
 
@@ -213,27 +213,33 @@ impl PgSession {
         Arc::clone(&self.cancel)
     }
 
-    /// Forgets a lost execution connection. Fails with [`LOST_TRANSACTION`]
-    /// when a transaction was open on it (once: the next call finds none).
-    fn drop_lost(&self, exec: &mut Option<PgExec>) -> Result<(), DbError> {
+    /// Forgets a lost execution connection; a transaction open on it is lost.
+    fn drop_lost(&self, exec: &mut Option<PgExec>) {
         if let Some(old) = exec.take() {
             old.close();
         }
-        if self
-            .exec_in_transaction
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        self.watch.connection_lost();
+    }
+
+    /// After a command on the execution connection failed: if the connection
+    /// is gone, forgets it, and a lost transaction becomes the error.
+    async fn check_lost<E: From<DbError>>(&self, exec: &mut Option<PgExec>) -> Result<(), E> {
+        if let Some(open) = exec.as_ref()
+            && open.is_lost().await
         {
-            return Err(DbError(LOST_TRANSACTION.into()));
+            self.drop_lost(exec);
+            self.watch.refuse()?;
         }
         Ok(())
     }
 
-    /// Opens the execution connection if it is not open (or was lost). A lost
-    /// one that held a transaction is reported ([`LOST_TRANSACTION`]) instead
-    /// of replaced, so nothing runs as if that transaction were still open.
+    /// Opens the execution connection if it is not open (or was lost). Refuses
+    /// while a transaction lost with the old one is not rolled back, so nothing
+    /// runs as if that transaction were still open.
     async fn ensure_exec(&self, exec: &mut Option<PgExec>) -> Result<(), DbError> {
         if exec.as_ref().is_none_or(PgExec::is_closed) {
-            self.drop_lost(exec)?;
+            self.drop_lost(exec);
+            self.watch.refuse()?;
             let (client, connection) = Self::open(&self.config, self.password.as_deref())
                 .await
                 .map_err(DbError::from)?;
@@ -274,18 +280,26 @@ impl PgSession {
         if self.exec_generation() != generation {
             return Err(lost());
         }
-        let Some(exec) = exec.as_mut().filter(|e| !e.is_closed()) else {
+        let Some(open) = exec.as_mut().filter(|e| !e.is_closed()) else {
+            self.drop_lost(&mut exec);
             return Err(lost());
         };
-        if self
-            .exec_path_stale
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            exec.batch(&search_path_sql(self.schema().as_deref()))
-                .await
-                .map_err(ExecError::from)?;
+        let result = async {
+            if self
+                .exec_path_stale
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                open.batch(&search_path_sql(self.schema().as_deref()))
+                    .await
+                    .map_err(ExecError::from)?;
+            }
+            open.execute(sql, 1, CellValues::Clipped).await
         }
-        match exec.execute(sql, 1, CellValues::Clipped).await? {
+        .await;
+        if result.is_err() {
+            self.check_lost::<ExecError>(&mut exec).await?;
+        }
+        match result? {
             Outcome::Done {
                 rows_affected: Some(n),
                 ..
@@ -317,48 +331,54 @@ impl PgSession {
             exec.execute(sql, page_size, values).await
         }
         .await;
-        // Failed because the connection was lost: say what became of the
-        // transaction.
-        if result.is_err() && guard.as_ref().is_some_and(PgExec::is_closed) {
-            self.drop_lost(&mut guard)?;
+        // Failed because the connection was lost: with a transaction, that is
+        // what the user needs to know.
+        if result.is_err() {
+            self.check_lost::<ExecError>(&mut guard).await?;
         }
         result
     }
 
     /// The transaction state of the execution connection: idle when it is not
-    /// open, [`LOST_TRANSACTION`] (once) when it was lost with a transaction.
+    /// open, lost when it was lost with a transaction (until rolled back).
     pub async fn transaction_state(&self) -> Result<TransactionState, DbError> {
         let mut guard = self.exec.lock().await;
         if let Some(exec) = guard.as_mut().filter(|e| !e.is_closed()) {
             match exec.transaction_state().await {
                 Ok(state) => {
-                    self.exec_in_transaction.store(
-                        state != TransactionState::Idle,
-                        std::sync::atomic::Ordering::SeqCst,
-                    );
+                    self.watch.observed(state);
                     return Ok(state);
                 }
-                Err(err) if !exec.is_closed() => return Err(err),
+                Err(err) if !exec.is_lost().await => return Err(err),
                 Err(_) => {} // Lost (also while asking).
             }
         }
-        self.drop_lost(&mut guard)?;
-        Ok(TransactionState::Idle)
+        self.drop_lost(&mut guard);
+        Ok(self.watch.lost().unwrap_or(TransactionState::Idle))
     }
 
     /// Runs a transaction statement (`begin`, `commit`, `rollback`) on the
-    /// execution connection, closing its open result first.
+    /// execution connection, closing its open result first. While a
+    /// transaction is lost only `rollback` works (it just forgets it).
     pub async fn transaction(&self, sql: &str) -> Result<(), DbError> {
         let mut exec = self.exec.lock().await;
+        if let Some(lost) = self.watch.end_lost(sql) {
+            return lost;
+        }
         self.ensure_exec(&mut exec).await?;
-        match exec.as_mut() {
-            Some(exec) => {
-                exec.batch(sql).await?;
-                self.exec_in_transaction
-                    .store(sql == "begin", std::sync::atomic::Ordering::SeqCst);
+        let Some(open) = exec.as_mut() else {
+            return Err(DbError("no execution connection".into()));
+        };
+        match open.batch(sql).await {
+            Ok(()) => {
+                self.watch.ended_or_begun(sql);
                 Ok(())
             }
-            None => Err(DbError("no execution connection".into())),
+            Err(err) => {
+                // A lost connection leaves the transaction lost (state).
+                self.check_lost::<DbError>(&mut exec).await.ok();
+                Err(err)
+            }
         }
     }
 
@@ -369,10 +389,15 @@ impl PgSession {
     }
 
     pub async fn fetch(&self, page_size: usize) -> Result<Page, DbError> {
-        match self.exec.lock().await.as_mut() {
-            Some(exec) => exec.fetch(page_size).await,
-            None => Err(DbError("nothing has been executed yet".into())),
+        let mut guard = self.exec.lock().await;
+        let Some(exec) = guard.as_mut() else {
+            return Err(DbError("nothing has been executed yet".into()));
+        };
+        let page = exec.fetch(page_size).await;
+        if page.is_err() {
+            self.check_lost::<DbError>(&mut guard).await?;
         }
+        page
     }
 
     async fn strings(
