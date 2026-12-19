@@ -1155,3 +1155,64 @@ async fn a_transaction_lost_with_its_connection_stays_lost_until_rolled_back() {
         server.drop_database(session, &db).await;
     }
 }
+
+#[tokio::test]
+async fn a_transaction_begun_or_ended_by_sql_in_a_run_counts_when_the_connection_is_lost() {
+    for server in servers() {
+        let (session, db) = server.with_database("qm_lost_run").await;
+        let other = server.connect().await;
+        session
+            .execute("create table t (id int primary key)", 1)
+            .await
+            .unwrap();
+        let count = async || {
+            let (_, page) = rows(
+                other
+                    .execute(&format!("select count(*) from {db}.t"), 1)
+                    .await
+                    .unwrap(),
+            );
+            page.rows[0][0].clone().unwrap()
+        };
+        let killed_during = async |sql: &str| {
+            let id = connection_id(&session).await;
+            let (result, ()) = tokio::join!(session.execute(sql, 1), async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                other.execute(&format!("kill {id}"), 1).await.unwrap();
+            });
+            result.unwrap_err().message
+        };
+
+        // Auto-commit: `start transaction; insert …; select sleep(…)` in one
+        // run (the state is not asked between its statements).
+        session.execute("start transaction", 1).await.unwrap();
+        session
+            .execute("insert into t values (1)", 1)
+            .await
+            .unwrap();
+        assert_eq!(killed_during("select sleep(10)").await, LOST_TRANSACTION);
+        assert_lost(&session).await;
+        assert_eq!(count().await, "0");
+
+        // Manual: `commit; select sleep(…)` after a begun transaction: the
+        // work was committed, so the loss is not a lost transaction.
+        session.begin().await.unwrap();
+        session
+            .execute("insert into t values (2)", 1)
+            .await
+            .unwrap();
+        session.execute("commit", 1).await.unwrap();
+        assert_ne!(killed_during("select sleep(10)").await, LOST_TRANSACTION);
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Idle,
+            "mariadb: {}",
+            server.mariadb
+        );
+        session.execute("select 1", 1).await.unwrap();
+        assert_eq!(count().await, "1");
+
+        other.close().await;
+        server.drop_database(session, &db).await;
+    }
+}

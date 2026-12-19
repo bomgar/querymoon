@@ -75,6 +75,17 @@ an open transaction back without a word (#16).
   happens to notice it first (e.g. the state refresh after a run) would have
   to tell the user. PostgreSQL and MySQL/MariaDB alike; SQLite cannot lose its
   connection.
+  2026-12-19: what is open is kept current within a run too, so `begin; …`
+  lost mid-run is `lost`, and `commit; …` lost later is not. MySQL/MariaDB:
+  the state from the status flags of every statement's OK packet (no extra
+  round trip). PostgreSQL: the state probe after a successful transaction
+  control statement (`BEGIN`, `START`, `COMMIT`, `END`, `ROLLBACK`, `ABORT`,
+  `PREPARE`); no other statement opens or ends a block, so others cost
+  nothing extra. A connection lost while a commit was on its way (Commit, or
+  a typed `COMMIT`/`END`) is not `lost`: the server may have committed. The
+  transaction is over and the commit fails with "The connection to the server
+  was lost during the commit; whether the transaction was committed is
+  unknown. Check the data." (`COMMIT_OUTCOME_UNKNOWN`).
 - **Neovim:** LSP commands `querymoon.commit`, `querymoon.rollback`,
   `querymoon.toggleAutoCommit`; user commands `:QuerymoonCommit`,
   `:QuerymoonRollback`, `:QuerymoonAutoCommit`; `<Plug>` mappings and keys in

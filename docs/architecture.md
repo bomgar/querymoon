@@ -184,10 +184,15 @@ timestamp probe, `25P02` = failed, MySQL the `SERVER_STATUS_IN_TRANS` flag of a
 `DO 0` probe's OK packet). On PostgreSQL an open result inside a
 transaction is guarded by a savepoint, so closing it early does not fail the
 transaction. When the execution connection is lost while a transaction was open
-on it (as last known; `driver/watch.rs`), the state becomes `lost` wherever the
+on it (as last known; `driver/watch.rs`, kept current also by each statement of a
+run: MySQL's OK-packet status flags, a PostgreSQL probe after transaction
+control statements), the state becomes `lost` wherever the
 loss is noticed, and stays until rolled back: commit, statements and edits are
 refused with `LOST_TRANSACTION` instead of reconnecting silently. A run of a
-lone plain `ROLLBACK` (`split::plain_rollback`) then acts as Rollback.
+lone plain `ROLLBACK` (`split::plain_rollback`) then acts as Rollback. Lost
+while a commit (Commit, or a typed `COMMIT`/`END`) was on its way, the
+transaction is not `lost` but over with an unknown outcome
+(`COMMIT_OUTCOME_UNKNOWN`).
 Commit/rollback come from the header (`transaction_end`) or Neovim
 (`querymoon.commit`, `querymoon.rollback`, `querymoon.toggleAutoCommit` LSP
 commands; `Executor::transaction`). Actions that end a session ask first

@@ -221,6 +221,11 @@ pub const FAILED_TRANSACTION: &str =
 pub const LOST_TRANSACTION: &str = "The connection to the server was lost; the server rolled \
      back the open transaction. Roll it back to continue.";
 
+/// Why a commit failed when the connection was lost while it was on its way:
+/// the server may have committed before the connection went, or not.
+pub const COMMIT_OUTCOME_UNKNOWN: &str = "The connection to the server was lost during the \
+     commit; whether the transaction was committed is unknown. Check the data.";
+
 /// An open connection to a database.
 pub enum Session {
     Postgres(Box<postgres::PgSession>),
@@ -589,7 +594,8 @@ impl Session {
     /// # Errors
     ///
     /// The transaction failed ([`FAILED_TRANSACTION`]), its connection was lost
-    /// ([`LOST_TRANSACTION`]: the server rolled it back), or the commit failed
+    /// ([`LOST_TRANSACTION`]: the server rolled it back), it was lost while the
+    /// commit was on its way ([`COMMIT_OUTCOME_UNKNOWN`]), or the commit failed
     /// (it then stays open on SQLite, e.g. while the database is locked).
     pub async fn commit(&self) -> Result<(), DbError> {
         match self.transaction_state().await? {

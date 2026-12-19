@@ -33,7 +33,8 @@ pub struct SessionState {
 pub const SESSION_STATE_EVENT: &str = "session-state";
 
 /// Tauri event asking the frontend what to do with open transactions before
-/// the app quits; carries the [`SessionState`]s with an open or failed one.
+/// the app quits; carries the [`SessionState`]s with an open, failed or lost
+/// one.
 pub const QUIT_TRANSACTIONS_EVENT: &str = "quit-open-transactions";
 
 /// Receives session state changes (the Tauri glue forwards them to the webview).

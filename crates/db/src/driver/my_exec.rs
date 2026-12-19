@@ -133,7 +133,7 @@ enum Command {
         sql: String,
         page_size: usize,
         values: CellValues,
-        reply: oneshot::Sender<Result<Outcome, ExecError>>,
+        reply: oneshot::Sender<Result<(Outcome, TransactionState), ExecError>>,
     },
     Fetch {
         page_size: usize,
@@ -209,12 +209,16 @@ impl MyExec {
         self.is_closed()
     }
 
+    /// Executes one statement: its outcome, and the transaction state after
+    /// it, from the status flags of the server's last OK packet (no extra
+    /// round trip). While its result stays open: the state before it (a read
+    /// does not change it, and the connection cannot be asked meanwhile).
     pub async fn execute(
         &self,
         sql: &str,
         page_size: usize,
         values: CellValues,
-    ) -> Result<Outcome, ExecError> {
+    ) -> Result<(Outcome, TransactionState), ExecError> {
         let sql = sql.to_owned();
         self.ask(|reply| Command::Execute {
             sql,
@@ -476,7 +480,7 @@ impl Worker {
         sql: &str,
         page_size: usize,
         values: CellValues,
-        reply: oneshot::Sender<Result<Outcome, ExecError>>,
+        reply: oneshot::Sender<Result<(Outcome, TransactionState), ExecError>>,
     ) -> Option<Command> {
         let modifies = modifies_data(sql, Dialect::Mysql);
         // The state while a result is open: as before the statement (a read
@@ -510,10 +514,11 @@ impl Worker {
                 let command = command_of(sql);
                 let rows_affected = counts_rows(&command).then(|| result.affected_rows());
                 finish(result).await;
-                let _ = reply.send(Ok(Outcome::Done {
+                let done = Outcome::Done {
                     command,
                     rows_affected,
-                }));
+                };
+                let _ = reply.send(Ok((done, state_of(conn).unwrap_or(open_state))));
                 return None;
             }
             Err(err) => {
@@ -533,24 +538,18 @@ impl Worker {
         } else {
             reading.page(&mut result, page_size).await
         };
-        let more = match page {
-            Ok(page) => {
-                let more = page.more;
-                let _ = reply.send(Ok(Outcome::Rows {
-                    columns: described,
-                    page,
-                }));
-                more
-            }
-            Err(err) => {
-                let _ = reply.send(Err(exec_error(&err, sql)));
-                false
-            }
+        let page = page.map_err(|e| exec_error(&e, sql));
+        let rows = |page| Outcome::Rows {
+            columns: described,
+            page,
         };
-        if !more {
+        if !page.as_ref().is_ok_and(|p| p.more) {
             finish(result).await;
+            let state = state_of(conn).unwrap_or(open_state);
+            let _ = reply.send(page.map(|page| (rows(page), state)));
             return None;
         }
+        let _ = reply.send(page.map(|page| (rows(page), open_state)));
         // The result stays open: serve fetches until something else comes.
         loop {
             match commands.recv().await {

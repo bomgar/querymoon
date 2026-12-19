@@ -1,7 +1,7 @@
 //! PostgreSQL sessions via `tokio-postgres`.
 
 use super::pg_exec::PgExec;
-use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
+use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity, command_of};
 use super::watch::TransactionWatch;
 use super::{
     Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
@@ -222,15 +222,48 @@ impl PgSession {
     }
 
     /// After a command on the execution connection failed: if the connection
-    /// is gone, forgets it, and a lost transaction becomes the error.
-    async fn check_lost<E: From<DbError>>(&self, exec: &mut Option<PgExec>) -> Result<(), E> {
+    /// is gone, forgets it, and a lost transaction becomes the error. When the
+    /// command was a commit (`commit`), the transaction is not lost but its
+    /// outcome unknown ([`super::COMMIT_OUTCOME_UNKNOWN`]): the server may
+    /// have committed before the connection went.
+    async fn check_lost<E: From<DbError>>(
+        &self,
+        exec: &mut Option<PgExec>,
+        commit: bool,
+    ) -> Result<(), E> {
         if let Some(open) = exec.as_ref()
             && open.is_lost().await
         {
+            let unknown = commit.then(|| self.watch.commit_interrupted()).flatten();
             self.drop_lost(exec);
+            if let Some(err) = unknown {
+                return Err(err.into());
+            }
             self.watch.refuse()?;
         }
         Ok(())
+    }
+
+    /// After a statement of a run succeeded: keeps the watch current when it
+    /// may have begun or ended a transaction, so a loss later in the same run
+    /// is told right (#103). `tokio-postgres` does not expose the protocol's
+    /// transaction status, so the state is probed, but only after transaction
+    /// control statements: no other statement opens or ends a transaction
+    /// block (a failed statement leaves it open, procedures and `DO` cannot
+    /// end one that is open, nor leave one open), so other statements cost no
+    /// round trip. If the probe fails, the command decides
+    /// ([`TransactionWatch::ran`]).
+    async fn track(&self, exec: &mut PgExec, command: &str) {
+        if !matches!(
+            command,
+            "BEGIN" | "START" | "COMMIT" | "END" | "ROLLBACK" | "ABORT" | "PREPARE"
+        ) {
+            return;
+        }
+        match exec.transaction_state().await {
+            Ok(state) => self.watch.observed(state),
+            Err(_) => self.watch.ran(command),
+        }
     }
 
     /// Opens the execution connection if it is not open (or was lost). Refuses
@@ -297,7 +330,7 @@ impl PgSession {
         }
         .await;
         if result.is_err() {
-            self.check_lost::<ExecError>(&mut exec).await?;
+            self.check_lost::<ExecError>(&mut exec, false).await?;
         }
         match result? {
             Outcome::Done {
@@ -331,10 +364,15 @@ impl PgSession {
             exec.execute(sql, page_size, values).await
         }
         .await;
-        // Failed because the connection was lost: with a transaction, that is
-        // what the user needs to know.
-        if result.is_err() {
-            self.check_lost::<ExecError>(&mut guard).await?;
+        let command = command_of(sql);
+        if result.is_ok() {
+            self.track(exec, &command).await;
+        } else {
+            // Failed because the connection was lost: with a transaction, that
+            // is what the user needs to know (a typed commit: that its outcome
+            // is unknown).
+            let commit = matches!(command.as_str(), "COMMIT" | "END");
+            self.check_lost::<ExecError>(&mut guard, commit).await?;
         }
         result
     }
@@ -375,9 +413,12 @@ impl PgSession {
                 Ok(())
             }
             Err(err) => {
-                // A lost connection leaves the transaction lost (state).
-                self.check_lost::<DbError>(&mut exec).await.ok();
-                Err(err)
+                // A lost connection leaves the transaction lost (state); lost
+                // during a commit, its outcome is unknown (the error).
+                match self.check_lost::<DbError>(&mut exec, sql == "commit").await {
+                    Err(unknown) if sql == "commit" => Err(unknown),
+                    _ => Err(err),
+                }
             }
         }
     }
@@ -395,7 +436,7 @@ impl PgSession {
         };
         let page = exec.fetch(page_size).await;
         if page.is_err() {
-            self.check_lost::<DbError>(&mut guard).await?;
+            self.check_lost::<DbError>(&mut guard, false).await?;
         }
         page
     }

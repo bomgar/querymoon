@@ -414,7 +414,9 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   one the database reports. If the connection to the server is lost while a
   transaction is open, the server rolls it back: the strip shows "Transaction
   lost", and Commit and runs are refused until you roll back (strip, keys/commands,
-  or a run of just `ROLLBACK`). Disconnecting,
+  or a run of just `ROLLBACK`). If the connection is lost while a commit is on
+  its way, the server may or may not have committed: the error says so, and you
+  should check the data. Disconnecting,
   editing or deleting a connection, or quitting the app while a transaction is
   open asks whether to commit, roll back or cancel.
 - **Paging** reads the query's result as it comes: nothing is added to your SQL,

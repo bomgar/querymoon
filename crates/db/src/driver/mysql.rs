@@ -379,11 +379,22 @@ impl MySession {
 
     /// After a command on the execution connection failed: if the connection
     /// is gone, forgets it, and a lost transaction becomes the error.
-    async fn check_lost<E: From<DbError>>(&self, exec: &mut Option<MyExec>) -> Result<(), E> {
+    /// When the command was a commit (`commit`), the transaction is not lost
+    /// but its outcome unknown ([`super::COMMIT_OUTCOME_UNKNOWN`]): the server
+    /// may have committed before the connection went.
+    async fn check_lost<E: From<DbError>>(
+        &self,
+        exec: &mut Option<MyExec>,
+        commit: bool,
+    ) -> Result<(), E> {
         if let Some(open) = exec.as_ref()
             && open.is_lost().await
         {
+            let unknown = commit.then(|| self.watch.commit_interrupted()).flatten();
             self.drop_lost(exec);
+            if let Some(err) = unknown {
+                return Err(err.into());
+            }
             self.watch.refuse()?;
         }
         Ok(())
@@ -445,12 +456,23 @@ impl MySession {
             exec.execute(sql, page_size, values).await
         }
         .await;
-        // Failed because the connection was lost: with a transaction, that is
-        // what the user needs to know.
-        if result.is_err() {
-            self.check_lost::<ExecError>(&mut guard).await?;
+        match result {
+            // Every statement reports the state it left (OK packet), which
+            // keeps the watch current within a run: a `BEGIN`, `COMMIT`, an
+            // implicit commit (DDL) count before the run ends (#103).
+            Ok((outcome, state)) => {
+                self.watch.observed(state);
+                Ok(outcome)
+            }
+            // Failed because the connection was lost: with a transaction, that
+            // is what the user needs to know (a typed commit: that its outcome
+            // is unknown).
+            Err(err) => {
+                let commit = super::command_of(sql) == "COMMIT";
+                self.check_lost::<ExecError>(&mut guard, commit).await?;
+                Err(err)
+            }
         }
-        result
     }
 
     /// Which execution connection is open (changes when it is replaced).
@@ -484,7 +506,7 @@ impl MySession {
         }
         .await;
         if result.is_err() {
-            self.check_lost::<ExecError>(&mut exec).await?;
+            self.check_lost::<ExecError>(&mut exec, false).await?;
         }
         result
     }
@@ -525,9 +547,12 @@ impl MySession {
                 Ok(())
             }
             Err(err) => {
-                // A lost connection leaves the transaction lost (state).
-                self.check_lost::<DbError>(&mut exec).await.ok();
-                Err(err)
+                // A lost connection leaves the transaction lost (state); lost
+                // during a commit, its outcome is unknown (the error).
+                match self.check_lost::<DbError>(&mut exec, sql == "commit").await {
+                    Err(unknown) if sql == "commit" => Err(unknown),
+                    _ => Err(err),
+                }
             }
         }
     }
@@ -545,7 +570,7 @@ impl MySession {
         };
         let page = exec.fetch(page_size).await;
         if page.is_err() {
-            self.check_lost::<DbError>(&mut guard).await?;
+            self.check_lost::<DbError>(&mut guard, false).await?;
         }
         page
     }
