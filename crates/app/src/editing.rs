@@ -824,6 +824,19 @@ mod tests {
             .is_err()
         );
         let err = reads_rows_once(
+            "select * from orders o join (select * from orders) x on x.id = o.parent_id",
+            Dialect::Postgres,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("orders is read more than once"), "{err}");
+        assert_eq!(
+            reads_rows_once(
+                "select o.* from orders o join (select * from customers) c on c.id = o.customer_id",
+                Dialect::Postgres
+            ),
+            Ok(())
+        );
+        let err = reads_rows_once(
             "select id from a union all select id from b",
             Dialect::Sqlite,
         )

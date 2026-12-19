@@ -395,9 +395,13 @@ fn scope(st: &Statement) -> (Vec<(usize, TableRef)>, Vec<Cte>) {
         if TABLE_WORDS.iter().any(|w| t.is(w)) {
             let list = t.is("from");
             let mut j = i + 1;
+            // The first derived table's body: scanned afterwards for its own
+            // tables (in its group), like any other subquery.
+            let mut first_body = None;
             loop {
                 if st.token(j).is_some_and(|n| n.kind == Kind::Open) {
                     // Derived table: ( select ... ) [AS] alias
+                    first_body.get_or_insert(j + 1);
                     let close = st.matching_close(j);
                     let (name, after) = alias(st, close + 1);
                     if let Some(name) = name {
@@ -436,7 +440,9 @@ fn scope(st: &Statement) -> (Vec<(usize, TableRef)>, Vec<Cte>) {
                     break;
                 }
             }
-            i = j.max(i + 1);
+            // Resume inside the first derived table. The rest of the list is
+            // scanned again, which only acts on later derived tables' bodies.
+            i = first_body.unwrap_or(j).max(i + 1);
             continue;
         }
         i += 1;
@@ -675,6 +681,14 @@ mod tests {
             names("with x as (select * from t) select * from x a join x b on true"),
             ["t", "x", "x"]
         );
+        assert_eq!(
+            names("select * from orders o join (select * from orders) x on x.id = o.parent_id"),
+            ["orders", "x", "orders"]
+        );
+        assert_eq!(
+            names("select * from (select * from (select id from a) i) o, (select 1 from b) p, c"),
+            ["o", "p", "c", "i", "a", "b"]
+        );
         assert!(!reads("select a from t", Dialect::Postgres).compound);
         assert!(reads("select a from t union all select a from u", Dialect::Sqlite).compound);
         assert!(reads("select a from t except select a from u", Dialect::Postgres).compound);
@@ -796,6 +810,34 @@ mod tests {
         assert_eq!(c.ctes[2].columns, ["one", "x"]);
         assert!(c.tables.contains(&table(None, "recent", Some("r"))));
         assert!(c.tables.contains(&table(None, "d", None)));
+    }
+
+    #[test]
+    fn derived_tables_have_their_own_scope() {
+        // Inside the derived table: its own tables (and the outer ones).
+        let c = context("select * from a, (select | from users u) x");
+        assert_eq!(
+            c.tables,
+            [
+                table(None, "a", None),
+                table(None, "x", None),
+                table(None, "users", Some("u"))
+            ]
+        );
+        let c = context("select * from a join (select * from b where b.| ) y on true");
+        assert!(c.tables.contains(&table(None, "b", None)));
+        // Outside it: only the derived table, not what it reads.
+        let c = context("select | from (select * from orders) o");
+        assert_eq!(c.tables, [table(None, "o", None)]);
+        assert_eq!(c.ctes.len(), 1);
+        assert_eq!(c.ctes[0].name, "o");
+        assert_eq!(c.ctes[0].star_from, [table(None, "orders", None)]);
+        let c = context("select | from t join (select x.* from x, y) j on true");
+        assert_eq!(c.tables, [table(None, "t", None), table(None, "j", None)]);
+        assert_eq!(
+            c.ctes[0].star_from,
+            [table(None, "x", None), table(None, "y", None)]
+        );
     }
 
     #[test]
