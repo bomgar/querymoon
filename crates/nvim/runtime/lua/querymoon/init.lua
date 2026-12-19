@@ -164,8 +164,9 @@ local function selection_range(buf, client)
 end
 
 --- Runs SQL in the current buffer: mode is "statement" (under the cursor),
---- "selection" (the last visual selection) or "file".
-function M.run(mode)
+--- "selection" (the last visual selection, or the whole lines `lines` =
+--- { first, last } (1-based, inclusive) when given) or "file".
+function M.run(mode, lines)
   local buf = vim.api.nvim_get_current_buf()
   local client = client_for(buf)
   if not client then
@@ -178,7 +179,14 @@ function M.run(mode)
     args.position = lsp_position(buf, cursor[1] - 1, cursor[2], client)
   elseif mode == "selection" then
     args.mode = "selection"
-    args.range = selection_range(buf, client)
+    if lines then
+      args.range = {
+        start = { line = lines[1] - 1, character = 0 },
+        ["end"] = { line = lines[2], character = 0 },
+      }
+    else
+      args.range = selection_range(buf, client)
+    end
   elseif mode == "file" then
     args.mode = "buffer"
   else
@@ -381,11 +389,13 @@ local function define_commands()
 
   vim.api.nvim_create_user_command("QuerymoonRun", function(cmd)
     if cmd.range > 0 then
-      M.run("selection")
+      -- The command's own lines, not the visual marks: `:2,3QuerymoonRun` and
+      -- `:%QuerymoonRun` run exactly those lines (`:'<,'>` is the selection's).
+      M.run("selection", { cmd.line1, cmd.line2 })
     else
       M.run("statement")
     end
-  end, { range = true, desc = "Run the SQL statement under the cursor, or the selection" })
+  end, { range = true, desc = "Run the SQL statement under the cursor, or the lines in the range" })
   vim.api.nvim_create_user_command("QuerymoonRunFile", function()
     M.run("file")
   end, { desc = "Run the whole SQL file" })
