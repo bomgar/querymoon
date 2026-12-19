@@ -943,6 +943,83 @@ async fn default_schema_applies_to_running_checking_and_the_catalog() {
         .unwrap();
 }
 
+/// The schema statements on the execution connection resolve against.
+async fn current_schema(session: &Session) -> String {
+    let (_, page) = rows(session.execute("select current_schema()", 1).await.unwrap());
+    page.rows[0][0].clone().unwrap()
+}
+
+#[tokio::test]
+async fn default_schema_set_in_a_transaction_survives_its_end() {
+    let (config, password) = require_postgres!();
+    let schema = format!("querymoon_dstx_{}", std::process::id());
+    let session = Session::connect(&ConnectTarget::Postgres { config, password })
+        .await
+        .unwrap();
+    session
+        .execute(&format!("drop schema if exists {schema} cascade"), 1)
+        .await
+        .unwrap();
+    session
+        .execute(&format!("create schema {schema}"), 1)
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+
+    // Set while a transaction is open: in effect inside it, and still after a
+    // rollback (which undoes a `SET` made in the transaction).
+    session.begin().await.unwrap();
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    // A `SET` of the user's in the transaction stays while it is open.
+    session
+        .execute("set search_path to public", 1)
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session.rollback().await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+
+    // Ended by the SQL itself, with commit.
+    session.set_default_schema(None).await.unwrap();
+    session.execute("begin", 1).await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.execute("commit", 1).await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    // Once it is in effect for good, a `SET` of the user's wins again.
+    session
+        .execute("set search_path to public", 1)
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+
+    // Set while the transaction has failed: the server refuses the `SET`
+    // too, so it is set after the rollback.
+    session.execute("begin", 1).await.unwrap();
+    assert!(session.execute("select 1/0", 1).await.is_err());
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    let refused = session.execute("select 1", 1).await.unwrap_err();
+    assert!(refused.message.contains("aborted"), "{}", refused.message);
+    session.execute("rollback", 1).await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+
+    session
+        .execute(&format!("drop schema {schema} cascade"), 1)
+        .await
+        .unwrap();
+}
+
 #[test]
 fn search_path_statements_quote_the_schema() {
     use querymoon_db::driver::search_path_sql;

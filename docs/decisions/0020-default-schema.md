@@ -26,3 +26,11 @@ is tedious and makes SQL files less portable.
 
 2026-12-18: MySQL connections use the same mechanism for their default database
 (stored as `database`, applied with `USE`); see ADR 0030.
+
+2026-12-19 (#104): `SET` is transactional in PostgreSQL, so a default changed while
+a transaction is open is set inside it (its statements use it) and set again once
+the transaction has ended, since a rollback undoes it; in a failed transaction it
+waits for the rollback. It counts as applied only once a `SET` (or MySQL `USE`)
+outside a transaction succeeded; a failed attempt is retried before the next
+statement. A user's own `SET search_path` inside that same transaction is
+therefore replaced when the transaction ends.
