@@ -241,3 +241,44 @@ async fn glyphs_come_from_the_config_or_a_nerd_font_and_signs_can_be_off() {
     assert_eq!(signs(&session).await, json!([]));
     assert!(!spinning(&session).await);
 }
+
+#[tokio::test]
+async fn edits_in_one_tick_are_all_noticed() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let session = start(sandbox.path(), "", false).await;
+    update(&session, &run(1, ["ok", "ok", "ok"])).await;
+    // Bottom-up, like a formatter: the last statement changes, then lines are
+    // added above it, before the plugin gets to look.
+    lua(
+        &session,
+        "vim.api.nvim_buf_set_text(0, 3, 7, 3, 8, { '99' }) \
+         vim.api.nvim_buf_set_lines(0, 0, 0, false, { '--', '--', '--', '--', '--' }) \
+         return true",
+    )
+    .await;
+    wait_for_signs(
+        &session,
+        &json!([
+            [5, "✓", "QuerymoonSignOk", "ok"],
+            [6, "✓", "QuerymoonSignOk", "ok"]
+        ]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_spinner_stops_with_the_buffer() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let session = start(sandbox.path(), "", false).await;
+    update(&session, &run(1, ["running", "queued", "queued"])).await;
+    assert!(spinning(&session).await);
+    lua(&session, "vim.cmd('bdelete!') return true").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while spinning(&session).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the spinner kept going"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

@@ -168,8 +168,10 @@ local function position_of(buf, mark)
   return pos[1], pos[2], details.end_row or pos[1], details.end_col or pos[2]
 end
 
---- Drops the marks of statements whose text changed in rows first..last.
-local function check_edits(buf, first, last)
+--- Drops the marks of statements whose text changed. Every mark is checked:
+--- several edits in one tick (e.g. a formatter's, bottom-up) move each other's
+--- rows, so the rows they touched are not known afterwards.
+local function check_edits(buf)
   local run = state.runs[buf]
   if not run or not vim.api.nvim_buf_is_valid(buf) then
     return
@@ -178,7 +180,7 @@ local function check_edits(buf, first, last)
     local row, col, end_row, end_col = position_of(buf, mark)
     if not row then
       run.marks[index] = nil
-    elseif row <= last and end_row >= first and statement_text(buf, row, col, end_row, end_col) ~= mark.text then
+    elseif statement_text(buf, row, col, end_row, end_col) ~= mark.text then
       pcall(vim.api.nvim_buf_del_extmark, buf, ns, mark.id)
       run.marks[index] = nil
     end
@@ -191,31 +193,30 @@ local function watch(buf)
   if state.watched[buf] then
     return
   end
-  local pending = nil
+  local pending = false
   local attached = vim.api.nvim_buf_attach(buf, false, {
-    on_lines = function(_, b, _, first, _, new_last)
+    on_lines = function(_, b)
       if not state.runs[b] then
         state.watched[b] = nil
         return true -- detach: nothing to watch
       end
       if pending then
-        pending[1] = math.min(pending[1], first)
-        pending[2] = math.max(pending[2], new_last)
         return
       end
-      pending = { first, new_last }
+      pending = true
       vim.schedule(function()
-        local range = pending
-        pending = nil
-        check_edits(b, range[1], range[2])
+        pending = false
+        check_edits(b)
       end)
     end,
     on_reload = function(_, b)
       clear(b)
+      vim.schedule(M._update_timer)
     end,
     on_detach = function(_, b)
       state.watched[b] = nil
       state.runs[b] = nil
+      vim.schedule(M._update_timer)
     end,
   })
   state.watched[buf] = attached or nil
