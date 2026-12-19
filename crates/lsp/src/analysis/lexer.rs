@@ -70,7 +70,7 @@ fn quoted_name(chars: &[(usize, char)], i: usize) -> (usize, String) {
 }
 
 /// The end (char index) of a string opening at `i`: doubled quotes escape, and
-/// with `backslash` (MySQL) a backslash escapes the next character.
+/// with `backslash` (MySQL, PostgreSQL `E'...'`) a backslash escapes the next character.
 fn string_end(chars: &[(usize, char)], i: usize, backslash: bool) -> usize {
     let quote = chars[i].1;
     let mut j = i + 1;
