@@ -139,16 +139,17 @@ fn target<'a>(table: &TableRef, ctes: &'a [Cte], catalog: &'a Catalog) -> Option
 
 /// Column names (with type, if known) of a table reference.
 fn columns_of(table: &TableRef, ctes: &[Cte], catalog: &Catalog) -> Vec<(String, String)> {
-    columns_via(table, ctes, catalog, &mut Vec::new())
+    columns_via(table, ctes, catalog, &mut HashSet::new())
 }
 
-/// [`columns_of`], following `*` only through CTEs (and derived tables) not already
-/// on `path`, so cycles such as `a → b → a` end instead of overflowing the stack.
-fn columns_via<'a>(
+/// [`columns_of`], expanding each CTE (or derived table) at most once: cycles such
+/// as `a → b → a` end instead of overflowing the stack, and densely connected
+/// CTEs stay linear (a second expansion would only repeat names already listed).
+fn columns_via(
     table: &TableRef,
-    ctes: &'a [Cte],
-    catalog: &'a Catalog,
-    path: &mut Vec<&'a str>,
+    ctes: &[Cte],
+    catalog: &Catalog,
+    expanded: &mut HashSet<String>,
 ) -> Vec<(String, String)> {
     match target(table, ctes, catalog) {
         Some(Target::Relation(_, relation)) => relation
@@ -157,8 +158,9 @@ fn columns_via<'a>(
             .map(|c| (c.name.clone(), c.data_type.clone()))
             .collect(),
         Some(Target::Cte(cte)) => {
-            if path.iter().any(|name| same(name, &cte.name)) {
-                // Already being expanded: a cycle (or a CTE selecting from itself).
+            if !expanded.insert(cte.name.to_ascii_lowercase()) {
+                // Already expanded: a cycle, a CTE selecting from itself, or a
+                // second way to the same CTE.
                 return Vec::new();
             }
             let mut columns: Vec<(String, String)> = cte
@@ -166,11 +168,9 @@ fn columns_via<'a>(
                 .iter()
                 .map(|c| (c.clone(), String::new()))
                 .collect();
-            path.push(&cte.name);
             for star in &cte.star_from {
-                columns.extend(columns_via(star, ctes, catalog, path));
+                columns.extend(columns_via(star, ctes, catalog, expanded));
             }
-            path.pop();
             columns
         }
         None => Vec::new(),
@@ -936,6 +936,31 @@ mod tests {
         for column in ["x", "id", "name", "Email", "y"] {
             assert!(fields.contains(&column), "{column} missing in {fields:?}");
         }
+    }
+
+    #[test]
+    fn densely_connected_ctes_complete_quickly() {
+        // 12 CTEs, each selecting `*` from all the others: following every path
+        // would take 11! expansions; each CTE is expanded once instead.
+        let names: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
+        let defs: Vec<String> = names
+            .iter()
+            .map(|name| {
+                let others: Vec<&str> = names
+                    .iter()
+                    .filter(|o| *o != name)
+                    .map(String::as_str)
+                    .collect();
+                format!(
+                    "{name} as (select {name}_col, * from {})",
+                    others.join(", ")
+                )
+            })
+            .collect();
+        let sql = format!("with {} select c0.| from c0", defs.join(", "));
+        let items = complete_at(&sql);
+        let fields = labels(&items, CompletionItemKind::FIELD);
+        assert_eq!(fields.len(), 12, "{fields:?}");
     }
 
     #[test]
