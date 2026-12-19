@@ -44,7 +44,8 @@ interactions go through the language server.
   `default = true`, linked to `Comment` and `DiagnosticSign*`.
 - `signcolumn=no` is respected: the plugin does not change the option.
 - 2026-12-19: after each change of a buffer's signs the plugin draws its
-  'statuscolumn' again 75 ms later (one refresh for changes in that time). A
+  'statuscolumn' again 75 ms later (a pending refresh is not postponed; changes
+  while it is pending get one more after it). A
   statuscolumn that caches signs (snacks.nvim's, for 50 ms) otherwise answers
   Neovim's immediate redraw from signs cached just before the change, e.g. by
   the redraw for the diagnostics a run publishes when it starts, and stale
