@@ -139,6 +139,17 @@ fn target<'a>(table: &TableRef, ctes: &'a [Cte], catalog: &'a Catalog) -> Option
 
 /// Column names (with type, if known) of a table reference.
 fn columns_of(table: &TableRef, ctes: &[Cte], catalog: &Catalog) -> Vec<(String, String)> {
+    columns_via(table, ctes, catalog, &mut Vec::new())
+}
+
+/// [`columns_of`], following `*` only through CTEs (and derived tables) not already
+/// on `path`, so cycles such as `a → b → a` end instead of overflowing the stack.
+fn columns_via<'a>(
+    table: &TableRef,
+    ctes: &'a [Cte],
+    catalog: &'a Catalog,
+    path: &mut Vec<&'a str>,
+) -> Vec<(String, String)> {
     match target(table, ctes, catalog) {
         Some(Target::Relation(_, relation)) => relation
             .columns
@@ -146,17 +157,20 @@ fn columns_of(table: &TableRef, ctes: &[Cte], catalog: &Catalog) -> Vec<(String,
             .map(|c| (c.name.clone(), c.data_type.clone()))
             .collect(),
         Some(Target::Cte(cte)) => {
+            if path.iter().any(|name| same(name, &cte.name)) {
+                // Already being expanded: a cycle (or a CTE selecting from itself).
+                return Vec::new();
+            }
             let mut columns: Vec<(String, String)> = cte
                 .columns
                 .iter()
                 .map(|c| (c.clone(), String::new()))
                 .collect();
+            path.push(&cte.name);
             for star in &cte.star_from {
-                // Avoid endless recursion through self-referencing CTEs.
-                if !same(&star.name, &cte.name) {
-                    columns.extend(columns_of(star, ctes, catalog));
-                }
+                columns.extend(columns_via(star, ctes, catalog, path));
             }
+            path.pop();
             columns
         }
         None => Vec::new(),
@@ -893,6 +907,35 @@ mod tests {
             labels(&items, CompletionItemKind::FIELD),
             Vec::<&str>::new()
         );
+    }
+
+    #[test]
+    fn cte_cycles_end_and_keep_the_columns_before_the_cycle() {
+        // Two CTEs selecting `*` from each other (#109), qualified and unqualified.
+        let cycle = "with a as (select * from b), b as (select * from a)";
+        let items = complete_at(&format!("{cycle} select a.| from a"));
+        assert_eq!(
+            labels(&items, CompletionItemKind::FIELD),
+            Vec::<&str>::new()
+        );
+        let items = complete_at(&format!("{cycle} select | from a"));
+        assert_eq!(
+            labels(&items, CompletionItemKind::FIELD),
+            Vec::<&str>::new()
+        );
+        // A longer cycle, with columns and a table reachable before it closes.
+        let cycle = "with a as (select x, * from b), b as (select * from users, c), \
+                     c as (select y, * from a)";
+        let items = complete_at(&format!("{cycle} select a.| from a"));
+        assert_eq!(
+            labels(&items, CompletionItemKind::FIELD),
+            ["x", "id", "name", "Email", "y"]
+        );
+        let items = complete_at(&format!("{cycle} select | from b"));
+        let fields = labels(&items, CompletionItemKind::FIELD);
+        for column in ["x", "id", "name", "Email", "y"] {
+            assert!(fields.contains(&column), "{column} missing in {fields:?}");
+        }
     }
 
     #[test]
