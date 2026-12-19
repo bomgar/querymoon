@@ -322,7 +322,8 @@ Right-click a schema in the tree and choose **Use as default schema**: unqualifi
 names (`select * from orders`) then resolve there when running, checking and
 completing. The default schema is shown bold; it is saved as `default_schema` in the
 connection's `connection.toml`. A `SET search_path` in your own SQL takes over until
-the connection is reopened.
+the connection is reopened. Changing the default while a transaction is open applies
+it inside the transaction, and it stays in effect after a commit or rollback.
 
 For MySQL the same is the **default database** (**Use as default database**): it is
 the connection's `database` (also in the connection dialog), applied with `USE`. A

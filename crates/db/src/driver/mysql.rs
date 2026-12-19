@@ -261,7 +261,8 @@ pub struct MySession {
     /// The default database (`USE`).
     default_database: Mutex<Option<String>>,
     /// The default changed: `USE` it on the execution connection before the
-    /// next statement (until then a `USE` of the user's stays).
+    /// next statement (until then a `USE` of the user's stays). Cleared only
+    /// once the `USE` succeeded (`USE` is not transactional, so that is for good).
     exec_db_stale: std::sync::atomic::AtomicBool,
     /// Counts execution connections opened: a transaction lives on one.
     exec_generation: std::sync::atomic::AtomicU64,
@@ -374,6 +375,10 @@ impl MySession {
             if let Some(old) = exec.take() {
                 old.close();
             }
+            // A fresh connection is in the current default. Cleared before the
+            // default is read, so a change meanwhile marks it stale again.
+            self.exec_db_stale
+                .store(false, std::sync::atomic::Ordering::SeqCst);
             let database = self.database();
             let (mut conn, opts) =
                 connect(&self.config, self.password.as_deref(), database.as_deref())
@@ -382,9 +387,6 @@ impl MySession {
             conn.query_drop(NET_WRITE_TIMEOUT)
                 .await
                 .map_err(|e| describe(&e))?;
-            // A fresh connection is in the current default already.
-            self.exec_db_stale
-                .store(false, std::sync::atomic::Ordering::SeqCst);
             let killer_opts = OptsBuilder::from_opts(opts).db_name(None::<String>);
             self.killer.set(Some((killer_opts.into(), conn.id())));
             *exec = Some(MyExec::start(conn, self.killer.clone()));
@@ -409,14 +411,25 @@ impl MySession {
         let Some(exec) = exec.as_ref() else {
             return Err(ExecError::new("no execution connection"));
         };
-        if self
-            .exec_db_stale
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-            && let Some(database) = self.database()
-        {
-            exec.batch(&use_sql(&database)).await?;
-        }
+        self.sync_database(exec).await?;
         exec.execute(sql, page_size, values).await
+    }
+
+    /// `USE`s the default database on the execution connection when it
+    /// changed; a failed `USE` leaves it marked, so it is tried again before
+    /// the next statement.
+    async fn sync_database(&self, exec: &MyExec) -> Result<(), DbError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        // Taken (not just read), so a change while this runs marks it again.
+        if !self.exec_db_stale.swap(false, SeqCst) {
+            return Ok(());
+        }
+        let Some(database) = self.database() else {
+            return Ok(());
+        };
+        exec.batch(&use_sql(&database)).await.inspect_err(|_| {
+            self.exec_db_stale.store(true, SeqCst);
+        })
     }
 
     /// Which execution connection is open (changes when it is replaced).
@@ -437,13 +450,7 @@ impl MySession {
         let Some(exec) = exec.as_ref().filter(|e| !e.is_closed()) else {
             return Err(lost());
         };
-        if self
-            .exec_db_stale
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-            && let Some(database) = self.database()
-        {
-            exec.batch(&use_sql(&database)).await?;
-        }
+        self.sync_database(exec).await?;
         exec.update(sql).await
     }
 
