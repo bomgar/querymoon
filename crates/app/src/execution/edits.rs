@@ -785,4 +785,64 @@ pub(super) mod tests {
             run(&f, &format!("drop database {database}")).await;
         }
     }
+
+    /// Edits the row of a binary key, then the same row as first loaded (stale).
+    async fn binary_key_round_trip(f: &Fixture, select: &str) {
+        let (run_id, rows) = run(f, select).await;
+        assert_eq!(
+            rows[0],
+            [Some("\\x00015c27ff".to_owned()), Some("a".to_owned())]
+        );
+        apply(f, run_id, &[edit_all(&rows[0], &["b"])])
+            .await
+            .unwrap();
+        let (run_id, again) = run(f, select).await;
+        assert_eq!(again[0][1].as_deref(), Some("b"));
+        let err = apply(f, run_id, &[edit_all(&rows[0], &["c"])])
+            .await
+            .unwrap_err();
+        assert!(err.contains("changed or deleted"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn postgres_binary_keys() {
+        let Some(target) = postgres() else {
+            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
+            return;
+        };
+        let f = fixture(target);
+        let schema = format!("qm_edit_bin_{}", std::process::id());
+        for sql in [
+            format!("drop schema if exists {schema} cascade"),
+            format!("create schema {schema}"),
+            format!("create table {schema}.t (k bytea primary key, v text)"),
+            format!("insert into {schema}.t values ('\\x00015c27ff', 'a')"),
+        ] {
+            run(&f, &sql).await;
+        }
+        binary_key_round_trip(&f, &format!("select k, v from {schema}.t")).await;
+        run(&f, &format!("drop schema {schema} cascade")).await;
+    }
+
+    #[tokio::test]
+    async fn mysql_binary_keys() {
+        for var in ["QUERYMOON_TEST_MYSQL_URL", "QUERYMOON_TEST_MARIADB_URL"] {
+            let Some(target) = mysql(var) else {
+                eprintln!("skipped: {var} is not set");
+                continue;
+            };
+            let f = fixture(target);
+            let database = format!("qm_edit_bin_{}", std::process::id());
+            for sql in [
+                format!("drop database if exists {database}"),
+                format!("create database {database}"),
+                format!("create table {database}.t (k varbinary(16) primary key, v text)"),
+                format!("insert into {database}.t values (X'00015c27ff', 'a')"),
+            ] {
+                run(&f, &sql).await;
+            }
+            binary_key_round_trip(&f, &format!("select k, v from {database}.t")).await;
+            run(&f, &format!("drop database {database}")).await;
+        }
+    }
 }
