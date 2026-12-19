@@ -80,7 +80,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   share one transaction. The connection header above the editor shows the
   current buffer's connection with an Auto-commit toggle (on by default, per
   session), a "Transaction open" / "Transaction failed" indicator and Commit /
-  Rollback buttons; the same from Neovim (commands and keymaps). With
+  Rollback buttons ("No connection" for other buffers: the strip keeps its
+  height, so switching buffers never resizes the editor); the same from Neovim (commands and keymaps). With
   auto-commit off a run opens a transaction that stays open until Commit or
   Rollback. The state comes from the database; a transaction lost with its
   connection shows as lost (until rolled back, also by running a lone

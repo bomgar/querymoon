@@ -174,8 +174,12 @@ body,
   min-height: 0;
 }
 
+/* A fixed height: the strip never resizes the editor (with or without a connection). */
 .connection-header {
   flex: none;
+  box-sizing: border-box;
+  height: 26px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 6px;

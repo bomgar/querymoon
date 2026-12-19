@@ -49,7 +49,9 @@ function TransactionBadge({ state }: { state: SessionState }) {
 
 /**
  * The strip above the editor (as in JetBrains IDEs): the current buffer's
- * connection with its session controls. Nothing for buffers without one.
+ * connection with its session controls. Always shown at the same height, also
+ * for buffers without a connection, so switching buffers (a picker, another
+ * file) never resizes the editor.
  */
 export function ConnectionHeader({
   connectionId,
@@ -62,7 +64,7 @@ export function ConnectionHeader({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!connectionId || !state) {
-    return null;
+    return <div className="connection-header connection-header--none">No connection</div>;
   }
   const act = (action: () => Promise<SessionState>) => {
     setBusy(true);
