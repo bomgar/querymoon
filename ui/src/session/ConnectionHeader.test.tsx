@@ -7,10 +7,20 @@ import type { SessionBackend } from "./useSessionState";
 const toolbar = () => screen.findByRole("toolbar", { name: "Connection" });
 
 describe("ConnectionHeader", () => {
-  it("shows nothing for a buffer without a connection", () => {
+  it("keeps its strip for a buffer without a connection", () => {
     const fake = fakeSessionBackend();
-    const { container } = render(<ConnectionHeader connectionId={null} backend={fake.backend} />);
-    expect(container).toBeEmptyDOMElement();
+    render(<ConnectionHeader connectionId={null} backend={fake.backend} />);
+    expect(screen.getByText("No connection")).toHaveClass("connection-header");
+    expect(screen.queryByRole("toolbar")).toBeNull();
+  });
+
+  it("keeps its strip while the session state of a connection loads", async () => {
+    const fake = fakeSessionBackend();
+    const { container } = render(<ConnectionHeader connectionId="pg" backend={fake.backend} />);
+    const strip = container.querySelector(".connection-header");
+    expect(strip).toBeEmptyDOMElement();
+    expect(screen.queryByText("No connection")).toBeNull();
+    await toolbar();
   });
 
   it("shows the connection with auto-commit on and nothing to end", async () => {
