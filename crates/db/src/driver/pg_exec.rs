@@ -17,7 +17,7 @@ use super::result::{
     ResultColumn, command_of, counts_rows,
 };
 use super::{DbError, TransactionState};
-use crate::split::{Dialect, modifies_data};
+use crate::split::{Dialect, copy_stream, modifies_data};
 use futures_util::StreamExt;
 use std::pin::Pin;
 use tokio_postgres::error::{ErrorPosition, SqlState};
@@ -72,6 +72,26 @@ pub(super) fn exec_error(err: &tokio_postgres::Error, sql: &str) -> ExecError {
         message: describe(err).0,
         position,
     }
+}
+
+/// Refuses `COPY ... FROM STDIN` / `COPY ... TO STDOUT` before it is sent: the
+/// server would switch into the copy sub-protocol, which the simple query stream
+/// cannot follow, breaking the connection and losing its transaction. Points at
+/// the `STDIN` / `STDOUT` word.
+pub(super) fn copy_refusal(sql: &str) -> Option<ExecError> {
+    let stream = copy_stream(sql, Dialect::Postgres)?;
+    let (direction, example) = if stream.from {
+        ("FROM STDIN", "FROM '/path/on/server'")
+    } else {
+        ("TO STDOUT", "TO '/path/on/server'")
+    };
+    Some(ExecError {
+        message: format!(
+            "COPY ... {direction} is not supported: it needs the client-side copy protocol. \
+             Use COPY ... {example} with a file on the database server instead"
+        ),
+        position: Some(stream.word.start),
+    })
 }
 
 /// Asks the server to cancel whatever runs on the token's connection. Failing to
@@ -214,6 +234,9 @@ impl PgExec {
         values: CellValues,
     ) -> Result<Outcome, ExecError> {
         self.close_open().await;
+        if let Some(refusal) = copy_refusal(sql) {
+            return Err(refusal);
+        }
         // Preparing gives the column types (the simple protocol only has names)
         // and reports syntax errors before anything runs.
         let (types, origins): (Vec<Type>, Vec<Option<ColumnOrigin>>) =
@@ -412,6 +435,27 @@ impl PgExec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_copy_with_the_client_stream() {
+        let sql = "copy t from stdin with csv";
+        let err = copy_refusal(sql).unwrap();
+        assert!(err.message.contains("FROM STDIN is not supported"), "{err}");
+        assert!(err.message.contains("FROM '/path/on/server'"), "{err}");
+        assert_eq!(err.position, sql.find("stdin"));
+        let err = copy_refusal("COPY (select 1) TO STDOUT").unwrap();
+        assert!(err.message.contains("TO STDOUT is not supported"), "{err}");
+        assert!(err.message.contains("TO '/path/on/server'"), "{err}");
+        // The keyword decides the direction, not the stream word.
+        let sql = "copy (select 1) to stdin";
+        let err = copy_refusal(sql).unwrap();
+        assert!(err.message.contains("TO STDOUT is not supported"), "{err}");
+        assert_eq!(err.position, sql.find("stdin"));
+        let err = copy_refusal("copy t from stdout").unwrap();
+        assert!(err.message.contains("FROM STDIN is not supported"), "{err}");
+        assert!(copy_refusal("copy t from '/tmp/t.csv'").is_none());
+        assert!(copy_refusal("select 1").is_none());
+    }
 
     #[test]
     fn kinds_of_types() {
