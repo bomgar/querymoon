@@ -358,12 +358,29 @@ impl PgSession {
 
     /// Runs a transaction statement (`begin`, `commit`, `rollback`) on the
     /// execution connection, closing its open result first.
+    ///
+    /// The default schema is brought up to date around it: before, so a
+    /// `begin` finds it set for good while the connection is still idle; after,
+    /// so a commit or rollback that ended a transaction it was only set in
+    /// leaves it set for good at once. (With auto-commit off the app begins a
+    /// transaction before every run, so no statement would run outside one.)
+    /// A failure there does not fail the transaction statement: the default
+    /// stays marked and is tried again before the next statement.
     pub async fn transaction(&self, sql: &str) -> Result<(), DbError> {
         let mut exec = self.exec.lock().await;
         self.ensure_exec(&mut exec).await?;
-        match exec.as_mut() {
-            Some(exec) => exec.batch(sql).await,
-            None => Err(DbError("no execution connection".into())),
+        let Some(exec) = exec.as_mut() else {
+            return Err(DbError("no execution connection".into()));
+        };
+        self.sync_search_path_quietly(exec).await;
+        exec.batch(sql).await?;
+        self.sync_search_path_quietly(exec).await;
+        Ok(())
+    }
+
+    async fn sync_search_path_quietly(&self, exec: &mut PgExec) {
+        if let Err(err) = self.sync_search_path(exec).await {
+            tracing::debug!("default schema not applied yet: {}", err.message);
         }
     }
 

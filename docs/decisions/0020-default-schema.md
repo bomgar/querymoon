@@ -33,4 +33,9 @@ the transaction has ended, since a rollback undoes it; in a failed transaction i
 waits for the rollback. It counts as applied only once a `SET` (or MySQL `USE`)
 outside a transaction succeeded; a failed attempt is retried before the next
 statement. A user's own `SET search_path` inside that same transaction is
-therefore replaced when the transaction ends.
+therefore replaced when the transaction ends. The app's begin, commit and rollback
+apply it too (before `begin`, after `commit`/`rollback`), since with auto-commit off
+every run starts in a transaction. Known limitation: rolling back to a savepoint
+made before the default was set undoes it while the transaction stays open; it is
+set again once the transaction ends (detecting this would mean overriding the
+user's own `SET`s).

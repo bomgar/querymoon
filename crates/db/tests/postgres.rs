@@ -1020,6 +1020,63 @@ async fn default_schema_set_in_a_transaction_survives_its_end() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn default_schema_survives_the_apps_transaction_control() {
+    let (config, password) = require_postgres!();
+    let schema = format!("querymoon_dsac_{}", std::process::id());
+    let session = Session::connect(&ConnectTarget::Postgres { config, password })
+        .await
+        .unwrap();
+    session
+        .execute(&format!("drop schema if exists {schema} cascade"), 1)
+        .await
+        .unwrap();
+    session
+        .execute(&format!("create schema {schema}"), 1)
+        .await
+        .unwrap();
+
+    // With auto-commit off the app begins a transaction before every run, so
+    // the default is never applied outside one by a statement: rollback and
+    // begin must bring it back.
+    session.begin().await.unwrap();
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.rollback().await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.rollback().await.unwrap();
+
+    // The same, ended by commit.
+    session.set_default_schema(None).await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.commit().await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.rollback().await.unwrap();
+
+    // Changed between runs (no statement since): begin applies it for good.
+    session.set_default_schema(None).await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session.rollback().await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+
+    session
+        .execute(&format!("drop schema {schema} cascade"), 1)
+        .await
+        .unwrap();
+}
+
 #[test]
 fn search_path_statements_quote_the_schema() {
     use querymoon_db::driver::search_path_sql;
