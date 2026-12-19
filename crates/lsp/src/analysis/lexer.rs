@@ -92,7 +92,7 @@ fn string_end(chars: &[(usize, char)], i: usize, backslash: bool) -> usize {
 /// Tokenizes `sql` with the quoting and comment rules of `dialect`: SQLite
 /// quotes names with `[x]` and backticks too; MySQL quotes them with backticks
 /// only, `"..."` is a string there, strings take backslash escapes, and `#`
-/// starts a comment.
+/// starts a comment. PostgreSQL escape strings (`E'...'`) take backslash escapes.
 #[must_use]
 pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
     let mysql = dialect == Dialect::Mysql;
@@ -138,6 +138,15 @@ pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
             i = j;
         } else if c == '\'' || c == '"' {
             let j = string_end(&chars, i, mysql);
+            push(
+                &mut tokens,
+                Kind::Literal,
+                j,
+                sql[start..end_of(j)].to_owned(),
+            );
+            i = j;
+        } else if dialect == Dialect::Postgres && matches!(c, 'e' | 'E') && next == Some('\'') {
+            let j = string_end(&chars, i + 1, true);
             push(
                 &mut tokens,
                 Kind::Literal,
@@ -263,5 +272,52 @@ mod tests {
         assert_eq!(tokenize("'a\\", Dialect::Mysql)[0].range, 0..3);
         // Backticks are no quotes in PostgreSQL.
         assert_eq!(tokenize("`a`", Dialect::Postgres)[0].kind, Kind::Symbol);
+    }
+
+    #[test]
+    fn postgres_escape_strings_take_backslash_escapes() {
+        let pg = |sql| -> Vec<(Kind, String)> {
+            tokenize(sql, Dialect::Postgres)
+                .into_iter()
+                .map(|t| (t.kind, t.text))
+                .collect()
+        };
+        assert_eq!(
+            pg(r"select E'it\'s', e'a\\', x from users where "),
+            [
+                (Kind::Word, "select".into()),
+                (Kind::Literal, r"E'it\'s'".into()),
+                (Kind::Comma, ",".into()),
+                (Kind::Literal, r"e'a\\'".into()),
+                (Kind::Comma, ",".into()),
+                (Kind::Word, "x".into()),
+                (Kind::Word, "from".into()),
+                (Kind::Word, "users".into()),
+                (Kind::Word, "where".into()),
+            ]
+        );
+        // Doubled quotes still escape inside an escape string.
+        assert_eq!(pg("E'a''b'"), [(Kind::Literal, "E'a''b'".into())]);
+        // Plain strings keep standard behaviour: the backslash is literal.
+        assert_eq!(
+            pg(r"'a\', b"),
+            [
+                (Kind::Literal, r"'a\'".into()),
+                (Kind::Comma, ",".into()),
+                (Kind::Word, "b".into()),
+            ]
+        );
+        // Only a standalone E prefixes: `name'...'` is a word and a plain string.
+        assert_eq!(
+            pg(r"type'a\'"),
+            [(Kind::Word, "type".into()), (Kind::Literal, r"'a\'".into()),]
+        );
+        // Unterminated escape strings run to the end, a trailing backslash too.
+        assert_eq!(tokenize(r"E'a\", Dialect::Postgres)[0].range, 0..4);
+        // Other dialects have no escape strings.
+        assert_eq!(
+            kinds(r"E'a\'"),
+            [(Kind::Word, "E".into()), (Kind::Literal, r"'a\'".into())]
+        );
     }
 }
