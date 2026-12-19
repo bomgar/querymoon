@@ -944,6 +944,140 @@ async fn default_schema_applies_to_running_checking_and_the_catalog() {
         .unwrap();
 }
 
+/// The schema statements on the execution connection resolve against.
+async fn current_schema(session: &Session) -> String {
+    let (_, page) = rows(session.execute("select current_schema()", 1).await.unwrap());
+    page.rows[0][0].clone().unwrap()
+}
+
+#[tokio::test]
+async fn default_schema_set_in_a_transaction_survives_its_end() {
+    let (config, password) = require_postgres!();
+    let schema = format!("querymoon_dstx_{}", std::process::id());
+    let session = Session::connect(&ConnectTarget::Postgres { config, password })
+        .await
+        .unwrap();
+    session
+        .execute(&format!("drop schema if exists {schema} cascade"), 1)
+        .await
+        .unwrap();
+    session
+        .execute(&format!("create schema {schema}"), 1)
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+
+    // Set while a transaction is open: in effect inside it, and still after a
+    // rollback (which undoes a `SET` made in the transaction).
+    session.begin().await.unwrap();
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    // A `SET` of the user's in the transaction stays while it is open.
+    session
+        .execute("set search_path to public", 1)
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session.rollback().await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+
+    // Ended by the SQL itself, with commit.
+    session.set_default_schema(None).await.unwrap();
+    session.execute("begin", 1).await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.execute("commit", 1).await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    // Once it is in effect for good, a `SET` of the user's wins again.
+    session
+        .execute("set search_path to public", 1)
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+
+    // Set while the transaction has failed: the server refuses the `SET`
+    // too, so it is set after the rollback.
+    session.execute("begin", 1).await.unwrap();
+    assert!(session.execute("select 1/0", 1).await.is_err());
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    let refused = session.execute("select 1", 1).await.unwrap_err();
+    assert!(refused.message.contains("aborted"), "{}", refused.message);
+    session.execute("rollback", 1).await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+
+    session
+        .execute(&format!("drop schema {schema} cascade"), 1)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn default_schema_survives_the_apps_transaction_control() {
+    let (config, password) = require_postgres!();
+    let schema = format!("querymoon_dsac_{}", std::process::id());
+    let session = Session::connect(&ConnectTarget::Postgres { config, password })
+        .await
+        .unwrap();
+    session
+        .execute(&format!("drop schema if exists {schema} cascade"), 1)
+        .await
+        .unwrap();
+    session
+        .execute(&format!("create schema {schema}"), 1)
+        .await
+        .unwrap();
+
+    // With auto-commit off the app begins a transaction before every run, so
+    // the default is never applied outside one by a statement: rollback and
+    // begin must bring it back.
+    session.begin().await.unwrap();
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.rollback().await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.rollback().await.unwrap();
+
+    // The same, ended by commit.
+    session.set_default_schema(None).await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.commit().await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, schema);
+    session.rollback().await.unwrap();
+
+    // Changed between runs (no statement since): begin applies it for good.
+    session.set_default_schema(None).await.unwrap();
+    session.begin().await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+    session.rollback().await.unwrap();
+    assert_eq!(current_schema(&session).await, "public");
+
+    session
+        .execute(&format!("drop schema {schema} cascade"), 1)
+        .await
+        .unwrap();
+}
+
 #[test]
 fn search_path_statements_quote_the_schema() {
     use querymoon_db::driver::search_path_sql;
@@ -1512,4 +1646,66 @@ async fn a_connection_lost_during_the_commit_leaves_its_outcome_unknown() {
         .execute(&format!("drop function {table}_slow()"), 1)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn copy_with_the_client_stream_is_refused_and_keeps_the_transaction() {
+    use querymoon_db::driver::Severity;
+    let session = require_session!();
+    let table = format!("querymoon_copy_{}", std::process::id());
+    let file = format!("/tmp/{table}.csv");
+    session
+        .execute(&format!("create temp table {table} (x int)"), 10)
+        .await
+        .unwrap();
+    session.begin().await.unwrap();
+    session
+        .execute(&format!("insert into {table} values (1), (2)"), 10)
+        .await
+        .unwrap();
+    for sql in [
+        format!("copy {table} from stdin"),
+        format!("COPY {table} (x) FROM STDIN WITH (FORMAT csv, HEADER true)"),
+        format!("copy (select x from {table}) to stdout"),
+        format!("/* c */ Copy {table} To StdOut"),
+    ] {
+        let err = session.execute(&sql, 10).await.unwrap_err();
+        assert!(err.message.contains("not supported"), "{sql}: {err}");
+        let word = sql.to_ascii_lowercase().rfind("std").unwrap();
+        assert_eq!(err.position, Some(word), "{sql}");
+        // Live checks report it too, without asking the server.
+        let problem = session.check(&sql).await.unwrap().unwrap();
+        assert_eq!(problem.severity, Severity::Error, "{sql}");
+        assert_eq!(problem.position, Some(word), "{sql}");
+        // Nothing was sent: the connection and its transaction are intact.
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Active,
+            "{sql}"
+        );
+    }
+    // COPY to and from a file on the server keeps working.
+    let outcome = session
+        .execute(&format!("copy {table} to '{file}' with (format csv)"), 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            command: "COPY".into(),
+            rows_affected: Some(2),
+        }
+    );
+    session
+        .execute(&format!("copy {table} from '{file}' with (format csv)"), 10)
+        .await
+        .unwrap();
+    session.commit().await.unwrap();
+    let (_, page) = rows(
+        session
+            .execute(&format!("select count(*) from {table}"), 10)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(cells(&page.rows[0]), [Some("4")]);
 }

@@ -166,7 +166,10 @@ connection's catalog, its open result and a remembered check failure.
    (`ResultClosed`) and keeps the loaded rows as the result. Data-modifying statements (`... RETURNING`)
    are read to the end at once (at most 10 000 rows kept, the rest counted), so
    they commit and release their locks. Cells are cut for the grid; export asks
-   for full values.
+   for full values. PostgreSQL `COPY ... FROM STDIN` / `TO STDOUT` would switch
+   the connection into the copy sub-protocol, which the simple query stream cannot
+   follow: such statements are recognised from their tokens (`split::copy_stream`)
+   and refused before anything is sent, and live checks report them.
 5. Progress is reported with `$/progress`; failures become diagnostics on the
    failed statement and are shown in the panel. Cancel is repeated until the run
    stops.

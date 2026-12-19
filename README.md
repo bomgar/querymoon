@@ -322,7 +322,8 @@ Right-click a schema in the tree and choose **Use as default schema**: unqualifi
 names (`select * from orders`) then resolve there when running, checking and
 completing. The default schema is shown bold; it is saved as `default_schema` in the
 connection's `connection.toml`. A `SET search_path` in your own SQL takes over until
-the connection is reopened.
+the connection is reopened. Changing the default while a transaction is open applies
+it inside the transaction, and it stays in effect after a commit or rollback.
 
 For MySQL the same is the **default database** (**Use as default database**): it is
 the connection's `database` (also in the connection dialog), applied with `USE`. A
@@ -366,6 +367,9 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   so the whole result is sorted, not just the loaded rows. Statements that change
   data (`insert`/`update`/`delete ... returning`, data-modifying `with`) are not
   run again, so their results cannot be sorted or exported; copy the rows instead.
+- **PostgreSQL `COPY`:** `COPY ... FROM STDIN` and `COPY ... TO STDOUT` (and
+  `psql`'s `\copy`) are not supported and are refused before they run; use
+  `COPY ... FROM/TO '<file>'` with a file on the database server.
 - **In the grid** (click it or Tab to it): `h` `j` `k` `l` / arrows move a cell
   cursor, `0` `$` first/last column, `gg` `G` first/last row, `Ctrl-d` `Ctrl-u`
   half a page, `Enter` or `o` (or a double-click) opens the row details. Drag a

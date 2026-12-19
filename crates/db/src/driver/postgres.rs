@@ -29,7 +29,11 @@ pub struct PgSession {
     default_schema: Mutex<Option<String>>,
     /// The default changed: set it on the execution connection before it runs
     /// the next statement (until then a `SET search_path` of the user's stays).
+    /// Cleared only once the `SET` succeeded (see `sync_search_path`).
     exec_path_stale: std::sync::atomic::AtomicBool,
+    /// The default was set inside a transaction block, where `SET` is undone
+    /// by a rollback: set it again once the transaction has ended.
+    exec_path_provisional: std::sync::atomic::AtomicBool,
     /// Counts execution connections opened: a transaction lives on one.
     exec_generation: std::sync::atomic::AtomicU64,
     /// Whether a transaction lives on the execution connection (lost with it).
@@ -180,6 +184,7 @@ impl PgSession {
             cancel: Arc::new(Mutex::new(None)),
             default_schema: Mutex::new(config.default_schema.clone()),
             exec_path_stale: std::sync::atomic::AtomicBool::new(false),
+            exec_path_provisional: std::sync::atomic::AtomicBool::new(false),
             exec_generation: std::sync::atomic::AtomicU64::new(0),
             watch: TransactionWatch::default(),
         })
@@ -276,15 +281,20 @@ impl PgSession {
             let (client, connection) = Self::open(&self.config, self.password.as_deref())
                 .await
                 .map_err(DbError::from)?;
+            // A fresh connection gets the current default. Cleared before the
+            // default is read, so a change meanwhile marks it stale again; if
+            // the `SET` fails, the connection is not kept and the next
+            // statement opens (and sets) a new one.
+            self.exec_path_stale
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            self.exec_path_provisional
+                .store(false, std::sync::atomic::Ordering::SeqCst);
             if let Some(schema) = self.schema() {
                 client
                     .batch_execute(&search_path_sql(Some(&schema)))
                     .await
                     .map_err(|e| describe(&e))?;
             }
-            // A fresh connection has the current default already.
-            self.exec_path_stale
-                .store(false, std::sync::atomic::Ordering::SeqCst);
             let fresh = PgExec::new(client, connection);
             self.exec_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -297,6 +307,59 @@ impl PgSession {
 
     pub async fn prepare_execution(&self) -> Result<(), DbError> {
         self.ensure_exec(&mut *self.exec.lock().await).await
+    }
+
+    /// Brings the execution connection's `search_path` up to the default
+    /// chosen in the tree, before it runs a statement. `SET` is transactional
+    /// in PostgreSQL (there is no form that survives a rollback), so it is only
+    /// done for good outside a transaction block:
+    ///
+    /// - no transaction: set it; done once that succeeded;
+    /// - open transaction: set it, so the transaction's statements use it, but
+    ///   set it again once the transaction has ended (a rollback undoes it);
+    /// - failed transaction: the server refuses every statement, so leave it
+    ///   for after the rollback.
+    ///
+    /// The flags are only cleared once the `SET` was applied, so a failed
+    /// attempt is retried before the next statement.
+    async fn sync_search_path(&self, exec: &mut PgExec) -> Result<(), ExecError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        // Taken (not just read), so a change while this runs marks it again.
+        let changed = self.exec_path_stale.swap(false, SeqCst);
+        let provisional = self.exec_path_provisional.load(SeqCst);
+        if !changed && !provisional {
+            return Ok(());
+        }
+        let keep_stale = || {
+            if changed {
+                self.exec_path_stale.store(true, SeqCst);
+            }
+        };
+        let tx = match exec.transaction_state().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                keep_stale();
+                return Err(err.into());
+            }
+        };
+        let durable = match tx {
+            // (The connection itself never reports a lost transaction.)
+            TransactionState::Failed | TransactionState::Lost => {
+                keep_stale();
+                return Ok(());
+            }
+            // Already set in this transaction: a `SET` of the user's since
+            // then stays until it ends.
+            TransactionState::Active if !changed => return Ok(()),
+            TransactionState::Active => false,
+            TransactionState::Idle => true,
+        };
+        if let Err(err) = exec.batch(&search_path_sql(self.schema().as_deref())).await {
+            keep_stale();
+            return Err(err.into());
+        }
+        self.exec_path_provisional.store(!durable, SeqCst);
+        Ok(())
     }
 
     /// Which execution connection is open (changes when it is replaced).
@@ -318,14 +381,7 @@ impl PgSession {
             return Err(lost());
         };
         let result = async {
-            if self
-                .exec_path_stale
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
-                open.batch(&search_path_sql(self.schema().as_deref()))
-                    .await
-                    .map_err(ExecError::from)?;
-            }
+            self.sync_search_path(open).await?;
             open.execute(sql, 1, CellValues::Clipped).await
         }
         .await;
@@ -353,14 +409,7 @@ impl PgSession {
             return Err(ExecError::new("no execution connection"));
         };
         let result = async {
-            if self
-                .exec_path_stale
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
-                exec.batch(&search_path_sql(self.schema().as_deref()))
-                    .await
-                    .map_err(ExecError::from)?;
-            }
+            self.sync_search_path(exec).await?;
             exec.execute(sql, page_size, values).await
         }
         .await;
@@ -398,6 +447,14 @@ impl PgSession {
     /// Runs a transaction statement (`begin`, `commit`, `rollback`) on the
     /// execution connection, closing its open result first. While a
     /// transaction is lost only `rollback` works (it just forgets it).
+    ///
+    /// The default schema is brought up to date around it: before, so a
+    /// `begin` finds it set for good while the connection is still idle; after,
+    /// so a commit or rollback that ended a transaction it was only set in
+    /// leaves it set for good at once. (With auto-commit off the app begins a
+    /// transaction before every run, so no statement would run outside one.)
+    /// A failure there does not fail the transaction statement: the default
+    /// stays marked and is tried again before the next statement.
     pub async fn transaction(&self, sql: &str) -> Result<(), DbError> {
         let mut exec = self.exec.lock().await;
         if let Some(lost) = self.watch.end_lost(sql) {
@@ -407,9 +464,11 @@ impl PgSession {
         let Some(open) = exec.as_mut() else {
             return Err(DbError("no execution connection".into()));
         };
+        self.sync_search_path_quietly(open).await;
         match open.batch(sql).await {
             Ok(()) => {
                 self.watch.ended_or_begun(sql);
+                self.sync_search_path_quietly(open).await;
                 Ok(())
             }
             Err(err) => {
@@ -420,6 +479,12 @@ impl PgSession {
                     _ => Err(err),
                 }
             }
+        }
+    }
+
+    async fn sync_search_path_quietly(&self, exec: &mut PgExec) {
+        if let Err(err) = self.sync_search_path(exec).await {
+            tracing::debug!("default schema not applied yet: {}", err.message);
         }
     }
 
@@ -500,6 +565,13 @@ impl PgSession {
     }
 
     pub async fn check(&self, sql: &str) -> Result<Option<Problem>, DbError> {
+        if let Some(refusal) = super::pg_exec::copy_refusal(sql) {
+            return Ok(Some(Problem {
+                message: refusal.message,
+                position: refusal.position,
+                severity: Severity::Error,
+            }));
+        }
         match self.client.prepare(sql).await {
             Ok(_) => Ok(None),
             Err(err) => classify(&err, sql),

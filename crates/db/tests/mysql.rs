@@ -879,6 +879,46 @@ async fn default_database_applies_to_running_checking_and_the_catalog() {
 }
 
 #[tokio::test]
+async fn a_default_database_that_failed_to_apply_is_tried_again() {
+    for server in servers() {
+        let (setup, db) = server.with_database("qm_default_retry").await;
+        let other = format!("{db}_b");
+        let session = server.connect().await;
+        let database = async || {
+            let (_, page) = rows(session.execute("select database()", 1).await.unwrap());
+            page.rows[0][0].clone()
+        };
+        assert_eq!(database().await, None);
+        setup
+            .execute(&format!("create database {other}"), 1)
+            .await
+            .unwrap();
+        session
+            .set_default_schema(Some(other.clone()))
+            .await
+            .unwrap();
+        // Gone before the execution connection switched to it: `USE` fails...
+        setup
+            .execute(&format!("drop database {other}"), 1)
+            .await
+            .unwrap();
+        assert!(session.execute("select 1", 1).await.is_err());
+        // ...and is tried again before the next statement.
+        setup
+            .execute(&format!("create database {other}"), 1)
+            .await
+            .unwrap();
+        assert_eq!(database().await, Some(other.clone()));
+        setup
+            .execute(&format!("drop database {other}"), 1)
+            .await
+            .unwrap();
+        session.close().await;
+        server.drop_database(setup, &db).await;
+    }
+}
+
+#[tokio::test]
 async fn transaction_state_comes_from_the_server() {
     for server in servers() {
         let (session, db) = server.with_database("qm_tx").await;
