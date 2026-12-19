@@ -27,12 +27,17 @@ function setup(backend: SessionBackend) {
       />
     </TransactionGuardProvider>,
   );
-  return (ids: string[], action = "disconnecting") => {
-    let result: Promise<boolean> = Promise.resolve(false);
-    act(() => {
-      result = guard(ids, action);
+  // Asks inside act until the question is shown, so its render and effects
+  // (e.g. the dialog's Escape listener) are done before the test goes on. The
+  // fake backend answers in microtasks; a timer tick later the guard has shown
+  // its question (or answered). The answer is wrapped: it may come much later.
+  return async (ids: string[], action = "disconnecting") => {
+    let answer: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      answer = guard(ids, action);
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    return result;
+    return { answer };
   };
 }
 
@@ -51,19 +56,19 @@ describe("transaction guard", () => {
 
   it("goes ahead at once without open transactions, or when states are unknown", async () => {
     const ask = setup(fakeSessionBackend().backend);
-    await expect(ask(["pg"])).resolves.toBe(true);
+    await expect((await ask(["pg"])).answer).resolves.toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
     const broken = setup({
       ...fakeSessionBackend().backend,
       get: () => Promise.reject("gone"),
     });
-    await expect(broken(["pg"])).resolves.toBe(true);
+    await expect((await broken(["pg"])).answer).resolves.toBe(true);
   });
 
   it("asks, then commits or rolls back before going ahead", async () => {
     const fake = fakeSessionBackend([sessionState({ transaction: "active" })]);
     const ask = setup(fake.backend);
-    const committed = ask(["pg"]);
+    const { answer: committed } = await ask(["pg"]);
     const dialog = await screen.findByRole("dialog", { name: "Open transaction on Local PG" });
     expect(dialog).toHaveTextContent("Before disconnecting, commit or roll back the transaction");
     fireEvent.click(screen.getByRole("button", { name: "Commit" }));
@@ -72,7 +77,7 @@ describe("transaction guard", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     fake.push("pg", { transaction: "active" });
-    const rolledBack = ask(["pg"]);
+    const { answer: rolledBack } = await ask(["pg"]);
     fireEvent.click(await screen.findByRole("button", { name: "Rollback" }));
     await expect(rolledBack).resolves.toBe(true);
     expect(fake.calls).toEqual(["commit pg", "rollback pg"]);
@@ -81,7 +86,7 @@ describe("transaction guard", () => {
   it("calls the action off when cancelled", async () => {
     const fake = fakeSessionBackend([sessionState({ transaction: "active" })]);
     const ask = setup(fake.backend);
-    const cancelled = ask(["pg"]);
+    const { answer: cancelled } = await ask(["pg"]);
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await expect(cancelled).resolves.toBe(false);
     expect(fake.calls).toEqual([]);
@@ -91,7 +96,7 @@ describe("transaction guard", () => {
     const fake = fakeSessionBackend([sessionState({ transaction: "active" })]);
     fake.failEnd("database is locked");
     const ask = setup(fake.backend);
-    const result = ask(["pg"]);
+    const { answer: result } = await ask(["pg"]);
     fireEvent.click(await screen.findByRole("button", { name: "Commit" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("database is locked");
     fake.failEnd(null);
@@ -106,7 +111,7 @@ describe("transaction guard", () => {
       sessionState({ connectionId: "idle", label: "Idle" }),
     ]);
     const ask = setup(fake.backend);
-    const result = ask(["pg", "lite", "idle"], "quitting");
+    const { answer: result } = await ask(["pg", "lite", "idle"], "quitting");
     const dialog = await screen.findByRole("dialog", { name: "Open transactions" });
     expect(dialog).toHaveTextContent("Before quitting");
     expect(dialog).toHaveTextContent("Local PG");
@@ -121,7 +126,7 @@ describe("transaction guard", () => {
   it("offers only rollback for a lost transaction", async () => {
     const fake = fakeSessionBackend([sessionState({ transaction: "lost" })]);
     const ask = setup(fake.backend);
-    const result = ask(["pg"], "quitting");
+    const { answer: result } = await ask(["pg"], "quitting");
     await screen.findByRole("dialog");
     expect(screen.getByText(/lost transaction/)).toBeInTheDocument();
     const commit = screen.getByRole("button", { name: "Commit" });
@@ -135,11 +140,12 @@ describe("transaction guard", () => {
   it("a newer question replaces an unanswered one", async () => {
     const fake = fakeSessionBackend([sessionState({ transaction: "failed" })]);
     const ask = setup(fake.backend);
-    const first = ask(["pg"]);
+    const { answer: first } = await ask(["pg"]);
     await screen.findByRole("dialog");
     expect(screen.getByText(/failed transaction/)).toBeInTheDocument();
-    const second = ask(["pg"], "quitting");
+    const { answer: second } = await ask(["pg"], "quitting");
     await expect(first).resolves.toBe(false);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Before quitting");
     fireEvent.keyDown(document, { key: "Escape" });
     await expect(second).resolves.toBe(false);
   });
@@ -167,7 +173,12 @@ describe("quit guard", () => {
     return {
       source,
       quit,
-      request: (sessions: ReturnType<typeof sessionState>[]) => act(() => handler(sessions)),
+      // Like `ask` above: inside act until the question is shown.
+      request: (sessions: ReturnType<typeof sessionState>[]) =>
+        act(async () => {
+          handler(sessions);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }),
       unsubscribed: () => unsubscribed,
     };
   }
@@ -181,13 +192,13 @@ describe("quit guard", () => {
       </TransactionGuardProvider>,
     );
     await waitFor(() => expect(quit.unsubscribed()).toBe(false));
-    quit.request([sessionState({ transaction: "active" })]);
+    await quit.request([sessionState({ transaction: "active" })]);
     expect(await screen.findByRole("dialog")).toHaveTextContent("Before quitting");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(quit.quit).not.toHaveBeenCalled();
 
-    quit.request([sessionState({ transaction: "active" })]);
+    await quit.request([sessionState({ transaction: "active" })]);
     fireEvent.click(await screen.findByRole("button", { name: "Commit" }));
     await waitFor(() => expect(quit.quit).toHaveBeenCalledTimes(1));
     expect(fake.calls).toEqual(["commit pg"]);
