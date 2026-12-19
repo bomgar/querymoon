@@ -2,7 +2,7 @@
 //! edited, the statements shown in Neovim for review, and applying them in the
 //! connection's session, all or nothing.
 
-use super::{Execution, QueryEvent, Running, lock};
+use super::{Execution, QueryEvent, lock};
 use crate::editing::{self, EditTarget, Editability, RowEdit, RowUpdate};
 use querymoon_db::config::ConnectionId;
 use querymoon_db::driver::{
@@ -246,8 +246,16 @@ impl Execution {
     /// database refused; the message says what happened (nothing was saved).
     pub async fn apply_edits(&self, id: u64) -> Result<String, String> {
         let pending = self.take_pending(id).ok_or(NOTHING_PENDING)?;
+        // Once started, applying ends its transaction or savepoint and reports,
+        // also when the request is dropped.
+        self.to_completion(move |me| async move { me.apply_and_report(&pending).await })
+            .await
+    }
+
+    /// Applies edits and tells the result panel how it went.
+    async fn apply_and_report(&self, pending: &PendingEdits) -> Result<String, String> {
         let (run_id, index) = (pending.run_id, pending.index);
-        match self.apply(&pending).await {
+        match self.apply(pending).await {
             Ok(message) => {
                 self.emit(QueryEvent::EditsApplied {
                     run_id,
@@ -289,23 +297,14 @@ impl Execution {
             self.refresh_transaction(connection, &session).await;
             return Err(Failure::new(err.0));
         }
-        {
-            let mut running = lock(&self.running);
-            if running.contains_key(connection) {
-                return Err(busy());
-            }
-            running.insert(
-                connection.clone(),
-                Running {
-                    cancelled: Arc::new(AtomicBool::new(false)),
-                    canceller: session.canceller(),
-                },
-            );
-        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let Some(guard) = self.claim(connection, &cancelled, &session) else {
+            return Err(busy());
+        };
         self.replace_open_result(connection);
         let auto_commit = self.flags(connection).auto_commit;
         let result = apply_in_session(&session, &pending.updates, auto_commit).await;
-        lock(&self.running).remove(connection);
+        drop(guard);
         self.refresh_transaction(connection, &session).await;
         let own = result?;
         let label = self.sessions.label(connection);
@@ -544,7 +543,7 @@ pub(super) mod tests {
     }
 
     pub(in crate::execution) struct Fixture {
-        pub(in crate::execution) execution: Execution,
+        pub(in crate::execution) execution: Arc<Execution>,
         pub(in crate::execution) events: Arc<Mutex<Vec<QueryEvent>>>,
     }
 
@@ -560,7 +559,8 @@ pub(super) mod tests {
                 Arc::new(move |e| record.lock().unwrap().push(e)),
                 100,
                 None,
-            ),
+            )
+            .shared(),
             events,
         }
     }

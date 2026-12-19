@@ -335,16 +335,15 @@ fn language_context(
     results: &config::ResultsConfig,
     events: Arc<Mutex<Option<AppHandle>>>,
 ) -> (Arc<execution::Execution>, querymoon_lsp::Context) {
-    let execution = Arc::new(
-        execution::Execution::new(
-            Arc::clone(connections) as Arc<dyn execution::Sessions>,
-            query_event_sink(Arc::clone(&events)),
-            results.page_size,
-            results.idle_timeout(),
-        )
-        .with_reveal(reveal_sink(Arc::clone(&events)))
-        .with_session_events(session_sink(events)),
-    );
+    let execution = execution::Execution::new(
+        Arc::clone(connections) as Arc<dyn execution::Sessions>,
+        query_event_sink(Arc::clone(&events)),
+        results.page_size,
+        results.idle_timeout(),
+    )
+    .with_reveal(reveal_sink(Arc::clone(&events)))
+    .with_session_events(session_sink(events))
+    .shared();
     // Weak: the execution holds the connections already.
     let dependant = Arc::downgrade(&execution);
     connections.on_closed(move |id| {

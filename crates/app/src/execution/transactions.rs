@@ -3,7 +3,7 @@
 //! rollback. Every change is published as a [`SessionState`] for the
 //! connection header above the editor.
 
-use super::{Execution, QueryEvent, Running, StatementResult, lock, millis};
+use super::{Execution, QueryEvent, StatementResult, lock, millis};
 use querymoon_db::config::ConnectionId;
 use querymoon_db::driver::{LOST_TRANSACTION, Outcome, Session, TransactionState, command_of};
 use querymoon_db::split::{Dialect, plain_rollback};
@@ -163,6 +163,18 @@ impl Execution {
         connection: &ConnectionId,
         end: TransactionEnd,
     ) -> Result<SessionState, String> {
+        // A commit or rollback that was sent finishes and updates the header,
+        // also when the request is dropped.
+        let connection = connection.clone();
+        self.to_completion(move |me| async move { me.end_transaction_now(&connection, end).await })
+            .await
+    }
+
+    async fn end_transaction_now(
+        &self,
+        connection: &ConnectionId,
+        end: TransactionEnd,
+    ) -> Result<SessionState, String> {
         if self.flags(connection).transaction == TransactionState::Idle {
             return Ok(self.session_state(connection));
         }
@@ -171,19 +183,10 @@ impl Execution {
             return Err(busy());
         }
         let session = self.sessions.session(connection).await?;
-        {
-            let mut running = lock(&self.running);
-            if running.contains_key(connection) {
-                return Err(busy());
-            }
-            running.insert(
-                connection.clone(),
-                Running {
-                    cancelled: Arc::new(AtomicBool::new(false)),
-                    canceller: session.canceller(),
-                },
-            );
-        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let Some(guard) = self.claim(connection, &cancelled, &session) else {
+            return Err(busy());
+        };
         let (result, verb) = match end {
             TransactionEnd::Commit => (session.commit().await, "commit"),
             TransactionEnd::Rollback => (session.rollback().await, "rollback"),
@@ -192,7 +195,7 @@ impl Execution {
             connection,
             &format!("Closed by the {verb}; run the statement again to see more rows"),
         );
-        lock(&self.running).remove(connection);
+        drop(guard);
         self.refresh_transaction(connection, &session).await;
         result.map_err(|e| e.0)?;
         Ok(self.session_state(connection))
