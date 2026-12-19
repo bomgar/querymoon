@@ -430,7 +430,8 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   current file's connection with an **Auto-commit** checkbox, "Transaction open"
   (or "Transaction failed": PostgreSQL refuses everything until you roll back;
   in MySQL an error leaves the transaction open, and DDL commits it),
-  and **Commit** / **Rollback**. Auto-commit is on for every new session: each
+  and **Commit** / **Rollback**; for other buffers it shows "No connection" (it
+  keeps its height, so switching buffers never resizes the editor). Auto-commit is on for every new session: each
   statement commits on its own unless your SQL starts a transaction (`BEGIN` …).
   With auto-commit off, a run opens a transaction, which stays open until you
   commit or roll back (strip, keys/commands above, or SQL). The state shown is the
