@@ -272,6 +272,30 @@ struct Running {
     canceller: querymoon_db::driver::Canceller,
 }
 
+type RunningMap = Arc<Mutex<HashMap<ConnectionId, Running>>>;
+
+/// A connection's `running` entry, removed when this is dropped: also when the
+/// future holding it is dropped before it finishes (the language server aborts
+/// requests on exit), so the connection is never left busy. It removes only its
+/// own entry (same `cancelled` flag), never a later one.
+struct RunningGuard {
+    running: RunningMap,
+    connection: ConnectionId,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        let mut running = lock(&self.running);
+        if running
+            .get(&self.connection)
+            .is_some_and(|r| Arc::ptr_eq(&r.cancelled, &self.cancelled))
+        {
+            running.remove(&self.connection);
+        }
+    }
+}
+
 /// A result that can still fetch rows.
 struct OpenResult {
     id: u64,
@@ -289,7 +313,7 @@ pub struct Execution {
     /// Open results unused for this long are closed; `None` keeps them.
     idle_timeout: Option<Duration>,
     next_id: AtomicU64,
-    running: Arc<Mutex<HashMap<ConnectionId, Running>>>,
+    running: RunningMap,
     /// The result of each connection that can still fetch rows.
     open_results: OpenResults,
     /// When checking SQL last failed to reach a connection.
@@ -340,6 +364,34 @@ const CHECK_RETRY: Duration = Duration::from_secs(30);
 const CANCEL_RETRY: Duration = Duration::from_millis(200);
 /// How long a cancel keeps being repeated.
 const CANCEL_PERSIST: Duration = Duration::from_secs(10);
+
+impl Execution {
+    /// Marks a connection busy until the returned guard is dropped; `None` when
+    /// a query already runs on it.
+    fn claim(
+        &self,
+        connection: &ConnectionId,
+        cancelled: &Arc<AtomicBool>,
+        session: &Session,
+    ) -> Option<RunningGuard> {
+        let mut running = lock(&self.running);
+        if running.contains_key(connection) {
+            return None;
+        }
+        running.insert(
+            connection.clone(),
+            Running {
+                cancelled: Arc::clone(cancelled),
+                canceller: session.canceller(),
+            },
+        );
+        Some(RunningGuard {
+            running: Arc::clone(&self.running),
+            connection: connection.clone(),
+            cancelled: Arc::clone(cancelled),
+        })
+    }
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -635,24 +687,14 @@ impl Execution {
             return Err(err.0);
         }
         let cancelled = Arc::new(AtomicBool::new(false));
-        {
-            let mut running = lock(&self.running);
-            if running.contains_key(connection) {
-                return Err(busy());
-            }
-            running.insert(
-                connection.clone(),
-                Running {
-                    cancelled: Arc::clone(&cancelled),
-                    canceller: session.canceller(),
-                },
-            );
-        }
+        let Some(guard) = self.claim(connection, &cancelled, &session) else {
+            return Err(busy());
+        };
         self.replace_open_result(connection);
         let started = Instant::now();
         let result = session.execute(sql, self.page_size).await;
         let elapsed_ms = millis(started);
-        lock(&self.running).remove(connection);
+        drop(guard);
         self.refresh_transaction(connection, &session).await;
         match result {
             Ok(outcome) => {
@@ -861,24 +903,13 @@ impl Execution {
                 format!("Cannot connect to {connection_id}: {}", err.0)
             });
         }
-        {
-            let mut running = lock(&self.running);
-            if running.contains_key(&request.connection) {
-                drop(running);
-                return reject(format!(
-                    "A query is already running on {connection_id}; cancel it first"
-                ));
-            }
-            running.insert(
-                request.connection.clone(),
-                Running {
-                    cancelled: Arc::clone(&cancelled),
-                    canceller: session.canceller(),
-                },
-            );
-        }
+        let Some(guard) = self.claim(&request.connection, &cancelled, &session) else {
+            return reject(format!(
+                "A query is already running on {connection_id}; cancel it first"
+            ));
+        };
         if let Err(err) = self.begin_if_manual(&request.connection, &session).await {
-            lock(&self.running).remove(&request.connection);
+            drop(guard);
             self.refresh_transaction(&request.connection, &session)
                 .await;
             return reject(if err == LOST_TRANSACTION {
@@ -900,7 +931,7 @@ impl Execution {
         let outcome = self
             .run_statements(&request, &session, run_id, &cancelled, &progress)
             .await;
-        lock(&self.running).remove(&request.connection);
+        drop(guard);
         self.refresh_transaction(&request.connection, &session)
             .await;
         if request
@@ -1098,7 +1129,7 @@ mod tests {
     }
 
     struct Fixture {
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
         execution: Arc<Execution>,
         events: Arc<Mutex<Vec<QueryEvent>>>,
         states: Arc<Mutex<Vec<SessionState>>>,
@@ -1136,7 +1167,7 @@ mod tests {
             .with_session_events(Arc::new(move |s| record_state.lock().unwrap().push(s))),
         );
         Fixture {
-            _dir: dir,
+            dir,
             execution,
             events,
             states,
@@ -2552,5 +2583,147 @@ mod tests {
         );
         let err = f.execution.apply_edits(preview.id).await.unwrap_err();
         assert!(err.contains("a query is running on db"), "{err}");
+    }
+
+    /// Polls `future` until it has marked `connection` busy and is still waiting,
+    /// then drops it, as the language server does with requests on exit. False
+    /// when it finished first.
+    async fn drop_mid_flight(
+        running: &RunningMap,
+        connection: &ConnectionId,
+        future: impl Future,
+    ) -> bool {
+        let mut future = std::pin::pin!(future);
+        loop {
+            let poll =
+                std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await;
+            if poll.is_ready() {
+                return false;
+            }
+            if lock(running).contains_key(connection) {
+                return true;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The connection takes runs, commits and rollbacks again.
+    async fn usable(f: &Fixture) {
+        let db = id("db");
+        assert!(!lock(&f.execution.running).contains_key(&db));
+        run_ok(f, &["select count(*) from n"]).await;
+        f.execution.set_auto_commit(&db, false);
+        run_ok(f, &["delete from n where v = 25"]).await;
+        assert_eq!(transaction(f), TransactionState::Active);
+        f.execution
+            .end_transaction(&db, TransactionEnd::Rollback)
+            .await
+            .unwrap();
+        run_ok(f, &["delete from n where v = 25"]).await;
+        f.execution
+            .end_transaction(&db, TransactionEnd::Commit)
+            .await
+            .unwrap();
+        assert_eq!(transaction(f), TransactionState::Idle);
+        f.execution.set_auto_commit(&db, true);
+    }
+
+    #[test]
+    fn a_running_guard_removes_only_its_own_entry() {
+        let f = fixture(10);
+        let db = id("db");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let session = rt.block_on(f.execution.sessions.session(&db)).unwrap();
+        let first = Arc::new(AtomicBool::new(false));
+        let guard = f.execution.claim(&db, &first, &session).unwrap();
+        assert!(f.execution.claim(&db, &first, &session).is_none(), "busy");
+        drop(guard);
+        assert!(!lock(&f.execution.running).contains_key(&db));
+        // A later entry for the same connection stays.
+        let guard = f.execution.claim(&db, &first, &session).unwrap();
+        let later = Arc::new(AtomicBool::new(false));
+        lock(&f.execution.running).insert(
+            db.clone(),
+            Running {
+                cancelled: Arc::clone(&later),
+                canceller: session.canceller(),
+            },
+        );
+        drop(guard);
+        let running = lock(&f.execution.running);
+        assert!(Arc::ptr_eq(&running.get(&db).unwrap().cancelled, &later));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_commit_or_rollback_leaves_the_connection_usable() {
+        let f = fixture(10);
+        let db = id("db");
+        f.execution.set_auto_commit(&db, false);
+        run_ok(&f, &["delete from n where v > 20"]).await;
+        // A reader keeps the commit waiting for its lock.
+        let reader = rusqlite::Connection::open(f.dir.path().join("x.db")).unwrap();
+        reader.execute_batch("begin").unwrap();
+        reader
+            .query_row("select count(*) from n", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        let commit = f.execution.end_transaction(&db, TransactionEnd::Commit);
+        assert!(drop_mid_flight(&f.execution.running, &db, commit).await);
+        reader.execute_batch("commit").unwrap();
+        usable(&f).await;
+        // A rollback cannot be held up by a lock: drop it while it waits for
+        // its first step.
+        f.execution.set_auto_commit(&db, false);
+        let mut dropped = false;
+        for _ in 0..20 {
+            run_ok(&f, &["delete from n where v = 1"]).await;
+            let rollback = f.execution.end_transaction(&db, TransactionEnd::Rollback);
+            if drop_mid_flight(&f.execution.running, &db, rollback).await {
+                dropped = true;
+                break;
+            }
+        }
+        assert!(
+            dropped,
+            "every rollback finished before it could be dropped"
+        );
+        f.execution.set_auto_commit(&db, true);
+        usable(&f).await;
+    }
+
+    #[tokio::test]
+    async fn a_dropped_apply_tells_the_panel_and_leaves_the_connection_usable() {
+        let f = fixture(10);
+        let db = id("db");
+        let run = people(&f).await;
+        let edits = [change(
+            0,
+            [Some("1"), Some("ann"), Some("30")],
+            1,
+            Some("anna"),
+        )];
+        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        // A writer keeps the update waiting for its lock.
+        let writer = rusqlite::Connection::open(f.dir.path().join("x.db")).unwrap();
+        writer.execute_batch("begin immediate").unwrap();
+        f.events.lock().unwrap().clear();
+        let apply = f.execution.apply_edits(preview.id);
+        assert!(drop_mid_flight(&f.execution.running, &db, apply).await);
+        assert_eq!(
+            *f.events.lock().unwrap(),
+            [QueryEvent::EditsFailed {
+                run_id: run,
+                index: 0,
+                row: None,
+                message: edits::INTERRUPTED.to_owned(),
+            }]
+        );
+        writer.execute_batch("rollback").unwrap();
+        usable(&f).await;
+        // Applying works again too.
+        let run = run_ok(&f, &["select id, name, age from people order by id"]).await;
+        let edits = [change(1, [Some("2"), Some("bob"), None], 1, Some("bobby"))];
+        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        f.execution.apply_edits(preview.id).await.unwrap();
+        assert_eq!(names(&f).await[1], Some("bobby".into()));
     }
 }

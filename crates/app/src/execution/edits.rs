@@ -2,7 +2,7 @@
 //! edited, the statements shown in Neovim for review, and applying them in the
 //! connection's session, all or nothing.
 
-use super::{Execution, QueryEvent, Running, lock};
+use super::{Execution, QueryEvent, lock};
 use crate::editing::{self, EditTarget, Editability, RowEdit, RowUpdate};
 use querymoon_db::config::ConnectionId;
 use querymoon_db::driver::{
@@ -45,6 +45,36 @@ pub struct EditPreview {
     pub title: String,
     /// The statements, each ending with `;`.
     pub statements: Vec<String>,
+}
+
+/// What the result panel is told when applying stops before it finishes.
+pub(super) const INTERRUPTED: &str =
+    "Applying was interrupted; run the query again to see which changes were saved";
+
+/// Tells the result panel when applying is dropped before it finishes (the
+/// language server aborts requests on exit), so it does not wait forever.
+struct Unfinished<'a> {
+    execution: &'a Execution,
+    run_id: u64,
+    index: usize,
+}
+
+impl Unfinished<'_> {
+    /// Applying finished: the outcome is reported as usual.
+    fn finished(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        self.execution.emit(QueryEvent::EditsFailed {
+            run_id: self.run_id,
+            index: self.index,
+            row: None,
+            message: INTERRUPTED.to_owned(),
+        });
+    }
 }
 
 /// Why applying failed, and the row to point at.
@@ -247,7 +277,14 @@ impl Execution {
     pub async fn apply_edits(&self, id: u64) -> Result<String, String> {
         let pending = self.take_pending(id).ok_or(NOTHING_PENDING)?;
         let (run_id, index) = (pending.run_id, pending.index);
-        match self.apply(&pending).await {
+        let unfinished = Unfinished {
+            execution: self,
+            run_id,
+            index,
+        };
+        let applied = self.apply(&pending).await;
+        unfinished.finished();
+        match applied {
             Ok(message) => {
                 self.emit(QueryEvent::EditsApplied {
                     run_id,
@@ -289,23 +326,14 @@ impl Execution {
             self.refresh_transaction(connection, &session).await;
             return Err(Failure::new(err.0));
         }
-        {
-            let mut running = lock(&self.running);
-            if running.contains_key(connection) {
-                return Err(busy());
-            }
-            running.insert(
-                connection.clone(),
-                Running {
-                    cancelled: Arc::new(AtomicBool::new(false)),
-                    canceller: session.canceller(),
-                },
-            );
-        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let Some(guard) = self.claim(connection, &cancelled, &session) else {
+            return Err(busy());
+        };
         self.replace_open_result(connection);
         let auto_commit = self.flags(connection).auto_commit;
         let result = apply_in_session(&session, &pending.updates, auto_commit).await;
-        lock(&self.running).remove(connection);
+        drop(guard);
         self.refresh_transaction(connection, &session).await;
         let own = result?;
         let label = self.sessions.label(connection);
