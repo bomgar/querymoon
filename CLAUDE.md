@@ -116,10 +116,12 @@ crates/lsp/         # querymoon-lsp: in-process language server (tower-lsp-serve
                     #   + run failures merged per document (diagnostics.rs); SQL analysis behind
                     #   the `SqlAnalysis` trait (analysis/, tolerant token-based impl), completion/
                     #   hover/definition from analysis + catalog (intelligence.rs),
-                    #   reserved words per dialect for quoting (reserved.rs);
+                    #   reserved words per dialect for quoting (reserved.rs),
+                    #   per-statement run state for the sign column (run_state.rs);
                     #   the app implements its `Executor` trait
 crates/nvim/        # querymoon-nvim: find/version-check/spawn Neovim, UI session (nvim-rs)
-  runtime/          # the embedded `querymoon` Lua plugin (lua/querymoon/init.lua, health.lua)
+  runtime/          # the embedded `querymoon` Lua plugin (lua/querymoon/init.lua, signs.lua,
+                    #   save.lua, health.lua)
   tests/            # integration tests against a real headless nvim (needs 0.13+)
   tauri.conf.json   # Tauri config; frontend dist = ui/dist
   capabilities/     # Tauri permission sets

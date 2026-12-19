@@ -58,11 +58,13 @@ pub fn run() {
     let runtime = create_runtime_dir(var);
     let runtime_path = runtime.as_ref().map(|dir| dir.path().to_path_buf());
     let documents = querymoon_lsp::Documents::new(&workspace.working_dir_path);
+    let icon_fonts = Arc::new(fonts::IconFonts::default());
     let launch_input = launch_input(
         &loaded.config,
         &loaded.dirs.home,
         &workspace,
         runtime.as_ref(),
+        &icon_fonts,
     );
     let editor = Arc::new(editor::Editor::default());
     let theme = Arc::new(theme::ThemeState::new(loaded.config.theme.clone()));
@@ -83,7 +85,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(workspace)
         .manage(Arc::clone(&editor))
-        .manage(fonts::IconFonts::default())
+        .manage(icon_fonts)
         .manage(Arc::clone(&connections))
         .manage(documents)
         .manage(execution)
@@ -262,6 +264,7 @@ fn launch_input(
     home: &std::path::Path,
     workspace: &workspace::WorkspaceInfo,
     runtime: Option<&runtime_dir::RuntimeDir>,
+    icon_fonts: &Arc<fonts::IconFonts>,
 ) -> editor::LaunchInput {
     editor::LaunchInput {
         configured_nvim: config.nvim.clone(),
@@ -273,6 +276,7 @@ fn launch_input(
             runtime: dir.runtime(),
             socket: dir.socket(),
             keymaps: config.keymaps.enabled(),
+            icon_fonts: Arc::clone(icon_fonts),
         }),
     }
 }
@@ -409,7 +413,7 @@ fn warm_icon_fonts(handle: &AppHandle) {
     let handle = handle.clone();
     tauri::async_runtime::spawn(async move {
         handle
-            .state::<fonts::IconFonts>()
+            .state::<Arc<fonts::IconFonts>>()
             .get_or_detect(fonts::detect_icon_fallbacks)
             .await;
     });

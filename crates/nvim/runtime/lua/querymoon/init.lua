@@ -4,8 +4,13 @@
 --   if vim.g.querymoon then
 --     require("querymoon").setup({ open = "tab drop" })  -- or open = function(path) ... end
 --   end
+--
+-- `signs` configures the signs of running statements (see signs.lua):
+--   require("querymoon").setup({ signs = { ok = "✔" } })  -- or signs = false
 
 local M = {}
+
+local signs = require("querymoon.signs")
 
 local config = {
   -- Ex command (given the escaped path) or function(path) used to open files
@@ -40,7 +45,11 @@ local actions = {
 
 --- User configuration; may be called before or after the app attaches.
 function M.setup(opts)
-  config = vim.tbl_extend("force", config, opts or {})
+  opts = opts or {}
+  if opts.signs ~= nil then
+    signs.setup(opts.signs)
+  end
+  config = vim.tbl_extend("force", config, opts)
 end
 
 --- Sends an event to the app on its RPC channel.
@@ -449,6 +458,7 @@ local function start_client(buf)
     name = "querymoon",
     cmd = vim.lsp.rpc.connect(state.socket),
     root_dir = state.working_dir,
+    handlers = { ["querymoon/runState"] = signs.handler },
     on_attach = function(client, bufnr)
       request_buffer_info(client, bufnr)
       map_keys(bufnr)
@@ -597,6 +607,8 @@ function M._attach(opts)
   state.working_dir = opts.working_dir
   state.channel = opts.channel
   state.keymaps = opts.keymaps or {}
+  signs.set_nerd_font(opts.nerd_font)
+  signs.define_highlights()
   define_commands()
 
   local group = vim.api.nvim_create_augroup("querymoon", { clear = true })
@@ -616,7 +628,13 @@ function M._attach(opts)
       notify_app("buf_enter", buffer_payload(ev.buf))
     end,
   })
-  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = send_theme })
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = group,
+    callback = function()
+      signs.define_highlights()
+      send_theme()
+    end,
+  })
   vim.api.nvim_create_autocmd("OptionSet", { group = group, pattern = "background", callback = send_theme })
 
   if not state.attached then

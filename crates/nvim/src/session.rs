@@ -30,7 +30,7 @@ pub const RUNTIME_PATH_CMD: &str =
 pub const RUNTIME_ENV: &str = "QUERYMOON_RUNTIME";
 
 const ATTACH_LUA: &str = r#"
-local socket, working_dir, channel, keymaps = ...
+local socket, working_dir, channel, keymaps, nerd_font = ...
 local rt = vim.env.QUERYMOON_RUNTIME
 if rt and not vim.tbl_contains(vim.opt.rtp:get(), rt) then
   vim.opt.rtp:prepend(rt) -- a plugin manager may have reset runtimepath
@@ -40,6 +40,7 @@ require("querymoon")._attach({
   working_dir = working_dir,
   channel = channel,
   keymaps = keymaps,
+  nerd_font = nerd_font,
 })
 "#;
 
@@ -508,7 +509,8 @@ impl Session {
 
     /// Activates the `querymoon` plugin: language server socket, working directory,
     /// the channel to report events on, and the buffer-local mappings for SQL
-    /// buffers as (action, keys) pairs. Requires the runtime directory in
+    /// buffers as (action, keys) pairs, and whether a Nerd Font is installed
+    /// (default glyphs of the run signs). Requires the runtime directory in
     /// `QUERYMOON_RUNTIME`.
     ///
     /// # Errors
@@ -519,6 +521,7 @@ impl Session {
         socket: &std::path::Path,
         working_dir: &std::path::Path,
         keymaps: &[(String, String)],
+        nerd_font: bool,
     ) -> Result<(), String> {
         let info = self.nvim.get_api_info().await.map_err(|e| e.to_string())?;
         let channel = info
@@ -540,6 +543,7 @@ impl Session {
                             })
                             .collect(),
                     ),
+                    Value::from(nerd_font),
                 ],
             )
             .await

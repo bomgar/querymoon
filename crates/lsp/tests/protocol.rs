@@ -638,6 +638,68 @@ async fn failures_become_diagnostics() {
     );
 }
 
+/// The statements' states in a `querymoon/runState` notification.
+fn states(params: &Value) -> Vec<String> {
+    params["statements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["state"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn reports_the_state_of_each_statement() {
+    let mut f = fixture("pg", SQL).await;
+    *f.executor.outcome.lock().unwrap() = Some(RunOutcome::Failed {
+        index: 0,
+        message: "boom".into(),
+        position: None,
+    });
+    f.client
+        .request(
+            "workspace/executeCommand",
+            run_args(&f.uri, "buffer", json!({})),
+        )
+        .await;
+    let first = f.client.expect("querymoon/runState").await;
+    assert_eq!(first["uri"], f.uri);
+    assert_eq!(states(&first), ["running", "queued"]);
+    // UTF-8 positions (negotiated): 'ä' takes two bytes.
+    assert_eq!(
+        first["statements"][0]["range"],
+        json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 11}})
+    );
+    assert_eq!(
+        first["statements"][1]["range"]["start"],
+        json!({"line": 1, "character": 0})
+    );
+    let mut last = first.clone();
+    while states(&last) != ["failed", "skipped"] {
+        last = f.client.expect("querymoon/runState").await;
+        assert_eq!(last["run"], first["run"]);
+    }
+
+    // A rejected run that never started is not reported; the next run is a new one.
+    *f.executor.outcome.lock().unwrap() = None;
+    f.client
+        .request(
+            "workspace/executeCommand",
+            run_args(
+                &f.uri,
+                "statement",
+                json!({"position": {"line": 1, "character": 0}}),
+            ),
+        )
+        .await;
+    let mut next = f.client.expect("querymoon/runState").await;
+    assert!(next["run"].as_u64() > first["run"].as_u64());
+    while states(&next) != ["ok"] {
+        next = f.client.expect("querymoon/runState").await;
+    }
+    assert_eq!(next["statements"].as_array().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn runs_a_selection_in_utf8_positions() {
     let mut f = fixture("pg", SQL).await;
