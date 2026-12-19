@@ -105,6 +105,19 @@ describe("EditorCanvas", () => {
     expect(input.style.top).toBe("19px");
   });
 
+  it("stays attached when re-rendered with the same backend (#135)", async () => {
+    paneSize = { width: 800, height: 380 };
+    const fake = fakeBackend();
+    const attach = vi.fn(fake.backend.attach);
+    const backend = { ...fake.backend, attach };
+    const { rerender } = render(<EditorCanvas backend={backend} />);
+    await waitFor(() => expect(fake.resize).toHaveBeenCalledTimes(1));
+    rerender(<EditorCanvas backend={backend} />);
+    rerender(<EditorCanvas backend={backend} />);
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(fake.resize).toHaveBeenCalledTimes(1);
+  });
+
   describe("sizing", () => {
     it("requests a grid size that fits the pane once attached", async () => {
       paneSize = { width: 800, height: 380 };

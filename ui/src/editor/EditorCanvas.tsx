@@ -84,6 +84,13 @@ function themeColors(element: Element): ThemeColors {
 const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** Builds error handlers that prefix what failed. */
+/**
+ * The default error handler. A module constant: the canvas setup depends on it,
+ * and a new function per render would tear the canvas down and attach again on
+ * every render of the pane (a resize to default metrics and back, #135).
+ */
+const logError = (message: string) => console.error(message);
+
 const reporter = (onError: (message: string) => void) => (what: string) => (err: unknown) =>
   onError(`${what}: ${describeError(err)}`);
 
@@ -95,7 +102,7 @@ const reporter = (onError: (message: string) => void) => (what: string) => (err:
  */
 export function EditorCanvas({
   backend = defaultBackend,
-  onError = (message: string) => console.error(message),
+  onError = logError,
 }: {
   backend?: EditorBackend;
   onError?: (message: string) => void;
