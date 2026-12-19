@@ -846,6 +846,23 @@ mod tests {
             reads_rows_once("select t.* from t join u on u.t_id = t.id", Dialect::Mysql),
             Ok(())
         );
+        // A derived table's alias is no second read, even when it is named like a
+        // table the statement reads.
+        assert_eq!(
+            reads_rows_once(
+                "select * from (select * from orders where status = 'open') orders",
+                Dialect::Postgres
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            reads_rows_once(
+                "select c.* from customers c join (select customer_id, count(*) n from orders \
+                 group by 1) orders on orders.customer_id = c.id",
+                Dialect::Postgres
+            ),
+            Ok(())
+        );
     }
 
     #[test]
