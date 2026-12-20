@@ -2,6 +2,7 @@
 //!
 //! Keep this file thin glue: logic belongs in modules with their own tests.
 
+pub mod clipboard;
 pub mod closing;
 pub mod commands;
 pub mod config;
@@ -205,6 +206,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::editor_input,
         commands::editor_resize,
         commands::editor_mouse,
+        commands::editor_paste,
         commands::editor_restart,
         commands::editor_font_fallbacks,
         commands::editor_active_buffer,

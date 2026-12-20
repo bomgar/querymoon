@@ -20,7 +20,7 @@ export type WorkspaceInfo = {
 export type LogLevel = "error" | "warn" | "info" | "debug";
 
 /** Mirrors `config::EditorConfig` (`[editor]` in config.toml). */
-export type EditorSettings = { cursorAnimation: "smear" | "none" };
+export type EditorSettings = { cursorAnimation: "smear" | "none"; bracketedPaste: boolean };
 
 export function getEditorSettings(): Promise<EditorSettings> {
   return invoke<EditorSettings>("editor_settings");
@@ -166,6 +166,14 @@ export function sendEditorInput(keys: string): Promise<void> {
 /** Asks Neovim to resize its grid (in cells). */
 export function resizeEditor(width: number, height: number): Promise<void> {
   return invoke<void>("editor_resize", { width, height });
+}
+
+/** Where pasted text comes from: the clipboard, or (Linux) the primary selection. */
+export type PasteSource = "clipboard" | "primary";
+
+/** Pastes the clipboard or primary selection into Neovim (bracketed paste). */
+export function pasteIntoEditor(source: PasteSource): Promise<void> {
+  return invoke<void>("editor_paste", { source });
 }
 
 /** Sends a mouse event to Neovim. */

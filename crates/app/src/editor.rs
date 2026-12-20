@@ -1,5 +1,6 @@
 //! The embedded Neovim editor: launching it and tracking its status for the UI.
 
+use crate::clipboard::PasteSource;
 use crate::paths;
 use querymoon_nvim::discovery::{self, SearchContext};
 use querymoon_nvim::grid::{Frame, Grid};
@@ -298,11 +299,22 @@ pub type FrontendSink = Box<dyn Fn(&Frame) -> Result<(), String> + Send + Sync>;
 pub enum InputOp {
     /// Keys in Neovim notation.
     Keys(String),
+    /// Pasted text (`nvim_paste`, like a terminal's bracketed paste).
+    Paste(Pasted),
     Mouse(MouseInput),
     Resize {
         width: u16,
         height: u16,
     },
+}
+
+/// What a paste inserts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pasted {
+    Text(String),
+    /// Read when the paste's turn in the queue comes, so keys typed right after
+    /// the paste shortcut cannot overtake it while the clipboard is read.
+    From(PasteSource),
 }
 
 /// Applies the queued writes one after another, each finished before the next
@@ -327,6 +339,22 @@ pub async fn drain_input<F, Fut>(
 async fn apply_input(nvim: &querymoon_nvim::session::Nvim, op: InputOp) -> Result<(), String> {
     match op {
         InputOp::Keys(keys) => nvim.input(&keys).await.map(drop),
+        InputOp::Paste(pasted) => {
+            let text = match pasted {
+                Pasted::Text(text) => text,
+                Pasted::From(source) => {
+                    tauri::async_runtime::spawn_blocking(move || crate::clipboard::read(source))
+                        .await
+                        .map_err(|e| e.to_string())??
+                }
+            };
+            if text.is_empty() {
+                return Ok(());
+            }
+            // `false` means Neovim did not take the paste (e.g. at a prompt):
+            // nothing more to do, as a terminal would just drop it too.
+            nvim.paste(&text, true, -1).await.map(drop)
+        }
         InputOp::Mouse(event) => {
             nvim.input_mouse(
                 &event.button,
@@ -789,6 +817,20 @@ impl Editor {
         self.enqueue(InputOp::Keys(keys.to_owned()))
     }
 
+    /// Queues a paste for Neovim, in order with typed keys. Empty text is
+    /// ignored; a clipboard is read when the paste's turn comes (failures are
+    /// logged, like other undeliverable input).
+    ///
+    /// # Errors
+    ///
+    /// [`NOT_RUNNING`] without a session.
+    pub fn paste(&self, pasted: Pasted) -> Result<(), String> {
+        if pasted == Pasted::Text(String::new()) {
+            return Ok(());
+        }
+        self.enqueue(InputOp::Paste(pasted))
+    }
+
     /// Queues a grid resize (in cells).
     ///
     /// # Errors
@@ -963,6 +1005,16 @@ mod tests {
         assert_eq!(editor.input("i"), Err(NOT_RUNNING.to_owned()));
         assert_eq!(editor.resize(80, 24), Err(NOT_RUNNING.to_owned()));
         assert_eq!(
+            editor.paste(Pasted::Text("x".into())),
+            Err(NOT_RUNNING.to_owned())
+        );
+        assert_eq!(
+            editor.paste(Pasted::From(PasteSource::Clipboard)),
+            Err(NOT_RUNNING.to_owned())
+        );
+        // Nothing to paste: nothing to send, so no error either.
+        assert_eq!(editor.paste(Pasted::Text(String::new())), Ok(()));
+        assert_eq!(
             editor.mouse(&mouse("left", "press", "")),
             Err(NOT_RUNNING.to_owned())
         );
@@ -1085,6 +1137,42 @@ mod tests {
             assert!(
                 std::time::Instant::now() < deadline,
                 "typed text never arrived"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        editor.set_session(None).await;
+    }
+
+    #[tokio::test]
+    async fn pasted_text_is_inserted_as_is_between_typed_keys() {
+        let home = tempfile::tempdir().unwrap();
+        let editor = Editor::default();
+        let (status, session) = launch(input(home.path(), home.path()), quiet()).await;
+        assert!(matches!(status, EditorStatus::Ready { .. }), "{status:?}");
+        editor.set_session(session).await;
+        // Typed, the second line would get auto-indented on top of its own indent.
+        editor.input("i").unwrap();
+        editor
+            .paste(Pasted::Text("  a\r\n  b <lt>x>".into()))
+            .unwrap();
+        editor.input("!<Esc>").unwrap();
+
+        let nvim = editor.nvim().await.unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let lines = nvim
+                .get_current_buf()
+                .await
+                .unwrap()
+                .get_lines(0, -1, false)
+                .await
+                .unwrap();
+            if lines == ["  a", "  b <lt>x>!"] {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "paste never arrived: {lines:?}"
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }

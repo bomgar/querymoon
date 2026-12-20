@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GridFrame, MouseInput } from "../backend";
+import type { GridFrame, MouseInput, PasteSource } from "../backend";
 import { fakeContext, texts } from "../test/fakeCanvas";
 import { textFrame } from "../test/frames";
 import { type EditorBackend, EditorCanvas } from "./EditorCanvas";
@@ -44,6 +44,7 @@ function fakeBackend() {
     .fn<(cols: number, rows: number) => Promise<void>>()
     .mockResolvedValue(undefined);
   const mouse = vi.fn<(event: MouseInput) => Promise<void>>().mockResolvedValue(undefined);
+  const paste = vi.fn<(source: PasteSource) => Promise<void>>().mockResolvedValue(undefined);
   let resolveFallbacks: (families: string[]) => void = () => {};
   const backend: EditorBackend = {
     attach: (handler) => {
@@ -53,6 +54,7 @@ function fakeBackend() {
     input,
     resize,
     mouse,
+    paste,
     fontFallbacks: () =>
       new Promise((resolve) => {
         resolveFallbacks = resolve;
@@ -63,6 +65,7 @@ function fakeBackend() {
     input,
     resize,
     mouse,
+    paste,
     push: (frame: GridFrame) => onFrame?.(frame),
     fallbacks: (families: string[]) => resolveFallbacks(families),
   };
@@ -201,6 +204,32 @@ describe("EditorCanvas", () => {
       fireEvent.keyDown(input, { key: "w", ctrlKey: true });
       fireEvent.keyDown(input, { key: "Shift", shiftKey: true });
       expect(fake.input.mock.calls.map((c) => c[0])).toEqual(["i", "<Esc>", "<C-w>"]);
+    });
+
+    it("pastes the clipboard on Ctrl+Shift+V and Shift+Insert instead of sending keys", () => {
+      const fake = fakeBackend();
+      render(<EditorCanvas backend={fake.backend} />);
+      const input = screen.getByLabelText("Editor input");
+      expect(fireEvent.keyDown(input, { key: "V", ctrlKey: true, shiftKey: true })).toBe(false);
+      fireEvent.keyDown(input, { key: "Insert", shiftKey: true });
+      fireEvent.keyDown(input, { key: "v", ctrlKey: true });
+      expect(fake.paste.mock.calls).toEqual([["clipboard"], ["clipboard"]]);
+      expect(fake.input.mock.calls.map((c) => c[0])).toEqual(["<C-v>"]);
+    });
+
+    it("sends the paste keys to Neovim when bracketed paste is off", async () => {
+      const fake = fakeBackend();
+      const settings = vi
+        .fn()
+        .mockResolvedValue({ cursorAnimation: "none", bracketedPaste: false });
+      render(<EditorCanvas backend={{ ...fake.backend, settings }} />);
+      await waitFor(() => expect(settings).toHaveBeenCalled());
+      await act(async () => {});
+      const input = screen.getByLabelText("Editor input");
+      fireEvent.keyDown(input, { key: "V", ctrlKey: true, shiftKey: true });
+      fireEvent.keyDown(input, { key: "Insert", shiftKey: true });
+      expect(fake.paste).not.toHaveBeenCalled();
+      expect(fake.input.mock.calls.map((c) => c[0])).toEqual(["<C-V>", "<S-Insert>"]);
     });
 
     it("sends text produced by dead keys via input events", () => {
@@ -389,6 +418,38 @@ describe("EditorCanvas", () => {
       expect(screen.getByLabelText("Editor input")).toHaveFocus();
     });
 
+    it("pastes the primary selection on a plain middle click", () => {
+      const { fake, container } = setupMouse();
+      fireEvent.pointerDown(container, { button: 1, clientX: 17, clientY: 20 });
+      fireEvent.pointerUp(container, { button: 1, clientX: 17, clientY: 20 });
+      expect(fake.paste.mock.calls).toEqual([["primary"]]);
+      expect(fake.mouse).not.toHaveBeenCalled();
+      fireEvent.pointerDown(container, { button: 1, clientX: 17, clientY: 20, shiftKey: true });
+      expect(fake.mouse.mock.calls.map((c) => c[0])).toEqual([
+        { button: "middle", action: "press", modifier: "S", row: 1, col: 2 },
+      ]);
+    });
+
+    it("sends middle clicks to Neovim when bracketed paste is off", async () => {
+      const fake = fakeBackend();
+      const settings = vi
+        .fn()
+        .mockResolvedValue({ cursorAnimation: "none", bracketedPaste: false });
+      render(<EditorCanvas backend={{ ...fake.backend, settings }} />);
+      act(() => fake.push(textFrame(["0123456789", "0123456789"])));
+      await waitFor(() => expect(settings).toHaveBeenCalled());
+      await act(async () => {});
+      fireEvent.pointerDown(screen.getByTestId("editor-container"), {
+        button: 1,
+        clientX: 17,
+        clientY: 20,
+      });
+      expect(fake.paste).not.toHaveBeenCalled();
+      expect(fake.mouse.mock.calls.map((c) => c[0])).toEqual([
+        { button: "middle", action: "press", modifier: "", row: 1, col: 2 },
+      ]);
+    });
+
     it("ignores unknown buttons and stray releases", () => {
       const { fake, container } = setupMouse();
       fireEvent.pointerDown(container, { button: 4, clientX: 1, clientY: 1 });
@@ -416,7 +477,7 @@ describe("EditorCanvas", () => {
     });
   });
 
-  it("reports attach, input, resize and mouse failures", async () => {
+  it("reports attach, input, paste, resize and mouse failures", async () => {
     paneSize = { width: 800, height: 380 };
     const onError = vi.fn();
     let onFrame: ((frame: GridFrame) => void) | undefined;
@@ -428,19 +489,26 @@ describe("EditorCanvas", () => {
       input: () => Promise.reject("not running"),
       resize: () => Promise.reject("too big"),
       mouse: () => Promise.reject("no mouse"),
+      paste: () => Promise.reject("clipboard locked"),
       fontFallbacks: () => Promise.reject("no fonts"),
     };
     render(<EditorCanvas backend={backend} onError={onError} />);
     act(() => onFrame?.(textFrame(["ab"])));
     fireEvent.keyDown(screen.getByLabelText("Editor input"), { key: "x" });
+    fireEvent.keyDown(screen.getByLabelText("Editor input"), {
+      key: "V",
+      ctrlKey: true,
+      shiftKey: true,
+    });
     fireEvent.pointerDown(screen.getByTestId("editor-container"), {
       button: 0,
       clientX: 1,
       clientY: 1,
     });
-    await waitFor(() => expect(onError).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(5));
     expect(onError.mock.calls.map((c) => c[0]).sort()).toEqual([
       "cannot detect icon fonts: no fonts",
+      "cannot paste: clipboard locked",
       "cannot resize editor: too big",
       "cannot send input: not running",
       "cannot send mouse event: no mouse",

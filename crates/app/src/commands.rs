@@ -123,6 +123,22 @@ pub fn editor_mouse(
     editor.mouse(&event)
 }
 
+/// Pastes the clipboard (or the primary selection) into Neovim, like a
+/// terminal's bracketed paste, in order with typed keys. Nothing happens when
+/// there is no text.
+///
+/// # Errors
+///
+/// If Neovim is not running.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn editor_paste(
+    editor: tauri::State<'_, Arc<Editor>>,
+    source: crate::clipboard::PasteSource,
+) -> Result<(), String> {
+    editor.paste(crate::editor::Pasted::From(source))
+}
+
 /// Restarts the embedded Neovim (e.g. after it exited or failed to start).
 ///
 /// # Errors

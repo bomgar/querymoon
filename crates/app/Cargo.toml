@@ -15,6 +15,7 @@ crate-type = ["lib", "staticlib", "cdylib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 fontdb = "0.24.0"
 querymoon-db = { path = "../db" }
 querymoon-lsp = { path = "../lsp" }

@@ -79,8 +79,14 @@ cursor, modes). Changed rows (full content as highlight runs) go to the frontend
 through a Tauri `Channel`; the frontend draws them on a canvas 2D. Input goes
 through a hidden textarea (keys, IME) and pointer events (mouse). The frontend
 measures the pane and asks Neovim to resize the grid when the cell count changes.
-Keys, mouse and resize enter one ordered queue per Neovim session that a single
-task drains, so they arrive in the order they were sent. No Neovim request is
+Keys, pastes, mouse and resize enter one ordered queue per Neovim session that a
+single task drains, so they arrive in the order they were sent. The terminal paste
+shortcuts and (Linux) middle click are caught in the frontend (`keys.ts`,
+`mouse.ts`) unless `[editor] bracketed_paste = false`; the backend queues the
+paste, and when its turn comes reads the clipboard or primary selection
+(`clipboard.rs`, arboard, off the async threads) and sends it with `nvim_paste`,
+so keys typed right after it cannot overtake it. `nvim_paste` does not block at a
+prompt (Neovim rejects the paste there). No Neovim request is
 awaited under the session lock; files opened from the tree are opened scheduled
 inside Neovim, so a prompt (e.g. a swap file) appears in the editor.
 Attaching sends a snapshot first; frames may repeat but are never lost.

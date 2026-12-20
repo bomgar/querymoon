@@ -41,3 +41,10 @@ export for such values.
 and index), **only re-runs read-only statements** (others: buttons disabled, copy
 the loaded rows), runs on a read-only session, and **applies the current sort**
 (ADR 0025).
+
+2026-12-20 (#173): **pasting into the editor reads the clipboard with `arboard`
+directly** (already used by the clipboard plugin; MIT/Apache-2.0), because the
+plugin cannot read the Linux primary selection (middle-click paste). Its
+`wayland-data-control` feature is on: without it the primary selection is read
+through XWayland, which is stale while a Wayland window has focus; compositors
+without the protocol fall back to X11. Writing (copying rows) stays with the plugin.

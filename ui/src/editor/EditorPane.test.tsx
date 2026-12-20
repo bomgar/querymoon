@@ -15,6 +15,7 @@ describe("EditorPane", () => {
       input: () => Promise.resolve(),
       resize: () => Promise.resolve(),
       mouse: () => Promise.resolve(),
+      paste: () => Promise.resolve(),
       fontFallbacks: () => Promise.resolve([]),
     };
     render(
@@ -44,6 +45,7 @@ describe("EditorPane", () => {
       input: () => Promise.resolve(),
       resize: () => Promise.resolve(),
       mouse: () => Promise.resolve(),
+      paste: () => Promise.resolve(),
       fontFallbacks: () => Promise.resolve([]),
     };
     render(
@@ -70,6 +72,7 @@ describe("EditorPane", () => {
       input: () => Promise.resolve(),
       resize: () => Promise.resolve(),
       mouse: () => Promise.resolve(),
+      paste: () => Promise.resolve(),
       fontFallbacks: () => Promise.resolve([]),
     };
     render(
@@ -91,6 +94,7 @@ describe("EditorPane", () => {
       input: () => Promise.resolve(),
       resize: () => Promise.resolve(),
       mouse: () => Promise.resolve(),
+      paste: () => Promise.resolve(),
       fontFallbacks: () => Promise.resolve([]),
     };
     render(
@@ -146,6 +150,7 @@ describe("EditorPane", () => {
       input: () => Promise.resolve(),
       resize: () => Promise.resolve(),
       mouse: () => Promise.resolve(),
+      paste: () => Promise.resolve(),
       fontFallbacks: () => Promise.resolve([]),
     };
     const status = {

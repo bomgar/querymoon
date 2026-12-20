@@ -15,6 +15,8 @@ import {
   getEditorSettings,
   getFontFallbacks,
   type MouseInput,
+  type PasteSource,
+  pasteIntoEditor,
   resizeEditor,
   sendEditorInput,
   sendEditorMouse,
@@ -25,8 +27,8 @@ import { CursorAnimation, type Rect } from "./cursorAnimation";
 import { FOCUS_EDITOR_EVENT } from "./focus";
 import { DEFAULT_FONT, fontSpecFrom } from "./font";
 import { GridBuffer } from "./gridBuffer";
-import { escapeText, toNvimKey } from "./keys";
-import { buttonName, cellAt, modifierString, WheelAccumulator } from "./mouse";
+import { escapeText, isPasteShortcut, toNvimKey } from "./keys";
+import { buttonName, cellAt, isPrimaryPaste, modifierString, WheelAccumulator } from "./mouse";
 import {
   backgroundColor,
   type CellMetrics,
@@ -47,6 +49,8 @@ export type EditorBackend = {
   input: (keys: string) => Promise<void>;
   resize: (cols: number, rows: number) => Promise<void>;
   mouse: (event: MouseInput) => Promise<void>;
+  /** Pastes the clipboard or primary selection into Neovim. */
+  paste: (source: PasteSource) => Promise<void>;
   /** Installed icon fonts to append to the font list. */
   fontFallbacks: () => Promise<string[]>;
   /** `[editor]` settings; without them the cursor is not animated. */
@@ -58,6 +62,7 @@ const defaultBackend: EditorBackend = {
   input: sendEditorInput,
   resize: resizeEditor,
   mouse: sendEditorMouse,
+  paste: pasteIntoEditor,
   fontFallbacks: getFontFallbacks,
   settings: getEditorSettings,
 };
@@ -119,6 +124,8 @@ export function EditorCanvas({
     null,
   );
   const wheelRef = useRef(new WheelAccumulator());
+  // `[editor] bracketed_paste`; on (the default) until the settings say otherwise.
+  const bracketedPasteRef = useRef(true);
   const blinkerRef = useRef<CursorBlinker | null>(null);
 
   const report = reporter(onError);
@@ -276,7 +283,11 @@ export function EditorCanvas({
     backend
       .settings?.()
       .then((settings) => {
-        if (!active || settings.cursorAnimation !== "smear") {
+        if (!active) {
+          return;
+        }
+        bracketedPasteRef.current = settings.bracketedPaste;
+        if (settings.cursorAnimation !== "smear") {
           return;
         }
         animated = true;
@@ -327,20 +338,28 @@ export function EditorCanvas({
     backend.input(keys).catch(report("cannot send input"));
   };
 
+  const paste = (source: PasteSource) => {
+    blinkerRef.current?.restart();
+    backend.paste(source).catch(report("cannot paste"));
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     justComposedRef.current = false;
-    const keys = toNvimKey(
-      {
-        key: event.key,
-        ctrlKey: event.ctrlKey,
-        altKey: event.altKey,
-        metaKey: event.metaKey,
-        shiftKey: event.shiftKey,
-        altGraph: event.getModifierState?.("AltGraph"),
-        isComposing: event.nativeEvent.isComposing || composingRef.current,
-      },
-      isMac,
-    );
+    const key = {
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+      altGraph: event.getModifierState?.("AltGraph"),
+      isComposing: event.nativeEvent.isComposing || composingRef.current,
+    };
+    if (bracketedPasteRef.current && isPasteShortcut(key, isMac)) {
+      event.preventDefault();
+      paste("clipboard");
+      return;
+    }
+    const keys = toNvimKey(key, isMac);
     if (keys === null) {
       // Dead keys and IME: the text arrives via composition / input events.
       return;
@@ -397,6 +416,11 @@ export function EditorCanvas({
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     inputRef.current?.focus();
+    if (bracketedPasteRef.current && isPrimaryPaste(event, isMac)) {
+      // Pasted at the cursor, like a terminal; Neovim never sees the click.
+      paste("primary");
+      return;
+    }
     const button = buttonName(event.button);
     const cell = cellOf(event);
     if (!button || !cell) {

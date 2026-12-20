@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buttonName, cellAt, modifierString, WheelAccumulator } from "./mouse";
+import { buttonName, cellAt, isPrimaryPaste, modifierString, WheelAccumulator } from "./mouse";
 
 const m = { width: 8, height: 20, font: "", textY: 0 };
 const noMods = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
@@ -47,5 +47,20 @@ describe("WheelAccumulator", () => {
     ]);
     expect(wheel.add({ deltaX: 0, deltaY: -1, deltaMode: 2 }, m)).toHaveLength(20);
     expect(wheel.add({ deltaX: 0, deltaY: 1e6, deltaMode: 0 }, m)).toHaveLength(20);
+  });
+});
+
+describe("isPrimaryPaste", () => {
+  it("is a plain middle click on Linux", () => {
+    expect(isPrimaryPaste({ button: 1, ...noMods })).toBe(true);
+    expect(isPrimaryPaste({ button: 0, ...noMods })).toBe(false);
+    expect(isPrimaryPaste({ button: 1, ...noMods, ctrlKey: true })).toBe(false);
+    expect(isPrimaryPaste({ button: 1, ...noMods, shiftKey: true })).toBe(false);
+    expect(isPrimaryPaste({ button: 1, ...noMods, altKey: true })).toBe(false);
+    expect(isPrimaryPaste({ button: 1, ...noMods, metaKey: true })).toBe(false);
+  });
+
+  it("never applies on macOS", () => {
+    expect(isPrimaryPaste({ button: 1, ...noMods }, true)).toBe(false);
   });
 });

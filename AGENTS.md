@@ -91,6 +91,7 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
   src/lib.rs        # startup glue only; commands.rs = Tauri commands (thin wrappers)
   src/{paths,config,workspace,logging}.rs  # tested logic
   src/editor.rs     # embedded Neovim lifecycle (start/restart/exit), EditorStatus, input
+  src/clipboard.rs  # reads the clipboard / primary selection for terminal-style paste
   src/fonts.rs      # detects installed Nerd Fonts as icon fallbacks
   src/connections.rs # connection manager: tree children, sessions, save/delete/test
   src/passwords.rs  # password prompts: requests to the frontend, answers kept in memory
