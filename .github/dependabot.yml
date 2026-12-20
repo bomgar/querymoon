@@ -1,4 +1,16 @@
 version: 2
+
+# Monthly updates, grouped so each ecosystem opens few pull requests: minor and
+# patch updates together, majors together (so one breaking major does not hold
+# back the rest), security updates together.
+
+multi-ecosystem-groups:
+  # The Tauri crates and the @tauri-apps packages must agree on major.minor
+  # (`tauri build` fails on a mismatch), so they are bumped in one pull request.
+  tauri:
+    schedule:
+      interval: monthly
+
 updates:
   # Actions are pinned to commit SHAs (with a `# vX.Y.Z` comment); Dependabot
   # bumps both.
@@ -7,7 +19,55 @@ updates:
       - /
       - /.github/actions/*
     schedule:
-      interval: weekly
+      interval: monthly
+    commit-message:
+      prefix: CI
     groups:
       github-actions:
+        patterns: ["*"]
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: Deps
+    multi-ecosystem-group: tauri
+    patterns: ["tauri*"]
+    groups:
+      rust:
+        patterns: ["*"]
+        exclude-patterns: ["tauri*"]
+        update-types: [minor, patch]
+      rust-major:
+        patterns: ["*"]
+        exclude-patterns: ["tauri*"]
+        update-types: [major]
+      rust-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # npm also covers pnpm (pnpm-lock.yaml).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: Deps
+    multi-ecosystem-group: tauri
+    patterns: ["@tauri-apps/*"]
+    groups:
+      js:
+        patterns: ["*"]
+        exclude-patterns: ["@tauri-apps/*"]
+        update-types: [minor, patch]
+      js-major:
+        patterns: ["*"]
+        exclude-patterns: ["@tauri-apps/*"]
+        update-types: [major]
+      js-security:
+        applies-to: security-updates
         patterns: ["*"]
