@@ -13,8 +13,8 @@ diagnostics, completion) are provided through a built-in language server.
 > for SQL, or a completion plugin is set up without the LSP source for `sql`,
 > those features are missing. Before you start, read
 > **[Neovim integration](#neovim-integration)**, especially
-> **[Recommended plugins and settings](#recommended-plugins-and-settings)**, and
-> check with `:checkhealth querymoon`.
+> **[Recommended plugins and settings](#recommended-plugins-and-settings)**.
+> `:checkhealth querymoon` shows whether the language server is attached.
 
 > **Status:** early development: editor, connections (PostgreSQL, MySQL / MariaDB,
 > SQLite), running
