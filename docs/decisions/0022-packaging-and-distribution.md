@@ -38,7 +38,9 @@ Apple developer account.
   in its own AUR repository (template + `bump.sh`, like the maintainer's other AUR
   packages) instead of being rendered and pushed by the release workflow: no AUR
   SSH key in the repository secrets, and the package's history lives where AUR
-  packages are maintained. Updating it is a manual step after each release (#1).
+  packages are maintained. Updating it is a manual step after each release
+  without a `-` (#1). This supersedes the AUR parts of the 2026-12-17 line: no
+  workflow job skips AUR for pre-releases and no AUR host key is pinned anymore.
 
 ## Consequences
 

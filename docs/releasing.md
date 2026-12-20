@@ -28,7 +28,8 @@ The AUR package [`querymoon-bin`](https://aur.archlinux.org/packages/querymoon-b
 is not built here: it repackages the release `.deb` and is maintained by hand in
 its own AUR repository (`bump.sh X.Y.Z` there renders the `PKGBUILD` and
 `.SRCINFO` from a template with the `.deb`'s checksum and builds it). Update it
-after the GitHub Release is published.
+after the GitHub Release is published, for tags without a `-` only
+(pre-releases stay off the AUR, as they do off Homebrew).
 
 Starting the workflow by hand (Actions → Release → Run workflow) is a dry run: it
 builds the packages and keeps them as workflow artifacts, but publishes nothing.
