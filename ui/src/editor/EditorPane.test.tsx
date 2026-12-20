@@ -9,6 +9,28 @@ describe("EditorPane", () => {
     expect(screen.getByText("Starting Neovim…")).toBeInTheDocument();
   });
 
+  it("shows the grid while Neovim waits at a prompt during startup", () => {
+    const backend = {
+      attach: () => new Promise<void>(() => {}),
+      input: () => Promise.resolve(),
+      resize: () => Promise.resolve(),
+      mouse: () => Promise.resolve(),
+      fontFallbacks: () => Promise.resolve([]),
+    };
+    render(
+      <EditorPane
+        backend={backend}
+        status={{ state: "prompt" }}
+        active={{ path: "/w/connections/pg/sql/a.sql", connectionId: "pg" }}
+        sessionBackend={fakeSessionBackend().backend}
+      />,
+    );
+    expect(screen.getByText("Neovim is waiting at a prompt while starting")).toBeInTheDocument();
+    expect(screen.getByLabelText("Editor input")).toBeInTheDocument();
+    expect(screen.queryByText("Starting Neovim…")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("Connection pg")).not.toBeInTheDocument();
+  });
+
   it("shows why Neovim failed", () => {
     render(<EditorPane status={{ state: "failed", message: "nvim not found" }} />);
     const alert = screen.getByRole("alert");

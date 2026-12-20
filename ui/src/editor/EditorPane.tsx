@@ -76,7 +76,13 @@ export function EditorPane({
   return (
     <Pane
       title="Editor"
-      detail={status.state === "ready" ? readyDetail(status, active) : undefined}
+      detail={
+        status.state === "ready"
+          ? readyDetail(status, active)
+          : status.state === "prompt"
+            ? "Neovim is waiting at a prompt while starting"
+            : undefined
+      }
     >
       {status.state === "starting" && <p className="placeholder">Starting Neovim…</p>}
       {status.state === "failed" && (
@@ -97,9 +103,14 @@ export function EditorPane({
           onRestart={onRestart}
         />
       )}
-      {status.state === "ready" && (
+      {/* At a startup prompt the grid is shown so it can be answered; the same
+          tree as when ready, so the canvas stays mounted. */}
+      {(status.state === "ready" || status.state === "prompt") && (
         <div className="editor-stack">
-          <ConnectionHeader connectionId={active?.connectionId ?? null} backend={sessionBackend} />
+          <ConnectionHeader
+            connectionId={status.state === "ready" ? (active?.connectionId ?? null) : null}
+            backend={sessionBackend}
+          />
           <div className="editor-stack-body">
             <EditorCanvas backend={backend} />
           </div>

@@ -34,6 +34,12 @@ speed and input fidelity in a webview are the main technical risks.
   reach Neovim in the order they were sent. No Neovim request is awaited while
   holding the session lock; opening a file from the tree runs the open scheduled
   in Neovim, so a prompt it raises (e.g. a swap file) is answered in the editor.
+- 2026-12-20: Neovim may wait at a prompt while starting (e.g. "-- More --"
+  from the user's config) and then answers no startup request. The session is
+  kept as soon as the UI is attached, and while startup requests wait at a prompt
+  the editor status is `prompt`: the grid is shown so the user answers it as in a
+  terminal, instead of the app dismissing it (#126). Time at a prompt does not
+  count against the 5 s startup timeout.
 - Latest-value pattern for status: the backend keeps the value (command) and
   pushes changes (event); the frontend subscribes first, then fetches, and ignores
   a fetch older than an event.
