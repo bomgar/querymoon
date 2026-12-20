@@ -210,8 +210,11 @@ mod tests {
     #[test]
     fn the_same_file_in_other_case_is_not_taken() {
         let (_tmp, dir) = sql_dir();
-        // A hard link stands in for a case-insensitive file system's other case.
-        std::fs::hard_link(dir.join("a.sql"), dir.join("A.sql")).unwrap();
+        // On a case-sensitive file system (Linux), a hard link stands in for a
+        // case-insensitive one's (macOS) other case.
+        if !dir.join("A.sql").exists() {
+            std::fs::hard_link(dir.join("a.sql"), dir.join("A.sql")).unwrap();
+        }
         let (_, to) = rename(&dir, "a.sql", "A.sql").unwrap();
         assert!(to.ends_with("A.sql") && to.exists());
         // A copy onto itself is refused, also in other case.
