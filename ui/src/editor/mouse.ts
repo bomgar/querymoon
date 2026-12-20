@@ -63,3 +63,11 @@ export class WheelAccumulator {
     ];
   }
 }
+
+/**
+ * Whether a pointer press is the terminal's middle-click paste (the primary
+ * selection). Linux only: macOS has no primary selection.
+ */
+export function isPrimaryPaste(e: Modifiers & { button: number }, isMac = false): boolean {
+  return !isMac && e.button === 1 && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+}

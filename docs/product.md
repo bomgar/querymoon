@@ -34,6 +34,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   editor and answered there.
 - Fonts from `guifont`, Nerd Font icons found automatically, mouse, IME and dead
   keys, restart after `:qa` or a crash.
+- Pastes like a terminal: Ctrl+Shift+V / Shift+Insert / middle click (primary
+  selection) on Linux, Cmd+V on macOS, sent as a bracketed paste (`nvim_paste`);
+  `[editor] bracketed_paste = false` hands them to Neovim instead.
 - Cursor shape and blinking follow `guicursor` (no app-level blink setting); the
   cursor stays solid while typing, is a hollow block while the editor is not
   focused and does not blink with `prefers-reduced-motion`. Moves and shape

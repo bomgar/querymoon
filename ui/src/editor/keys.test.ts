@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeText, type KeyLike, toNvimKey } from "./keys";
+import { escapeText, isPasteShortcut, type KeyLike, toNvimKey } from "./keys";
 
 function key(k: string, mods: Partial<KeyLike> = {}): KeyLike {
   return { key: k, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods };
@@ -57,5 +57,38 @@ describe("toNvimKey", () => {
 describe("escapeText", () => {
   it("escapes only <", () => {
     expect(escapeText("a<b>ê")).toBe("a<lt>b>ê");
+  });
+});
+
+describe("isPasteShortcut", () => {
+  it("is Ctrl+Shift+V or Shift+Insert on Linux", () => {
+    expect(isPasteShortcut(key("V", { ctrlKey: true, shiftKey: true }))).toBe(true);
+    // Caps Lock flips the reported letter.
+    expect(isPasteShortcut(key("v", { ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(isPasteShortcut(key("Insert", { shiftKey: true }))).toBe(true);
+  });
+
+  it("leaves other Linux combinations to Neovim", () => {
+    expect(isPasteShortcut(key("v", { ctrlKey: true }))).toBe(false);
+    expect(isPasteShortcut(key("V", { shiftKey: true }))).toBe(false);
+    expect(isPasteShortcut(key("V", { ctrlKey: true, shiftKey: true, altKey: true }))).toBe(false);
+    expect(isPasteShortcut(key("V", { ctrlKey: true, shiftKey: true, altGraph: true }))).toBe(
+      false,
+    );
+    expect(isPasteShortcut(key("V", { ctrlKey: true, shiftKey: true, metaKey: true }))).toBe(false);
+    expect(isPasteShortcut(key("v", { metaKey: true }))).toBe(false);
+    expect(isPasteShortcut(key("Insert"))).toBe(false);
+    expect(isPasteShortcut(key("Insert", { shiftKey: true, ctrlKey: true }))).toBe(false);
+    expect(isPasteShortcut(key("V", { ctrlKey: true, shiftKey: true, isComposing: true }))).toBe(
+      false,
+    );
+  });
+
+  it("is Cmd+V on macOS", () => {
+    expect(isPasteShortcut(key("v", { metaKey: true }), true)).toBe(true);
+    expect(isPasteShortcut(key("V", { ctrlKey: true, shiftKey: true }), true)).toBe(false);
+    expect(isPasteShortcut(key("v", { metaKey: true, shiftKey: true }), true)).toBe(false);
+    expect(isPasteShortcut(key("v", { metaKey: true, ctrlKey: true }), true)).toBe(false);
+    expect(isPasteShortcut(key("Insert", { shiftKey: true }), true)).toBe(false);
   });
 });

@@ -92,11 +92,24 @@ impl Keymaps {
 }
 
 /// `[editor]` settings, sent to the frontend's editor.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields, rename_all(serialize = "camelCase"))]
 pub struct EditorConfig {
     /// How the cursor moves between positions.
     pub cursor_animation: CursorAnimation,
+    /// Paste like a terminal: Ctrl+Shift+V / Shift+Insert (Linux), Cmd+V (macOS)
+    /// and middle click (Linux, primary selection) paste into Neovim instead of
+    /// being sent as keys.
+    pub bracketed_paste: bool,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            cursor_animation: CursorAnimation::default(),
+            bracketed_paste: true,
+        }
+    }
 }
 
 /// `cursor_animation` in `[editor]`.
@@ -286,8 +299,26 @@ mod tests {
         assert!(parse("[editor]\ncursor = \"smear\"").is_err());
         assert_eq!(
             serde_json::to_value(&off.editor).unwrap(),
-            serde_json::json!({ "cursorAnimation": "none" })
+            serde_json::json!({ "cursorAnimation": "none", "bracketedPaste": true })
         );
+    }
+
+    #[test]
+    fn bracketed_paste_is_on_unless_turned_off() {
+        assert!(parse("").unwrap().editor.bracketed_paste);
+        assert!(
+            parse("[editor]\ncursor_animation = \"none\"")
+                .unwrap()
+                .editor
+                .bracketed_paste
+        );
+        let off = parse("[editor]\nbracketed_paste = false").unwrap();
+        assert!(!off.editor.bracketed_paste);
+        assert_eq!(
+            serde_json::to_value(&off.editor).unwrap()["bracketedPaste"],
+            serde_json::json!(false)
+        );
+        assert!(parse("[editor]\nbracketed_paste = \"yes\"").is_err());
     }
 
     #[test]

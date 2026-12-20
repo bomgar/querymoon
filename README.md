@@ -82,6 +82,8 @@ header = true               # default: column names as first line when copying/e
 
 [editor]
 cursor_animation = "smear"  # the cursor stretches along its path and settles; "none" jumps
+bracketed_paste = true      # paste like a terminal: Ctrl+Shift+V / Shift+Insert / middle
+                            # click (Linux), Cmd+V (macOS); false sends them to Neovim
 
 # Theme overrides (colors otherwise come from your Neovim colorscheme).
 # Tokens: bg, surface, fg, muted, border, accent, selection, error, warning_fg,
@@ -224,6 +226,13 @@ end
   usual.
 - **Mouse and IME:** clicks, drags and scrolling are forwarded when `mouse` is
   enabled (Neovim's default); dead keys and input methods are supported.
+- **Paste like in a terminal:** Ctrl+Shift+V or Shift+Insert (Linux) and Cmd+V
+  (macOS) paste the clipboard; on Linux a middle click pastes the primary
+  selection at the cursor. The text is sent as a paste (`nvim_paste`, like a
+  terminal's bracketed paste), so it works in every mode, is undone in one step and
+  is not auto-indented or run through mappings. With `bracketed_paste = false` in
+  `[editor]` these keys and clicks go to Neovim instead, for your own mappings.
+  Copying is Neovim's own (`"+y`, or `clipboard=unnamedplus`).
 - **Welcome page:** the app starts on a short, read-only page that explains where
   SQL runs and lists your run keys. Opening a file (from the tree or with `:e`)
   replaces it; it is never saved. Start screens (snacks.nvim dashboard, alpha,

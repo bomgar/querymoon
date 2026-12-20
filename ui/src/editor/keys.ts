@@ -80,3 +80,22 @@ export function toNvimKey(e: KeyLike, isMac = false): string | null {
 export function escapeText(text: string): string {
   return text.replaceAll("<", "<lt>");
 }
+
+/**
+ * Whether a key event is the platform's terminal paste shortcut: Ctrl+Shift+V or
+ * Shift+Insert on Linux, Cmd+V on macOS. With bracketed paste on, these paste the
+ * clipboard instead of being sent as keys.
+ */
+export function isPasteShortcut(e: KeyLike, isMac = false): boolean {
+  if (e.isComposing || e.altKey || e.altGraph) {
+    return false;
+  }
+  const v = e.key.toLowerCase() === "v";
+  if (isMac) {
+    return v && e.metaKey && !e.ctrlKey && !e.shiftKey;
+  }
+  if (e.metaKey) {
+    return false;
+  }
+  return (v && e.ctrlKey && e.shiftKey) || (e.key === "Insert" && e.shiftKey && !e.ctrlKey);
+}
