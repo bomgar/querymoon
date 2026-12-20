@@ -165,6 +165,40 @@ describe("ConnectionHeader", () => {
     await waitFor(() => expect(fake.calls).toEqual(["rollback lite"]));
   });
 
+  it("shows a connection's running action and its failure again when switching back", async () => {
+    const fake = fakeSessionBackend([
+      sessionState({ transaction: "active" }),
+      sessionState({ connectionId: "lite", label: "Lite" }),
+    ]);
+    let failPg: (reason: unknown) => void = () => {};
+    const backend: SessionBackend = {
+      ...fake.backend,
+      end: () =>
+        new Promise((_, reject) => {
+          failPg = reject;
+        }),
+    };
+    const { rerender } = render(<ConnectionHeader connectionId="pg" backend={backend} />);
+    await toolbar();
+    fireEvent.click(screen.getByRole("button", { name: "Commit" }));
+
+    rerender(<ConnectionHeader connectionId="lite" backend={backend} />);
+    await screen.findByText("Lite");
+    rerender(<ConnectionHeader connectionId="pg" backend={backend} />);
+    await screen.findByText("Local PG");
+    // Still committing: not offered again.
+    expect(screen.getByRole("button", { name: "Commit" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Auto-commit" })).toBeDisabled();
+
+    rerender(<ConnectionHeader connectionId="lite" backend={backend} />);
+    await screen.findByText("Lite");
+    await act(async () => failPg("commit failed on pg"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<ConnectionHeader connectionId="pg" backend={backend} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("commit failed on pg");
+    expect(screen.getByRole("button", { name: "Commit" })).toBeEnabled();
+  });
+
   it("prefers an event that arrives before the fetched state", async () => {
     let publish: (state: ReturnType<typeof sessionState>) => void = () => {};
     const backend: SessionBackend = {

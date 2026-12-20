@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { SessionState, TransactionEnd } from "../backend";
 import { describeError } from "../errorForwarding";
 import { defaultSessionBackend, type SessionBackend, useSessionState } from "./useSessionState";
@@ -52,24 +52,49 @@ type ConnectionHeaderProps = {
   backend?: SessionBackend;
 };
 
+/** An action on a connection's session: still running, or why it failed. */
+type Activity = { busy: boolean; error: string | null };
+
+const IDLE: Activity = { busy: false, error: null };
+
 /**
  * The strip above the editor (as in JetBrains IDEs): the current buffer's
  * connection with its session controls. Always shown at the same height, also
  * for buffers without a connection, so switching buffers (a picker, another
  * file) never resizes the editor.
  *
- * Its state (session state, a running action, an error) belongs to one
- * connection: switching to another starts clean, and an action that finishes
- * after the switch no longer shows up.
+ * A running action and its error belong to their connection: another
+ * connection's strip is not affected, and switching back shows them again.
  */
-export function ConnectionHeader(props: ConnectionHeaderProps) {
-  return <ConnectionStrip key={props.connectionId ?? ""} {...props} />;
+export function ConnectionHeader({ connectionId, backend }: ConnectionHeaderProps) {
+  const [activities, setActivities] = useState<Record<string, Activity>>({});
+  const update = useCallback(
+    (id: string, activity: Activity) => setActivities((all) => ({ ...all, [id]: activity })),
+    [],
+  );
+  return (
+    <ConnectionStrip
+      // Fresh per connection: no session state of another one is ever shown.
+      key={connectionId ?? ""}
+      connectionId={connectionId}
+      backend={backend}
+      activity={(connectionId && activities[connectionId]) || IDLE}
+      onActivity={update}
+    />
+  );
 }
 
-function ConnectionStrip({ connectionId, backend = defaultSessionBackend }: ConnectionHeaderProps) {
+function ConnectionStrip({
+  connectionId,
+  backend = defaultSessionBackend,
+  activity,
+  onActivity,
+}: ConnectionHeaderProps & {
+  activity: Activity;
+  onActivity: (connectionId: string, activity: Activity) => void;
+}) {
   const [state, apply] = useSessionState(connectionId, backend);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error } = activity;
   if (!connectionId) {
     return <div className="connection-header connection-header--none">No connection</div>;
   }
@@ -77,12 +102,16 @@ function ConnectionStrip({ connectionId, backend = defaultSessionBackend }: Conn
     // Its state is loading (or could not be read): an empty strip of the same height.
     return <div className="connection-header connection-header--loading" />;
   }
+  const id = state.connectionId;
   const act = (action: () => Promise<SessionState>) => {
-    setBusy(true);
-    setError(null);
-    action()
-      .then(apply, (err: unknown) => setError(describeError(err)))
-      .finally(() => setBusy(false));
+    onActivity(id, { busy: true, error: null });
+    action().then(
+      (next) => {
+        apply(next);
+        onActivity(id, IDLE);
+      },
+      (err: unknown) => onActivity(id, { busy: false, error: describeError(err) }),
+    );
   };
   const end = (how: TransactionEnd) => act(() => backend.end(state.connectionId, how));
   const idle = state.transaction === "idle";
