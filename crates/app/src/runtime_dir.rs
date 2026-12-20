@@ -301,16 +301,17 @@ mod tests {
         assert!(verify_private(&base.path().join("missing"), uid).is_err());
     }
 
-    #[tokio::test]
-    async fn removes_own_stale_dirs_but_keeps_live_ones_and_others() {
+    #[test]
+    fn removes_own_stale_dirs_but_keeps_live_ones_and_others() {
         let base = tempfile::tempdir().unwrap();
         // A dead instance: its lock file exists but nobody holds the lock.
         let stale = base.path().join("querymoon-999999");
         std::fs::create_dir_all(stale.join("junk")).unwrap();
         std::fs::write(stale.join(LOCK), "").unwrap();
+        // A live instance: it holds the lock on its directory.
         let live = base.path().join("querymoon-999998");
         std::fs::create_dir_all(&live).unwrap();
-        let _listener = tokio::net::UnixListener::bind(live.join("lsp.sock")).unwrap();
+        let _held = lock(&live).unwrap();
         let unrelated = base.path().join("something-else");
         std::fs::create_dir_all(&unrelated).unwrap();
         // A symlink with our prefix is never followed or removed.
