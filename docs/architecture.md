@@ -148,7 +148,8 @@ A session closes when the connection is disconnected, saved, deleted, or its
 dependants in one place (`Connections::on_closed`): the execution layer drops the
 connection's catalog, its open result and a remembered check failure. Closing also
 covers a connect still in flight (slow server, password dialog): when it finishes,
-its session or error is discarded (`CLOSED_WHILE_CONNECTING`), so it cannot bring
+its session or error is discarded (`CLOSED_WHILE_CONNECTING`; background work just
+gets no session), so it cannot bring
 back a closed connection or the database switched away from.
 
 ## Running SQL

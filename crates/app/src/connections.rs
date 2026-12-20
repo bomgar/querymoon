@@ -654,7 +654,9 @@ impl Connections {
     }
 
     /// Like [`session`](Self::session), but never asks for a password (for
-    /// background work such as live checks): `None` while it is not known yet.
+    /// background work such as live checks): `None` while it is not known yet,
+    /// and when the connection was closed while connecting (not a failure to
+    /// report: the next use connects again).
     ///
     /// # Errors
     ///
@@ -682,8 +684,12 @@ impl Connections {
         let mut open = self.open.lock().await;
         if self.closed_count(&id) != closed {
             // Closed meanwhile (e.g. switched to another database): neither
-            // this session nor its failure may outlive that.
-            return Err(CLOSED_WHILE_CONNECTING.to_owned());
+            // this session nor its failure may outlive that. Background work
+            // just skips this round.
+            return match asking {
+                Asking::Never => Ok(None),
+                Asking::User => Err(CLOSED_WHILE_CONNECTING.to_owned()),
+            };
         }
         match result {
             Ok(Some((config, session))) => {
@@ -2291,6 +2297,33 @@ mod tests {
             f.connections.list().await.unwrap()[0].status,
             ConnectionStatus::Failed(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_background_connect_closed_meanwhile_is_skipped_silently() {
+        // A server that accepts but does not answer until the test lets it fail.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = postgres(PasswordSource::Env("TEST_PW".into()));
+        if let Engine::Postgres(pg) = &mut config.engine {
+            pg.port = listener.local_addr().unwrap().port();
+        }
+        let f = fixture();
+        create(&f, "pg", &config);
+        let connections = Arc::clone(&f.connections);
+        let task = tokio::spawn(async move { connections.background_session("pg").await });
+        let (stream, _) = listener.accept().await.unwrap();
+        f.connections.disconnect("pg").await.unwrap();
+        drop(stream);
+        assert!(matches!(task.await.unwrap(), Ok(None)));
+        assert_eq!(
+            f.connections.list().await.unwrap()[0].status,
+            ConnectionStatus::Disconnected
+        );
+        // Without a close the same failure is reported.
+        let connections = Arc::clone(&f.connections);
+        let task = tokio::spawn(async move { connections.background_session("pg").await });
+        drop(listener.accept().await.unwrap());
+        assert!(task.await.unwrap().is_err());
     }
 
     #[tokio::test]
