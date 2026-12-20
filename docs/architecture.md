@@ -37,8 +37,10 @@ result panel").
 2. Create a private runtime directory (`$XDG_RUNTIME_DIR/querymoon-<random>/`, else
    the temp dir; created exclusively with an unpredictable name, mode 0700, owner
    and mode verified), write the embedded Lua runtime into it and start the
-   language server on a Unix socket there. Stale directories of our own dead
-   processes are removed; other users' entries are never touched.
+   language server on a Unix socket there. Each instance holds an exclusive lock on
+   `<dir>/lock` for its lifetime (released by the kernel however the process ends);
+   directories of our own whose lock is free are removed. Other users' entries are
+   never touched.
 3. Spawn Neovim with the working directory as cwd and a `PATH` that extends the
    inherited one with nvim's directory and well-known install locations (macOS GUI
    apps inherit a minimal `PATH`). `--cmd` sets
