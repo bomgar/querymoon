@@ -14,6 +14,10 @@ use std::sync::Arc;
 /// Event emitted when connections or their SQL files changed on disk.
 pub const CHANGED_EVENT: &str = "connections-changed";
 
+/// The error of a connect that was overtaken by closing the connection
+/// (disconnect, database switch, save, delete): its session is discarded.
+pub const CLOSED_WHILE_CONNECTING: &str = "the connection was closed while connecting";
+
 /// Whether a connection's metadata session is open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "state", content = "message")]
@@ -275,6 +279,9 @@ pub struct Connections {
     secrets: Arc<dyn SecretStore>,
     env: EnvLookup,
     open: tokio::sync::Mutex<HashMap<ConnectionId, Open>>,
+    /// Counts how often each connection was closed. Only changed while `open`
+    /// is locked: a connect started before a close must not land after it.
+    closings: std::sync::Mutex<HashMap<ConnectionId, u64>>,
     failures: std::sync::Mutex<HashMap<ConnectionId, String>>,
     passwords: Passwords,
     closed: std::sync::Mutex<Vec<ClosedListener>>,
@@ -290,6 +297,7 @@ impl Connections {
             secrets,
             env,
             open: tokio::sync::Mutex::default(),
+            closings: std::sync::Mutex::default(),
             failures: std::sync::Mutex::default(),
             passwords: Passwords::default(),
             closed: std::sync::Mutex::default(),
@@ -401,6 +409,25 @@ impl Connections {
     #[must_use]
     pub fn picked_sqlite_path(&self, picked: &std::path::Path) -> String {
         crate::paths::display_path(picked, &self.home)
+    }
+
+    fn closings(&self) -> std::sync::MutexGuard<'_, HashMap<ConnectionId, u64>> {
+        self.closings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// How often a connection was closed (read or changed with `open` locked).
+    fn closed_count(&self, id: &ConnectionId) -> u64 {
+        self.closings().get(id).copied().unwrap_or(0)
+    }
+
+    /// Marks a connection as closed: connects in flight are discarded when
+    /// they finish. Call with `open` locked.
+    fn mark_closed(&self, id: &ConnectionId) {
+        let mut closings = self.closings();
+        let count = closings.entry(id.clone()).or_insert(0);
+        *count = count.wrapping_add(1);
     }
 
     fn failure(&self, id: &ConnectionId) -> Option<String> {
@@ -642,16 +669,38 @@ impl Connections {
         asking: Asking,
     ) -> Result<Option<Arc<Session>>, String> {
         let id = parse_id(raw_id)?;
-        if let Some(open) = self.open.lock().await.get(&id) {
-            return Ok(Some(Arc::clone(&open.session)));
+        let closed = {
+            let open = self.open.lock().await;
+            if let Some(open) = open.get(&id) {
+                return Ok(Some(Arc::clone(&open.session)));
+            }
+            self.closed_count(&id)
+        };
+        // Connecting may take long (slow server, password dialog); the lock is
+        // not held meanwhile.
+        let result = self.open_session(&id, asking).await;
+        let mut open = self.open.lock().await;
+        if self.closed_count(&id) != closed {
+            // Closed meanwhile (e.g. switched to another database): neither
+            // this session nor its failure may outlive that.
+            return Err(CLOSED_WHILE_CONNECTING.to_owned());
         }
-        let result = self.connect_new(&id, asking).await;
-        match &result {
-            Ok(Some(_)) => self.set_failure(&id, None),
-            Ok(None) => {}
-            Err(message) => self.set_failure(&id, Some(message.clone())),
+        match result {
+            Ok(Some((config, session))) => {
+                self.set_failure(&id, None);
+                // Another request may have connected meanwhile; keep the first session.
+                let entry = open.entry(id).or_insert(Open {
+                    config,
+                    session: Arc::new(session),
+                });
+                Ok(Some(Arc::clone(&entry.session)))
+            }
+            Ok(None) => Ok(None),
+            Err(message) => {
+                self.set_failure(&id, Some(message.clone()));
+                Err(message)
+            }
         }
-        result
     }
 
     /// A new session of its own (not shared, not cached), e.g. for an export
@@ -666,24 +715,6 @@ impl Connections {
             .await?
             .map(|(_, session)| session)
             .ok_or_else(|| NO_PASSWORD.to_owned())
-    }
-
-    async fn connect_new(
-        &self,
-        id: &ConnectionId,
-        asking: Asking,
-    ) -> Result<Option<Arc<Session>>, String> {
-        let Some((config, session)) = self.open_session(id, asking).await? else {
-            return Ok(None);
-        };
-        let session = Arc::new(session);
-        let mut open = self.open.lock().await;
-        // Another request may have connected meanwhile; keep the first session.
-        let entry = open.entry(id.clone()).or_insert(Open {
-            config,
-            session: Arc::clone(&session),
-        });
-        Ok(Some(Arc::clone(&entry.session)))
     }
 
     /// Connects with the configured password source. When the password must be
@@ -794,9 +825,15 @@ impl Connections {
         Ok(())
     }
 
+    /// Closes a connection's session, also one still connecting (it is
+    /// discarded when it finishes), clears its error and tells dependants.
     async fn close(&self, id: &ConnectionId) {
-        self.open.lock().await.remove(id);
-        self.set_failure(id, None);
+        {
+            let mut open = self.open.lock().await;
+            open.remove(id);
+            self.mark_closed(id);
+            self.set_failure(id, None);
+        }
         self.notify_closed(id);
     }
 
@@ -805,13 +842,18 @@ impl Connections {
     /// any session was dropped.
     pub async fn reconcile(&self) -> bool {
         let mut dropped = Vec::new();
-        self.open.lock().await.retain(|id, o| {
+        let mut open = self.open.lock().await;
+        open.retain(|id, o| {
             let keep = self.store.load(id).is_ok_and(|config| config == o.config);
             if !keep {
                 dropped.push(id.clone());
             }
             keep
         });
+        for id in &dropped {
+            self.mark_closed(id);
+        }
+        drop(open);
         for id in &dropped {
             self.switched().remove(id);
             self.notify_closed(id);
@@ -2179,6 +2221,132 @@ mod tests {
             });
         }));
         seen
+    }
+
+    /// Records password requests without answering them, so a connect stays
+    /// in flight until the test answers.
+    fn holding(connections: &Connections) -> Seen {
+        let seen: Seen = Arc::default();
+        let record = Arc::clone(&seen);
+        connections.on_password_request(Arc::new(move |request| {
+            record.lock().unwrap().push(request.clone());
+        }));
+        seen
+    }
+
+    /// Waits for the next held password request.
+    async fn next_request(seen: &Seen) -> PasswordRequest {
+        loop {
+            if let Some(request) = seen.lock().unwrap().pop() {
+                return request;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Starts `session(id)` in the background; it waits in the password dialog.
+    async fn connecting(
+        f: &Fixture,
+        seen: &Seen,
+        id: &str,
+    ) -> (
+        tokio::task::JoinHandle<Result<Arc<Session>, String>>,
+        PasswordRequest,
+    ) {
+        let connections = Arc::clone(&f.connections);
+        let id = id.to_owned();
+        let task = tokio::spawn(async move { connections.session(&id).await });
+        (task, next_request(seen).await)
+    }
+
+    async fn answer(f: &Fixture, request: &PasswordRequest, password: &str) {
+        let answer = PasswordAnswer {
+            password: password.to_owned(),
+            save: false,
+        };
+        f.connections
+            .answer_password(request.request_id, Some(answer))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_connect_does_not_outlive_a_disconnect() {
+        let f = fixture();
+        create(&f, "pg", &postgres(PasswordSource::Prompt));
+        let seen = holding(&f.connections);
+        let (task, request) = connecting(&f, &seen, "pg").await;
+        f.connections.disconnect("pg").await.unwrap();
+        // Nothing listens on port 1, but that failure belongs to the closed connect.
+        answer(&f, &request, "typed").await;
+        let err = task.await.unwrap().err();
+        assert_eq!(err.as_deref(), Some(CLOSED_WHILE_CONNECTING));
+        assert_eq!(
+            f.connections.list().await.unwrap()[0].status,
+            ConnectionStatus::Disconnected
+        );
+        // Connecting again afterwards reports failures as usual.
+        assert!(f.connections.session("pg").await.is_err());
+        assert!(matches!(
+            f.connections.list().await.unwrap()[0].status,
+            ConnectionStatus::Failed(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_connect_in_flight_does_not_outlive_a_switch_or_disconnect() {
+        let Some((config, right)) = test_server(PasswordSource::Prompt) else {
+            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
+            return;
+        };
+        let f = fixture();
+        let id = create(&f, "pg", &config);
+        let seen = holding(&f.connections);
+        let (task, request) = connecting(&f, &seen, "pg").await;
+        answer(&f, &request, &right).await;
+        let home = task.await.unwrap().unwrap();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos();
+        let other = format!("querymoon_inflight_{}_{nanos}", std::process::id());
+        home.execute(&format!("create database {other}"), 10)
+            .await
+            .unwrap();
+        f.connections.disconnect("pg").await.unwrap();
+        f.connections.passwords.forget(&id);
+
+        // Switched while connecting: the session for the old database is dropped,
+        // the next use connects to the new one (with the password kept meanwhile).
+        let (task, request) = connecting(&f, &seen, "pg").await;
+        assert!(f.connections.switch_database("pg", &other).await.unwrap());
+        answer(&f, &request, &right).await;
+        let err = task.await.unwrap().err();
+        assert_eq!(err.as_deref(), Some(CLOSED_WHILE_CONNECTING));
+        assert_eq!(
+            f.connections.list().await.unwrap()[0].status,
+            ConnectionStatus::Disconnected
+        );
+        let session = f.connections.session("pg").await.unwrap();
+        let database = scalar(&session, "select current_database()").await;
+        assert_eq!(database.as_deref(), Some(other.as_str()));
+        drop(session);
+
+        // Disconnected while connecting: stays disconnected.
+        f.connections.disconnect("pg").await.unwrap();
+        f.connections.passwords.forget(&id);
+        let (task, request) = connecting(&f, &seen, "pg").await;
+        f.connections.disconnect("pg").await.unwrap();
+        answer(&f, &request, &right).await;
+        let err = task.await.unwrap().err();
+        assert_eq!(err.as_deref(), Some(CLOSED_WHILE_CONNECTING));
+        assert_eq!(
+            f.connections.list().await.unwrap()[0].status,
+            ConnectionStatus::Disconnected
+        );
+        home.execute(&format!("drop database {other} with (force)"), 10)
+            .await
+            .unwrap();
     }
 
     /// (wrong, can save, save ticked) of each request.

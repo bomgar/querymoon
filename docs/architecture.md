@@ -146,7 +146,10 @@ asks and yields `None` while no password is known.
 A session closes when the connection is disconnected, saved, deleted, or its
 `connection.toml` changes on disk. The connection manager then notifies its
 dependants in one place (`Connections::on_closed`): the execution layer drops the
-connection's catalog, its open result and a remembered check failure.
+connection's catalog, its open result and a remembered check failure. Closing also
+covers a connect still in flight (slow server, password dialog): when it finishes,
+its session or error is discarded (`CLOSED_WHILE_CONNECTING`), so it cannot bring
+back a closed connection or the database switched away from.
 
 ## Running SQL
 
