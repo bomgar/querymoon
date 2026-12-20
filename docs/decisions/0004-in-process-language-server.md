@@ -37,6 +37,14 @@ Neovim setup: their completion plugin, diagnostic config and keymaps.
   a shared `/tmp`; stale cleanup only removes our own directories. If the socket
   path would exceed the `sun_path` limit (104 bytes on macOS), `/tmp` is used
   instead (#50).
+- 2026-12-20: Liveness of a runtime directory is an exclusive `flock` on
+  `<dir>/lock`, held by the owning instance for its lifetime and released by the
+  kernel when it ends; the lock file is created under another name, locked, then
+  renamed, so it never appears unlocked. Cleanup removes a directory only when its
+  lock can be taken (not, as before, when no socket listens: that removed the
+  directory of an instance still starting up or whose bind failed). A directory
+  without a lock file (mid-creation, a failed start, an older version) is removed
+  only after a minute unchanged and with no listening socket (#129).
 
 ## Consequences
 
