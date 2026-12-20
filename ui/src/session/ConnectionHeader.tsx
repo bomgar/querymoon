@@ -47,19 +47,26 @@ function TransactionBadge({ state }: { state: SessionState }) {
   }
 }
 
+type ConnectionHeaderProps = {
+  connectionId: string | null;
+  backend?: SessionBackend;
+};
+
 /**
  * The strip above the editor (as in JetBrains IDEs): the current buffer's
  * connection with its session controls. Always shown at the same height, also
  * for buffers without a connection, so switching buffers (a picker, another
  * file) never resizes the editor.
+ *
+ * Its state (session state, a running action, an error) belongs to one
+ * connection: switching to another starts clean, and an action that finishes
+ * after the switch no longer shows up.
  */
-export function ConnectionHeader({
-  connectionId,
-  backend = defaultSessionBackend,
-}: {
-  connectionId: string | null;
-  backend?: SessionBackend;
-}) {
+export function ConnectionHeader(props: ConnectionHeaderProps) {
+  return <ConnectionStrip key={props.connectionId ?? ""} {...props} />;
+}
+
+function ConnectionStrip({ connectionId, backend = defaultSessionBackend }: ConnectionHeaderProps) {
   const [state, apply] = useSessionState(connectionId, backend);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -117,6 +117,54 @@ describe("ConnectionHeader", () => {
     expect(fake.subscribers()).toBe(0);
   });
 
+  it("does not carry an error over to another connection", async () => {
+    const fake = fakeSessionBackend([
+      sessionState({ transaction: "active" }),
+      sessionState({ connectionId: "lite", label: "Lite" }),
+    ]);
+    fake.failEnd("commit failed");
+    const { rerender } = render(<ConnectionHeader connectionId="pg" backend={fake.backend} />);
+    await toolbar();
+    fireEvent.click(screen.getByRole("button", { name: "Commit" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("commit failed");
+    rerender(<ConnectionHeader connectionId="lite" backend={fake.backend} />);
+    expect(await screen.findByText("Lite")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps another connection usable while an action runs, and drops its late failure", async () => {
+    const fake = fakeSessionBackend([
+      sessionState({ transaction: "active" }),
+      sessionState({ connectionId: "lite", label: "Lite", transaction: "active" }),
+    ]);
+    let failPg: (reason: unknown) => void = () => {};
+    const backend: SessionBackend = {
+      ...fake.backend,
+      end: (id, how) =>
+        id === "pg"
+          ? new Promise((_, reject) => {
+              failPg = reject;
+            })
+          : fake.backend.end(id, how),
+    };
+    const { rerender } = render(<ConnectionHeader connectionId="pg" backend={backend} />);
+    await toolbar();
+    fireEvent.click(screen.getByRole("button", { name: "Commit" }));
+    expect(screen.getByRole("button", { name: "Rollback" })).toBeDisabled();
+
+    rerender(<ConnectionHeader connectionId="lite" backend={backend} />);
+    await screen.findByText("Lite");
+    expect(screen.getByRole("checkbox", { name: "Auto-commit" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Commit" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rollback" })).toBeEnabled();
+
+    await act(async () => failPg("commit failed on pg"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Rollback" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+    await waitFor(() => expect(fake.calls).toEqual(["rollback lite"]));
+  });
+
   it("prefers an event that arrives before the fetched state", async () => {
     let publish: (state: ReturnType<typeof sessionState>) => void = () => {};
     const backend: SessionBackend = {
