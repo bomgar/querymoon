@@ -7,6 +7,8 @@ import {
   changedValue,
   EMPTY_RESULTS,
   editBlocker,
+  editedRow,
+  editedRows,
   formatDuration,
   isClipped,
   MAX_CELL_CHARS,
@@ -511,6 +513,22 @@ describe("editing cells", () => {
     const two = act(withEditability, cell(1, 1, "x"), cell(0, 1, "y"));
     expect(rowEdits(run(two).statements[0] as StatementState).map((e) => e.row)).toEqual([0, 1]);
     expect(edit(act(two, { type: "discardEdits", runId: 1, index: 0 })).changes).toEqual({});
+  });
+
+  it("applies the changes to the rows as the grid shows them", () => {
+    const loaded = [
+      ["1", "a"],
+      ["2", "b"],
+    ];
+    expect(editedRows(loaded, {})).toBe(loaded);
+    expect(editedRow(loaded[0] ?? [], undefined)).toBe(loaded[0]);
+    expect(editedRow(["1", "a"], { 1: null })).toEqual(["1", null]);
+    // Changes to rows that are not loaded are ignored; the loaded rows stay as they are.
+    expect(editedRows(loaded, { 1: { 0: "x", 1: null }, 5: { 0: "y" } })).toEqual([
+      ["1", "a"],
+      ["x", null],
+    ]);
+    expect(loaded[1]).toEqual(["2", "b"]);
   });
 
   it("refuses edits that the result does not allow", () => {

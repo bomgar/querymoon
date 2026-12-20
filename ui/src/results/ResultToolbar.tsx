@@ -1,5 +1,5 @@
 import type { ExportFormat } from "../backend";
-import { changedCells, type RunState, type StatementState } from "./model";
+import { changedCells, editedRows, type RunState, type StatementState } from "./model";
 import { type CopyPayload, copyPayload, describeSelection, type Selection } from "./selection";
 import { exportKey, type QueryResults } from "./useQueryResults";
 
@@ -110,7 +110,12 @@ export function ResultToolbar({
   const exported = results.exports[exportKey(run.runId, index)];
   const exporting = exported?.status === "running" ? exported : null;
   const columns = statement.columns ?? [];
-  const payload = copyPayload(selection, columns, statement.rows, order);
+  const payload = copyPayload(
+    selection,
+    columns,
+    editedRows(statement.rows, statement.edit.changes),
+    order,
+  );
   const { settings } = results;
 
   const startExport = (format: ExportFormat) => {

@@ -771,6 +771,44 @@ describe("ResultsPane", () => {
       expect(screen.getByText("Editable")).toBeInTheDocument();
     });
 
+    it("copies and shows the edited values, not the loaded ones (#150)", async () => {
+      const { fake, grid } = await editable();
+      fireEvent.keyDown(grid, { key: "l" });
+      fireEvent.keyDown(grid, { key: "i" });
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Ada" } });
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+      fireEvent.keyDown(grid, { key: "j" });
+      fireEvent.keyDown(grid, { key: "x" });
+      expect(texts()).toEqual(["1", "Ada", "2", "NULL"]);
+      // The cursor cell: `y` and the toolbar's Copy.
+      fireEvent.keyDown(grid, { key: "k" });
+      await userEvent.click(screen.getByText("Ada"));
+      fireEvent.keyDown(grid, { key: "y" });
+      expect(fake.copied[0]).toEqual({ type: "text", text: "Ada" });
+      await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(fake.copied[1]).toEqual({ type: "text", text: "Ada" });
+      // Rows and columns.
+      const numbers = () => screen.getAllByRole("rowheader");
+      await userEvent.click(numbers()[0] as HTMLElement);
+      fireEvent.click(numbers()[1] as HTMLElement, { shiftKey: true });
+      fireEvent.keyDown(grid, { key: "y" });
+      expect(fake.copied[2]).toMatchObject({
+        rows: [
+          ["1", "Ada"],
+          ["2", null],
+        ],
+      });
+      fireEvent.click(screen.getByRole("columnheader", { name: "name" }), { ctrlKey: true });
+      fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
+      expect(fake.copied[3]).toMatchObject({ columns: [TEXT_COLUMN], rows: [["Ada"], [null]] });
+      // The row detail view.
+      await userEvent.click(screen.getByText("Ada"));
+      fireEvent.keyDown(grid, { key: "o" });
+      const detail = screen.getByRole("complementary", { name: "Row 1" });
+      expect(detail).toHaveTextContent("Ada");
+      expect(detail).not.toHaveTextContent(/\ba\b/);
+    });
+
     it("sets NULL, reverts, cancels and keeps changes when the preview is aborted", async () => {
       const { fake, grid } = await editable();
       fireEvent.keyDown(grid, { key: "j" });

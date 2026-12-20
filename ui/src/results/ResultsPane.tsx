@@ -5,6 +5,7 @@ import {
   bufferKey,
   changedCells,
   editBlocker,
+  editedRow,
   formatDuration,
   nextSort,
   type RunState,
@@ -99,9 +100,11 @@ function RowsView({
   const [notice, setNotice] = useState<string | null>(null);
   const columns = statement.columns ?? [];
   const [order, setOrder] = useState<number[]>(() => columns.map((_, i) => i));
-  const row = selected === null ? undefined : statement.rows[selected];
   const { loadEditability, editCell, revertCell } = results;
   const { editability, changes, previewing, failedRow } = statement.edit;
+  const loaded = selected === null ? undefined : statement.rows[selected];
+  // The detail view shows what the grid shows: edited values where cells changed.
+  const row = loaded && selected !== null ? editedRow(loaded, changes[selected]) : undefined;
   useEffect(() => {
     if (editability === null) {
       loadEditability(run.runId, index);
