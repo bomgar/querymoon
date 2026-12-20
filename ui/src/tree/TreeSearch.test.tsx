@@ -191,8 +191,13 @@ describe("searchStatus", () => {
   });
 });
 
+/** Lets pending loads and effects finish. */
+async function settle() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+}
+
 describe("useTreeSearch", () => {
-  it("reloads what it searches when connections change", async () => {
+  it("reloads what it searches when connections change, without jumping", async () => {
     const fake = setup([summary("local")]);
     await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(1));
     type("users");
@@ -200,7 +205,51 @@ describe("useTreeSearch", () => {
     expect(fake.outlined).toEqual([]);
     fake.setList([summary("local", connected)]);
     act(() => fake.fireChanged());
+    await waitFor(() => expect(fake.outlined).toEqual(["local"]));
+    await settle();
+    // Found, but not jumped to.
+    expect(screen.getByRole("status")).toHaveTextContent("– / 1");
+    fireEvent.keyDown(box(), { key: "Enter" });
     await waitFor(() => expect(selected()).toBe("users"));
-    expect(fake.outlined).toEqual(["local"]);
+    expect(screen.getByRole("status")).toHaveTextContent("1 / 1");
+  });
+
+  it("leaves a row selected in the tree alone when the connection list reloads", async () => {
+    const fake = setup([summary("local", connected), summary("other")]);
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+    type("users");
+    await waitFor(() => expect(selected()).toBe("users"));
+    await settle();
+    // The user goes on in the tree and picks another row, keeping the query.
+    fireEvent.click(screen.getByText("other"));
+    // A reload brings a new list (as the backend does).
+    fake.setList([summary("local", connected), summary("other")]);
+    act(() => fake.fireChanged());
+    await waitFor(() => expect(fake.outlined).toEqual(["local", "local"]));
+    await settle();
+    expect(selected()).toBe("other");
+  });
+
+  it("does not find what was loaded for a connection that is no longer connected", async () => {
+    // `slow` loads once; reloading it never finishes, so the loaded data stays.
+    let loads = 0;
+    const fake = setup(
+      [summary("local", connected), summary("slow", connected)],
+      undefined,
+      (id) => {
+        if (id === "slow" && ++loads > 1) {
+          return new Promise(() => {});
+        }
+        return Promise.resolve(id === "local" ? outline : null);
+      },
+    );
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+    type("users");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 / 1"));
+    // Disconnected elsewhere: the list says so before anything reloads.
+    fake.setList([summary("local"), summary("slow", connected)]);
+    act(() => fake.fireChanged());
+    await settle();
+    expect(screen.getByRole("status")).toHaveTextContent("no matches · 1 not connected");
   });
 });

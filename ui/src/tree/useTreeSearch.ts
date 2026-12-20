@@ -63,11 +63,17 @@ export function useTreeSearch(
     };
   }, [searching, connections, backend]);
 
-  // Until the connected connections are loaded, their names are searched.
-  const entries: SearchEntry[] = useMemo(
-    () => searchEntries(connections, sources ?? NOTHING_CONNECTED),
-    [connections, sources],
-  );
+  // Until the connected connections are loaded, their names are searched. What
+  // was loaded for a connection that is no longer connected is left out: jumping
+  // there would expand (and so connect) it again.
+  const entries: SearchEntry[] = useMemo(() => {
+    const live = new Map(
+      [...(sources ?? NOTHING_CONNECTED)].filter(([id]) =>
+        connections.some((c) => c.id === id && isConnected(c)),
+      ),
+    );
+    return searchEntries(connections, live);
+  }, [connections, sources]);
   const matches: SearchMatch[] = useMemo(() => findMatches(entries, query), [entries, query]);
 
   const selected = useRef(tree.selected);
@@ -82,17 +88,31 @@ export function useTreeSearch(
     [matches, entries, reveal],
   );
 
-  // While typing (and when what is searched changes), stay on or move to a match.
+  // After typing, stay on or move to a match: at once (connection names) and
+  // again when the connected connections' files and objects have arrived. Later
+  // reloads (the connection list changes often) leave the selection alone.
+  const jumpPending = useRef(false);
+  const changeQuery = useCallback((next: string) => {
+    jumpPending.current = true;
+    setQuery(next);
+  }, []);
+  const loaded = sources !== null;
   useEffect(() => {
+    if (!jumpPending.current) {
+      return;
+    }
     if (searching) {
       go("here");
     }
-  }, [searching, go]);
+    if (loaded || !searching) {
+      jumpPending.current = false;
+    }
+  }, [searching, loaded, go]);
 
   const position = matches.findIndex((m) => m.entry.key === tree.selected);
   return {
     query,
-    setQuery,
+    setQuery: changeQuery,
     matches,
     /** 1-based position of the selected row among the matches, or null. */
     current: position < 0 ? null : position + 1,
