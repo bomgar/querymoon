@@ -353,6 +353,12 @@ mod tests {
         remove_stale(base.path(), current_uid(), Path::new("/nonexistent"));
         assert!(dir.exists());
         // The owner ended without removing its directory: the kernel released the lock.
+        // Unlock explicitly rather than only dropping the file: another test spawning a
+        // process at that moment holds a copy of the descriptor in its forked child
+        // until `exec` closes it (CLOEXEC), and an `flock` lasts until every copy of the
+        // descriptor is closed or it is unlocked (#167). A real ended owner has no such
+        // child left.
+        held.unlock().unwrap();
         drop(held);
         remove_stale(base.path(), current_uid(), Path::new("/nonexistent"));
         assert!(!dir.exists());
