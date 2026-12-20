@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type CatalogOutline,
   type ConnectionSummary,
+  catalogOutline,
   connectionChildren,
   disconnectConnection,
   listConnections,
@@ -26,6 +28,8 @@ export type TreeBackend = {
   onReveal: (handler: (target: RevealTarget) => void) => Promise<() => void>;
   /** Switches a PostgreSQL connection to another database (its session reconnects). */
   switchDatabase: (id: string, database: string) => Promise<void>;
+  /** A connected connection's schemas, tables and views (for the search); null if not connected. */
+  outline: (id: string) => Promise<CatalogOutline | null>;
 };
 
 export const defaultTreeBackend: TreeBackend = {
@@ -36,7 +40,10 @@ export const defaultTreeBackend: TreeBackend = {
   refresh: refreshCatalog,
   onReveal: onTreeReveal,
   switchDatabase,
+  outline: catalogOutline,
 };
+
+const NO_CONNECTIONS: ConnectionSummary[] = [];
 
 /** Key of a database node (PostgreSQL) under its connection. */
 export function databaseKey(connectionId: string, database: string): string {
@@ -152,15 +159,20 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
     };
   }, [backend, reloadList, invalidate]);
 
+  /** Expands `open`, selects `key` and scrolls to it once it is loaded. */
+  const reveal = useCallback((open: string[], key: string) => {
+    setExpanded((current) => new Set([...current, ...open]));
+    setSelected(key);
+    setRevealing(key);
+  }, []);
+
   useEffect(() => {
     let alive = true;
     let unlisten: (() => void) | undefined;
     backend
       .onReveal((target) => {
         const { open, relation } = revealKeys(target);
-        setExpanded((current) => new Set([...current, ...open]));
-        setSelected(relation);
-        setRevealing(relation);
+        reveal(open, relation);
       })
       .then((u) => {
         if (alive) {
@@ -174,7 +186,7 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
       alive = false;
       unlisten?.();
     };
-  }, [backend]);
+  }, [backend, reveal]);
 
   const setOpen = useCallback((row: Row, open: boolean) => {
     if (!row.ref) {
@@ -242,6 +254,8 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
 
   return {
     rows,
+    /** All connections, in tree order (empty until loaded). */
+    connections: connections ?? NO_CONNECTIONS,
     loaded: connections !== null,
     listError,
     children,
@@ -255,6 +269,7 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
     switchDatabase: switchTo,
     reload: reloadList,
 
+    reveal,
     /** Key of a revealed row waiting to be scrolled into view. */
     revealing,
     revealDone: () => setRevealing(null),

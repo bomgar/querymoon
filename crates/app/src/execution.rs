@@ -789,6 +789,23 @@ impl Execution {
         }
     }
 
+    /// What the tree's search looks through in a connection: its active
+    /// database and the schemas, tables and views of its catalog.
+    ///
+    /// # Errors
+    ///
+    /// As [`catalog_of`](Self::catalog_of).
+    pub async fn catalog_outline(
+        &self,
+        connection: &ConnectionId,
+    ) -> Result<crate::search::CatalogOutline, String> {
+        let catalog = self.catalog_of(connection).await?;
+        Ok(crate::search::outline(
+            &catalog,
+            self.sessions.database(connection),
+        ))
+    }
+
     /// Forgets a connection's catalog; it reloads on next use.
     pub fn refresh_catalog(&self, connection: &ConnectionId) {
         lock(&self.catalogs).remove(connection);
@@ -1902,6 +1919,15 @@ mod tests {
             &f.execution.catalog_of(&db).await.unwrap()
         ));
         assert!(f.execution.catalog(&id("down")).await.is_err());
+        let outline = f.execution.catalog_outline(&db).await.unwrap();
+        assert_eq!(outline.database, None);
+        assert!(
+            outline.schemas[0]
+                .relations
+                .iter()
+                .any(|r| r.name == "fresh")
+        );
+        assert!(f.execution.catalog_outline(&id("down")).await.is_err());
     }
 
     #[tokio::test]

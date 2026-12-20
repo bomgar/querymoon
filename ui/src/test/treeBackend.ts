@@ -1,4 +1,10 @@
-import type { ConnectionSummary, NodeRef, RevealTarget, TreeNode } from "../backend";
+import type {
+  CatalogOutline,
+  ConnectionSummary,
+  NodeRef,
+  RevealTarget,
+  TreeNode,
+} from "../backend";
 import type { TreeBackend } from "../tree/useConnectionTree";
 
 export function summary(id: string, overrides: Partial<ConnectionSummary> = {}): ConnectionSummary {
@@ -116,7 +122,9 @@ export function defaultChildren(ref: NodeRef): TreeNode[] {
 export function fakeTreeBackend(
   connections: ConnectionSummary[] = [summary("local")],
   children: (ref: NodeRef) => Promise<TreeNode[]> = (ref) => Promise.resolve(defaultChildren(ref)),
+  outline: (id: string) => Promise<CatalogOutline | null> = () => Promise.resolve(null),
 ) {
+  const outlined: string[] = [];
   let onChanged: (() => void) | undefined;
   let onReveal: ((target: RevealTarget) => void) | undefined;
   const refreshed: string[] = [];
@@ -155,6 +163,10 @@ export function fakeTreeBackend(
       switched.push(`${id} ${database}`);
       return failSwitch ? Promise.reject(failSwitch) : Promise.resolve();
     },
+    outline: (id) => {
+      outlined.push(id);
+      return outline(id);
+    },
   };
   return {
     backend,
@@ -172,5 +184,7 @@ export function fakeTreeBackend(
     fireChanged: () => onChanged?.(),
     fireReveal: (target: RevealTarget) => onReveal?.(target),
     refreshed,
+    /** Connections whose catalog outline was asked for. */
+    outlined,
   };
 }

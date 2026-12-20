@@ -1,0 +1,89 @@
+import type { KeyboardEvent, Ref } from "react";
+import type { TreeSearchState } from "./useTreeSearch";
+
+/** What the search status line says, e.g. `2 / 5` or `no matches`. */
+export function searchStatus(search: TreeSearchState): string {
+  if (search.query.trim() === "") {
+    return "";
+  }
+  const total = search.matches.length;
+  const parts = [
+    total === 0
+      ? search.loading
+        ? "searching…"
+        : "no matches"
+      : `${search.current ?? "–"} / ${total}`,
+  ];
+  if (search.notSearched > 0) {
+    parts.push(`${search.notSearched} not connected`);
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * The search box above the tree. Enter / F3 go to the next match, with Shift
+ * to the previous; Escape clears it and ArrowDown goes back to the tree
+ * (`onLeave`).
+ */
+export function TreeSearchBox({
+  search,
+  inputRef,
+  onLeave,
+}: {
+  search: TreeSearchState;
+  inputRef: Ref<HTMLInputElement>;
+  onLeave: () => void;
+}) {
+  const status = searchStatus(search);
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    switch (event.key) {
+      case "Enter":
+      case "F3":
+        if (event.shiftKey) {
+          search.previous();
+        } else {
+          search.next();
+        }
+        break;
+      case "Escape":
+        search.setQuery("");
+        onLeave();
+        break;
+      case "ArrowDown":
+        onLeave();
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  };
+  return (
+    <div className="tree-search">
+      <input
+        ref={inputRef}
+        type="search"
+        className="tree-search-input"
+        placeholder="Search"
+        aria-label="Search connections"
+        title="Connections, and in connected ones: SQL files, schemas, tables, views (/ in the tree)"
+        spellCheck={false}
+        autoComplete="off"
+        value={search.query}
+        onChange={(event) => search.setQuery(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      {status !== "" && (
+        <output
+          className="tree-search-status"
+          title={
+            search.notSearched > 0
+              ? "Connections that are not connected are not searched (beyond their names)"
+              : undefined
+          }
+        >
+          {status}
+        </output>
+      )}
+    </div>
+  );
+}

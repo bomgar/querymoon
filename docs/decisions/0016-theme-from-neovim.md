@@ -24,6 +24,10 @@ The app should look consistent with the editor without maintaining two themes.
   result grid uses monospace.
 - Before Neovim reports, the OS light/dark preference applies.
 
+- 2026-12-20: `Search` is read too; it colors search matches in the tree
+  (`search_bg` / `search_fg`, #161). The current match (the selected row) uses
+  `CurSearch`, or `IncSearch` in older schemes (`search_current_bg` / `_fg`).
+
 ## Consequences
 
 - Colorschemes with very subtle `WinSeparator` colors give faint borders (revisit: #6).

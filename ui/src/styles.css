@@ -20,6 +20,10 @@
   --color-selection: #e7e5e4;
   --color-menu: var(--color-surface);
   --color-menu-selection: var(--color-selection);
+  --color-search-bg: #fde68a;
+  --color-search-fg: #1c1917;
+  --color-search-current-bg: #f59e0b;
+  --color-search-current-fg: #1c1917;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -36,6 +40,10 @@
     --color-selection: #2a2f3a;
     --color-menu: var(--color-surface);
     --color-menu-selection: var(--color-selection);
+    --color-search-bg: #6b5a1e;
+    --color-search-fg: #e7e5e4;
+    --color-search-current-bg: #d4a72c;
+    --color-search-current-fg: #16181d;
   }
 }
 
@@ -300,6 +308,55 @@ body,
   /* WebKitGTK (the Linux webview) still needs the prefixed property. */
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* Stays at the top while the tree scrolls below it. */
+.tree-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tree-search-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+.tree-search-input:focus {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.tree-search-status {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+/* Like Neovim's `Search` highlight. */
+.tree-match {
+  background: var(--color-search-bg);
+  color: var(--color-search-fg);
+  border-radius: 2px;
+}
+
+/* The current match, like Neovim's `CurSearch`. */
+.tree-row--selected .tree-match {
+  background: var(--color-search-current-bg);
+  color: var(--color-search-current-fg);
 }
 
 .tree-row {

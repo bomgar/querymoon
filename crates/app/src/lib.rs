@@ -17,6 +17,7 @@ pub mod passwords;
 pub mod paths;
 pub mod result_settings;
 pub mod runtime_dir;
+pub mod search;
 pub mod theme;
 pub mod watcher;
 pub mod workspace;
@@ -222,6 +223,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::result_fetch,
         commands::query_cancel,
         commands::catalog_refresh,
+        commands::catalog_outline,
         commands::theme_current,
         commands::result_sort,
         commands::result_editability,

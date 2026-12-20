@@ -879,6 +879,11 @@ impl Connections {
         Ok(())
     }
 
+    /// Whether the connection has an open session (it is not connected by asking).
+    pub async fn is_connected(&self, id: &ConnectionId) -> bool {
+        self.open.lock().await.contains_key(id)
+    }
+
     /// Closes a connection's session, also one still connecting (it is
     /// discarded when it finishes), clears its error and tells dependants.
     async fn close(&self, id: &ConnectionId) {
@@ -1660,7 +1665,10 @@ mod tests {
             &views[..],
             [TreeNode::Relation { name, indexable: false, .. }] if name == "names"
         ));
+        let local = ConnectionId::new("local").unwrap();
+        assert!(f.connections.is_connected(&local).await);
         f.connections.disconnect("local").await.unwrap();
+        assert!(!f.connections.is_connected(&local).await);
         assert_eq!(
             f.connections.list().await.unwrap()[0].status,
             ConnectionStatus::Disconnected

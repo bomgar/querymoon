@@ -505,7 +505,7 @@ async fn plugin_reports_the_colorscheme() {
     wait_for_event(&events, |e| {
         matches!(e, PluginEvent::Theme { groups, .. }
             if groups.iter().any(|(name, fg, _)| name == "Normal" && fg.is_some())
-                && groups.len() == 11)
+                && groups.len() == 14)
     })
     .await;
     // Again when the colorscheme or 'background' changes.
