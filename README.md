@@ -333,7 +333,8 @@ For MySQL the same is the **default database** (**Use as default database**): it
 the connection's `database` (also in the connection dialog), applied with `USE`. A
 `USE` in your own SQL takes over until the default is changed again. MySQL cannot
 leave a database, so clearing the default applies to running SQL only after the
-connection is reopened.
+connection is reopened. While the connection is open, a default the server rejects
+(e.g. a database that no longer exists) is not saved.
 
 MySQL statements are split at `;` outside strings, backtick names, comments and
 the `BEGIN … END` bodies of procedures, functions, triggers and events. `DELIMITER`

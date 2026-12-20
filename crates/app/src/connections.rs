@@ -209,6 +209,24 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
+/// The default schema a config names: PostgreSQL's `default_schema`, MySQL's
+/// default database.
+fn configured_schema(config: &ConnectionConfig) -> Option<String> {
+    match &config.engine {
+        Engine::Postgres(pg) => pg.default_schema.clone(),
+        Engine::Mysql(my) => my.database.clone(),
+        Engine::Sqlite(_) => None,
+    }
+}
+
+fn set_configured_schema(config: &mut ConnectionConfig, schema: Option<String>) {
+    match &mut config.engine {
+        Engine::Postgres(pg) => pg.default_schema = schema,
+        Engine::Mysql(my) => my.database = schema,
+        Engine::Sqlite(_) => {}
+    }
+}
+
 struct Open {
     /// The config as in `connection.toml` (without a switched database).
     config: ConnectionConfig,
@@ -771,16 +789,13 @@ impl Connections {
     /// The configured default schema of a connection: PostgreSQL's
     /// `default_schema`, MySQL's default database.
     fn default_schema(&self, id: &ConnectionId) -> Option<String> {
-        match self.store.load(id).ok()?.engine {
-            Engine::Postgres(pg) => pg.default_schema,
-            Engine::Mysql(my) => my.database,
-            Engine::Sqlite(_) => None,
-        }
+        configured_schema(&self.store.load(id).ok()?)
     }
 
     /// Sets (or clears) a connection's default schema (MySQL: its default
-    /// database): saved in its `connection.toml` and applied to an open session
-    /// at once.
+    /// database): applied to an open session first, and only saved in its
+    /// `connection.toml` once the server accepted it, so a rejected setting
+    /// leaves file, cache and session as they were.
     ///
     /// # Errors
     ///
@@ -796,24 +811,36 @@ impl Connections {
         if matches!(config.engine, Engine::Sqlite(_)) {
             return Err("SQLite connections have no default schema".into());
         }
-        self.store
-            .set_default_schema(&id, schema.as_deref())
-            .map_err(store_err)?;
-        let session = {
-            let mut open = self.open.lock().await;
-            open.get_mut(&id).map(|entry| {
-                // Keep the cached config in step, so the file watcher does not
-                // see a change and drop the session.
-                match &mut entry.config.engine {
-                    Engine::Postgres(pg) => pg.default_schema.clone_from(&schema),
-                    Engine::Mysql(my) => my.database.clone_from(&schema),
-                    Engine::Sqlite(_) => {}
-                }
-                Arc::clone(&entry.session)
-            })
-        };
-        if let Some(session) = session {
-            session.set_default_schema(schema).await.map_err(|e| e.0)?;
+        let open = self
+            .open
+            .lock()
+            .await
+            .get(&id)
+            .map(|entry| (Arc::clone(&entry.session), configured_schema(&entry.config)));
+        if let Some((session, _)) = &open {
+            session
+                .set_default_schema(schema.clone())
+                .await
+                .map_err(|e| e.0)?;
+        }
+        // Held while saving, so the file watcher cannot compare the new file
+        // with the old cached config and drop the session.
+        let mut entries = self.open.lock().await;
+        if let Err(err) = self.store.set_default_schema(&id, schema.as_deref()) {
+            drop(entries);
+            if let Some((session, previous)) = open {
+                // Best effort: the session goes back to what the file says.
+                let _ = session.set_default_schema(previous).await;
+            }
+            return Err(store_err(err));
+        }
+        if let Some((session, _)) = &open
+            && let Some(entry) = entries.get_mut(&id)
+            && Arc::ptr_eq(&entry.session, session)
+        {
+            // Keep the cached config in step with the file. A session opened
+            // meanwhile kept the old config, so reconciling replaces it.
+            set_configured_schema(&mut entry.config, schema);
         }
         Ok(())
     }
@@ -2736,6 +2763,20 @@ mod tests {
             .unwrap();
         assert_eq!(tables.len(), 1);
         // The default database applies to the open session at once.
+        assert!(session.execute("select id from t", 1).await.is_ok());
+        // A database the server rejects is neither saved nor cached (#125).
+        let missing = format!("{database}_missing");
+        let err = f
+            .connections
+            .set_default_schema("my", Some(missing))
+            .await
+            .unwrap_err();
+        assert!(err.contains("Unknown database"), "{err}");
+        let Engine::Mysql(my) = f.connections.store().load(&id).unwrap().engine else {
+            panic!()
+        };
+        assert_eq!(my.database.as_deref(), Some(database.as_str()));
+        assert!(!f.connections.reconcile().await);
         assert!(session.execute("select id from t", 1).await.is_ok());
         assert_eq!(kept(&f, &id, &config), Some(right.clone()));
         session
