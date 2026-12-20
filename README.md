@@ -40,7 +40,7 @@ updates come through your package manager.
 
 ## Running from source
 
-Needs rustup, Node ≥ 22.12, pnpm and [`just`](https://github.com/casey/just);
+Needs rustup, Node 24, pnpm and [`just`](https://github.com/casey/just);
 see [`CLAUDE.md`](CLAUDE.md#commands) for details.
 
 ```sh

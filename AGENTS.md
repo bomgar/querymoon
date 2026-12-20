@@ -192,7 +192,7 @@ not on the allowlist in `about.toml`. Extending the allowlist is a reviewed chan
 ## Commands
 
 Requirements: Neovim 0.13+ (also for the tests), rustup (toolchain + components come from `rust-toolchain.toml`),
-`cargo install cargo-llvm-cov`, `cargo install --locked cargo-about --features cli`, Node ≥ 22.12 (`.node-version` pins 24), pnpm, `just`,
+`cargo install cargo-llvm-cov`, `cargo install --locked cargo-about --features cli`, Node 24 (pinned in `.node-version`; no other version is supported), pnpm, `just`,
 on Linux the WebKitGTK 4.1 dev packages.
 
 ```
