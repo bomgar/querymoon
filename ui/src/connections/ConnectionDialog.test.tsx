@@ -237,8 +237,10 @@ describe("ConnectionDialog", () => {
     expect(screen.getByText("Loading…")).toBeInTheDocument();
     await waitFor(() => expect(input("Host").value).toBe("db"));
     expect(input(/Id/)).toBeDisabled();
-    // The first enabled field gets focus once the form is shown.
-    expect(input("Display name")).toHaveFocus();
+    // The first enabled field gets focus once the form is shown. The modal
+    // focuses it in an effect, which React may run after the commit that
+    // filled in the form: wait for it rather than assume it already ran.
+    await waitFor(() => expect(input("Display name")).toHaveFocus());
     expect(screen.getByLabelText(/New password/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
