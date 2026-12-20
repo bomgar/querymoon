@@ -17,8 +17,8 @@ Apple developer account.
   starting the workflow by hand is a dry run.
 - **Linux:** `.deb` built on Ubuntu 22.04 (older glibc); it only recommends Neovim
   (distributions ship versions older than 0.13). An **AUR** package
-  `querymoon-bin` built from the `.deb` (template ready; published when the
-  `AUR_SSH_PRIVATE_KEY` secret exists).
+  `querymoon-bin` built from the `.deb` (maintained outside this project, see the
+  2026-12-20 line).
 - **macOS:** universal app (Apple Silicon + Intel), **ad-hoc signed, not
   notarized** (no developer account); installed from the release zip with the
   quarantine flag cleared. A **Homebrew cask** in a tap is prepared (published when
@@ -34,8 +34,11 @@ Apple developer account.
   `/usr/share/doc/querymoon/`, macOS app under `Contents/Resources/`. The same
   step fails on a license outside the allowlist in `about.toml` and runs in
   `just check` (#59).
+- 2026-12-20: The AUR package `querymoon-bin` is maintained outside this project;
+  the release workflow no longer renders or pushes it, and the README only points
+  to it (#1). This supersedes the AUR parts of the 2026-12-17 line.
 
 ## Consequences
 
 - macOS users see Gatekeeper warnings unless they clear the quarantine flag.
-- Open: AUR (#1), Homebrew tap (#2), install tests (#3, #4); other formats (#28, #29).
+- Open: Homebrew tap (#2), install tests (#3, #4); other formats (#28, #29).
