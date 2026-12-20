@@ -45,7 +45,8 @@ describe("ConnectionsPane", () => {
     await waitFor(() =>
       expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("db"),
     );
-    expect(screen.getByLabelText("Display name")).toHaveFocus();
+    // Focused in an effect that may run after the commit that filled the form.
+    await waitFor(() => expect(screen.getByLabelText("Display name")).toHaveFocus());
     // Closing returns focus to the tree the dialog was opened from.
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
