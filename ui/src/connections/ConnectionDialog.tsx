@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   type ConnectionConfig,
   type ConnectionDetails,
@@ -81,6 +81,26 @@ export function ConnectionDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ state: "idle" });
+  const testing = test.state === "running";
+  // A test that settles after the dialog closed has nothing left to report to.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  // The form is locked while a test runs, which drops the focus from the Test
+  // button: give it back once the test settled, unless the user moved it.
+  const testButton = useRef<HTMLButtonElement>(null);
+  const wasTesting = useRef(false);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (wasTesting.current && !testing && (active === null || active === document.body)) {
+      testButton.current?.focus();
+    }
+    wasTesting.current = testing;
+  }, [testing]);
 
   useEffect(() => {
     if (editId === undefined) {
@@ -153,10 +173,12 @@ export function ConnectionDialog({
     if (!valid) {
       return;
     }
+    // The form stays locked until the test settled, so its result belongs to
+    // the form as shown.
     setTest({ state: "running" });
     backend.test(form.id, toConfig(form), testPassword(form)).then(
-      (version) => setTest({ state: "ok", version }),
-      (err: unknown) => setTest({ state: "failed", message: describeError(err) }),
+      (version) => open.current && setTest({ state: "ok", version }),
+      (err: unknown) => open.current && setTest({ state: "failed", message: describeError(err) }),
     );
   };
 
@@ -182,128 +204,131 @@ export function ConnectionDialog({
   return (
     <Modal title={title} onClose={onClose}>
       <form className="form" onSubmit={submit} noValidate>
-        <div className="form-row">
-          <Field label="Id (directory name)" error={shown.id}>
-            <input {...text("id")} disabled={!creating} spellCheck={false} />
-          </Field>
-          <Field label="Display name">
-            <input {...text("name")} placeholder={form.id || "optional"} />
-          </Field>
-        </div>
-        <Field label="Engine">
-          <select
-            value={form.engine}
-            onChange={(e) => {
-              setForm(withEngine(form, e.target.value as Engine));
-              setTest({ state: "idle" });
-            }}
-          >
-            <option value="postgres">PostgreSQL</option>
-            <option value="mysql">MySQL / MariaDB</option>
-            <option value="sqlite">SQLite</option>
-          </select>
-        </Field>
-        {server ? (
-          <>
-            <div className="form-row">
-              <Field label="Host" error={shown.host}>
-                <input {...text("host")} spellCheck={false} />
-              </Field>
-              <Field label="Port" error={shown.port}>
-                <input {...text("port")} inputMode="numeric" className="form-port" />
-              </Field>
-            </div>
-            <div className="form-row">
-              <Field label={mysql ? "Default database" : "Database"}>
-                <input
-                  {...text("database")}
-                  placeholder={mysql ? "optional" : form.user || "same as user"}
-                  spellCheck={false}
-                />
-              </Field>
-              <Field label="User" error={shown.user}>
-                <input {...text("user")} spellCheck={false} />
-              </Field>
-            </div>
-            <Field label="TLS">
-              <select
-                value={form.sslMode}
-                onChange={(e) => update({ sslMode: e.target.value as ConnectionForm["sslMode"] })}
-              >
-                <option value="prefer">prefer</option>
-                <option value="require">require</option>
-                <option value="disable">disable</option>
-              </select>
+        {/* Locked while a test runs; Cancel (outside) stays available. */}
+        <fieldset className="form-fields" disabled={testing}>
+          <div className="form-row">
+            <Field label="Id (directory name)" error={shown.id}>
+              <input {...text("id")} disabled={!creating} spellCheck={false} />
             </Field>
-            <Field label="Password source">
-              <select
-                value={form.passwordKind}
-                onChange={(e) =>
-                  update({ passwordKind: e.target.value as ConnectionForm["passwordKind"] })
-                }
-              >
-                <option value="keyring">Stored in the keychain</option>
-                <option value="prompt">Ask (keep until restart)</option>
-                <option value="env">From an environment variable</option>
-                <option value="none">No password</option>
-              </select>
+            <Field label="Display name">
+              <input {...text("name")} placeholder={form.id || "optional"} />
             </Field>
-            {form.passwordKind === "keyring" && (
-              <>
-                <Field
-                  label={
-                    hasStoredPassword ? "New password (empty keeps the stored one)" : "Password"
+          </div>
+          <Field label="Engine">
+            <select
+              value={form.engine}
+              onChange={(e) => {
+                setForm(withEngine(form, e.target.value as Engine));
+                setTest({ state: "idle" });
+              }}
+            >
+              <option value="postgres">PostgreSQL</option>
+              <option value="mysql">MySQL / MariaDB</option>
+              <option value="sqlite">SQLite</option>
+            </select>
+          </Field>
+          {server ? (
+            <>
+              <div className="form-row">
+                <Field label="Host" error={shown.host}>
+                  <input {...text("host")} spellCheck={false} />
+                </Field>
+                <Field label="Port" error={shown.port}>
+                  <input {...text("port")} inputMode="numeric" className="form-port" />
+                </Field>
+              </div>
+              <div className="form-row">
+                <Field label={mysql ? "Default database" : "Database"}>
+                  <input
+                    {...text("database")}
+                    placeholder={mysql ? "optional" : form.user || "same as user"}
+                    spellCheck={false}
+                  />
+                </Field>
+                <Field label="User" error={shown.user}>
+                  <input {...text("user")} spellCheck={false} />
+                </Field>
+              </div>
+              <Field label="TLS">
+                <select
+                  value={form.sslMode}
+                  onChange={(e) => update({ sslMode: e.target.value as ConnectionForm["sslMode"] })}
+                >
+                  <option value="prefer">prefer</option>
+                  <option value="require">require</option>
+                  <option value="disable">disable</option>
+                </select>
+              </Field>
+              <Field label="Password source">
+                <select
+                  value={form.passwordKind}
+                  onChange={(e) =>
+                    update({ passwordKind: e.target.value as ConnectionForm["passwordKind"] })
                   }
                 >
-                  <input type="password" autoComplete="new-password" {...text("password")} />
+                  <option value="keyring">Stored in the keychain</option>
+                  <option value="prompt">Ask (keep until restart)</option>
+                  <option value="env">From an environment variable</option>
+                  <option value="none">No password</option>
+                </select>
+              </Field>
+              {form.passwordKind === "keyring" && (
+                <>
+                  <Field
+                    label={
+                      hasStoredPassword ? "New password (empty keeps the stored one)" : "Password"
+                    }
+                  >
+                    <input type="password" autoComplete="new-password" {...text("password")} />
+                  </Field>
+                  {hasStoredPassword && (
+                    <label className="form-check">
+                      <input
+                        type="checkbox"
+                        checked={form.clearStoredPassword}
+                        onChange={(e) => update({ clearStoredPassword: e.target.checked })}
+                      />
+                      Remove the stored password
+                    </label>
+                  )}
+                </>
+              )}
+              {form.passwordKind === "prompt" && (
+                <>
+                  <Field label="Password">
+                    <input type="password" autoComplete="current-password" {...text("password")} />
+                  </Field>
+                  <p className="form-hint">
+                    Kept in memory until querymoon quits, never stored; asked for when connecting
+                    without one.
+                  </p>
+                </>
+              )}
+              {form.passwordKind === "env" && (
+                <Field label="Environment variable" error={shown.envVar}>
+                  <input
+                    {...text("envVar")}
+                    placeholder={mysql ? "MYSQL_PWD" : "PGPASSWORD"}
+                    spellCheck={false}
+                  />
                 </Field>
-                {hasStoredPassword && (
-                  <label className="form-check">
-                    <input
-                      type="checkbox"
-                      checked={form.clearStoredPassword}
-                      onChange={(e) => update({ clearStoredPassword: e.target.checked })}
-                    />
-                    Remove the stored password
-                  </label>
-                )}
-              </>
-            )}
-            {form.passwordKind === "prompt" && (
-              <>
-                <Field label="Password">
-                  <input type="password" autoComplete="current-password" {...text("password")} />
-                </Field>
-                <p className="form-hint">
-                  Kept in memory until querymoon quits, never stored; asked for when connecting
-                  without one.
-                </p>
-              </>
-            )}
-            {form.passwordKind === "env" && (
-              <Field label="Environment variable" error={shown.envVar}>
+              )}
+            </>
+          ) : (
+            <Field label="Database file" error={shown.path}>
+              <div className="form-file">
                 <input
-                  {...text("envVar")}
-                  placeholder={mysql ? "MYSQL_PWD" : "PGPASSWORD"}
+                  {...text("path")}
+                  placeholder="app.db, ~/data/app.db or /abs/path"
                   spellCheck={false}
                 />
-              </Field>
-            )}
-          </>
-        ) : (
-          <Field label="Database file" error={shown.path}>
-            <div className="form-file">
-              <input
-                {...text("path")}
-                placeholder="app.db, ~/data/app.db or /abs/path"
-                spellCheck={false}
-              />
-              <button type="button" onClick={chooseFile}>
-                Choose…
-              </button>
-            </div>
-          </Field>
-        )}
+                <button type="button" onClick={chooseFile}>
+                  Choose…
+                </button>
+              </div>
+            </Field>
+          )}
+        </fieldset>
         <p className="form-hint">Saved to connections/{form.id || "<id>"}/connection.toml</p>
         {test.state !== "idle" && (
           <p
@@ -321,14 +346,14 @@ export function ConnectionDialog({
           </p>
         )}
         <div className="modal-actions">
-          <button type="button" onClick={runTest} disabled={test.state === "running"}>
+          <button type="button" ref={testButton} onClick={runTest} disabled={testing}>
             Test connection
           </button>
           <span className="modal-actions-spacer" />
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={saving}>
+          <button type="submit" className="primary" disabled={saving || testing}>
             {creating ? "Create" : "Save"}
           </button>
         </div>
