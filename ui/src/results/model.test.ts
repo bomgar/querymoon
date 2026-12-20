@@ -420,6 +420,19 @@ describe("formatting", () => {
     expect(formatDuration(12.4)).toBe("12 ms");
     expect(formatDuration(1250)).toBe("1.25 s");
     expect(formatDuration(125_000)).toBe("2 min 5 s");
+    expect(formatDuration(0)).toBe("0 ms");
+    expect(formatDuration(999.4)).toBe("999 ms");
+    expect(formatDuration(59_994)).toBe("59.99 s");
+    expect(formatDuration(60_000)).toBe("1 min 0 s");
+    expect(formatDuration(119_400)).toBe("1 min 59 s");
+  });
+
+  it("rounds durations before picking the unit", () => {
+    expect(formatDuration(999.6)).toBe("1.00 s");
+    expect(formatDuration(59_996)).toBe("1 min 0 s");
+    expect(formatDuration(59_999)).toBe("1 min 0 s");
+    expect(formatDuration(119_600)).toBe("2 min 0 s");
+    expect(formatDuration(3_599_700)).toBe("60 min 0 s");
   });
 
   it("summarizes statements", () => {

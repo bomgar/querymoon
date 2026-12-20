@@ -564,14 +564,19 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
 
 /** "12 ms", "1.25 s", "2 min 5 s". */
 export function formatDuration(ms: number): string {
-  if (ms < 1000) {
-    return `${Math.round(ms)} ms`;
+  // Round to each unit's precision first and pick the unit from the rounded value,
+  // so rounding never yields "1000 ms", "60.00 s" or "1 min 60 s".
+  const wholeMs = Math.round(ms);
+  if (wholeMs < 1000) {
+    return `${wholeMs} ms`;
   }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(2)} s`;
+  const hundredths = Math.round(ms / 10);
+  if (hundredths < 6000) {
+    return `${(hundredths / 100).toFixed(2)} s`;
   }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
+  const totalSeconds = Math.round(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
   return `${minutes} min ${seconds} s`;
 }
 
