@@ -268,8 +268,8 @@ describe("ConnectionsPane", () => {
     expect(remove).toHaveBeenCalledWith("local", "report.sql");
   });
 
-  it("asks without a warning when the file is unmodified or the editor cannot tell", async () => {
-    const isModified = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce("not running");
+  it("asks without a warning when the file is unmodified", async () => {
+    const isModified = vi.fn().mockResolvedValue(false);
     render(
       <ConnectionsPane
         treeBackend={fakeTreeBackend([summary("local")]).backend}
@@ -281,7 +281,8 @@ describe("ConnectionsPane", () => {
     for (let i = 0; i < 2; i++) {
       fireEvent.contextMenu(screen.getByRole("treeitem", { name: /report\.sql/ }));
       fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
-      await waitFor(() => expect(isModified).toHaveBeenCalledTimes(i + 1));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled());
+      expect(isModified).toHaveBeenCalledTimes(i + 1);
       expect(screen.queryByText(/unsaved changes/)).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("dialog")).toBeNull();

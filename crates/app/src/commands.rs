@@ -379,6 +379,9 @@ pub async fn sql_file_rename(
 ) -> Result<String, String> {
     let dir = connections.sql_dir(&id)?;
     let (old, new) = crate::sql_files::rename(&dir, &name, &new_name)?;
+    if old == new {
+        return Ok(new.display().to_string());
+    }
     if let Err(err) = editor.file_renamed(&old, &new).await {
         tracing::warn!("the editor could not follow the rename of {name}: {err}");
     }

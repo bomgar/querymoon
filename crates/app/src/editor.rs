@@ -2341,9 +2341,32 @@ mod tests {
         )
         .await;
 
+        // An unloaded buffer follows too and can be written once loaded again.
+        lua("vim.cmd('bunload third.sql')").await;
+        wait_for_documents(&[&renamed]).await;
+        let (old, renamed_other) =
+            crate::sql_files::rename(&sql_dir, "third.sql", "fourth").unwrap();
+        editor.file_renamed(&old, &renamed_other).await.unwrap();
+        wait_for_lua(
+            &nvim,
+            &format!(
+                "local b = vim.fn.bufnr('{}') \
+                 return b > 0 and not vim.api.nvim_buf_is_loaded(b) and vim.bo[b].buflisted \
+                 and vim.fn.bufnr('third.sql') == -1",
+                renamed_other.display()
+            ),
+        )
+        .await;
+        lua("vim.cmd('buffer fourth.sql') vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'select 4;' }) vim.cmd('silent write')").await;
+        assert_eq!(
+            std::fs::read_to_string(&renamed_other).unwrap(),
+            "select 4;\n"
+        );
+        wait_for_documents(&[&renamed, &renamed_other]).await;
+
         // Deleting the current file shows the alternate buffer and closes the
         // document, even with unsaved changes.
-        lua("vim.cmd('buffer b.sql') vim.cmd('buffer third.sql') vim.cmd('buffer b.sql')").await;
+        lua("vim.cmd('buffer b.sql') vim.cmd('buffer fourth.sql') vim.cmd('buffer b.sql')").await;
         lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'unsaved' })").await;
         assert!(editor.file_modified(&renamed).await.unwrap());
         let deleted = crate::sql_files::delete(&sql_dir, "b.sql").unwrap();
@@ -2359,7 +2382,7 @@ mod tests {
         .await;
 
         // Deleting the last file leaves the welcome page.
-        let deleted = crate::sql_files::delete(&sql_dir, "third.sql").unwrap();
+        let deleted = crate::sql_files::delete(&sql_dir, "fourth.sql").unwrap();
         editor.file_deleted(&deleted).await.unwrap();
         wait_for_documents(&[]).await;
         wait_for_lua(&nvim, "return vim.bo.filetype == 'querymoon_welcome'").await;

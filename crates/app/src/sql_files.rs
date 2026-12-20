@@ -7,14 +7,26 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+/// Whether `name` is a SQL file name as the tree lists them
+/// ([`querymoon_db::store::Store::sql_files`]): one path component, `.sql`,
+/// not hidden. Looser than a new name (which is trimmed, without `\`), so
+/// every listed file can be renamed or deleted.
+fn listed_name(name: &str) -> bool {
+    !name.starts_with('.')
+        && Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
+        && Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
+}
+
 /// The path of an existing SQL file `name` in `dir`, with `dir` resolved
 /// (symlinks, `..`), so it matches the names of buffers opened from the tree.
 ///
 /// # Errors
 ///
-/// `name` is not a plain SQL file name, or there is no such file.
+/// `name` is not a SQL file name as listed in the tree, or there is no such file.
 pub fn existing(dir: &Path, name: &str) -> Result<PathBuf, String> {
-    if crate::files::sql_file_name(name).ok().as_deref() != Some(name) {
+    if !listed_name(name) {
         return Err(format!("{name} is not a SQL file name"));
     }
     let missing = || format!("{name} does not exist");
@@ -54,13 +66,16 @@ fn target(from: &Path, raw_name: &str) -> Result<PathBuf, String> {
 }
 
 /// Renames `name` in `dir` to `new_name` (normalized). Returns the old and the
-/// new path.
+/// new path, which are the same if the name did not change (nothing to do).
 ///
 /// # Errors
 ///
 /// Missing file, invalid or taken new name, or I/O errors.
 pub fn rename(dir: &Path, name: &str, new_name: &str) -> Result<(PathBuf, PathBuf), String> {
     let from = existing(dir, name)?;
+    if crate::files::sql_file_name(new_name)? == name {
+        return Ok((from.clone(), from));
+    }
     let to = target(&from, new_name)?;
     // Checked above; a file created in between would be replaced, as with `mv`.
     std::fs::rename(&from, &to).map_err(|e| format!("cannot rename {name}: {e}"))?;
@@ -131,7 +146,7 @@ mod tests {
             existing(&roundabout, "a.sql").unwrap(),
             canonical.join("a.sql")
         );
-        for bad in ["a", "../a.sql", "x/a.sql", ".a.sql", " a.sql", ""] {
+        for bad in ["a", "../a.sql", "x/a.sql", "a.sql/", ".a.sql", ".sql", ""] {
             assert!(
                 existing(&dir, bad).unwrap_err().contains("not a SQL file"),
                 "{bad}"
@@ -149,6 +164,14 @@ mod tests {
         );
         std::fs::create_dir(dir.join("d.sql")).unwrap();
         assert!(existing(&dir, "d.sql").unwrap_err().contains("not a file"));
+        // Listed names a new name could not have still work.
+        for odd in [" a.sql", "a\\b.sql"] {
+            std::fs::write(dir.join(odd), "").unwrap();
+            assert_eq!(existing(&dir, odd).unwrap(), canonical.join(odd));
+            let (_, to) = rename(&dir, odd, "plain").unwrap();
+            delete(&dir, "plain.sql").unwrap();
+            assert!(!to.exists());
+        }
     }
 
     #[test]
@@ -166,11 +189,12 @@ mod tests {
                 .unwrap_err()
                 .contains("other.sql already exists")
         );
-        assert!(
-            rename(&dir, "report.sql", "report.sql")
-                .unwrap_err()
-                .contains("already exists")
-        );
+        // The same name: nothing to do (the dialog starts with it).
+        for same in ["report.sql", " report "] {
+            let (from, to) = rename(&dir, "report.sql", same).unwrap();
+            assert_eq!(from, to);
+            assert!(to.exists());
+        }
         assert_eq!(
             std::fs::read_to_string(dir.join("other.sql")).unwrap(),
             "keep"

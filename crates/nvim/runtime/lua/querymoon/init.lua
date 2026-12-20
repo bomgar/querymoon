@@ -699,28 +699,34 @@ function M.file_renamed(old, new)
     return
   end
   local old_name = vim.api.nvim_buf_get_name(buf)
-  local clients = vim.lsp.get_clients({ bufnr = buf, name = "querymoon" })
-  -- Neovim's client keeps the URI it attached with: close the old document now.
-  for _, client in ipairs(clients) do
+  local attached = #vim.lsp.get_clients({ bufnr = buf, name = "querymoon" }) > 0
+  -- An unloaded buffer is loaded for the rename and unloaded again: renaming it
+  -- alone would leave it "not edited" (E13 on its next `:write`) too.
+  local unloaded = not vim.api.nvim_buf_is_loaded(buf)
+  if unloaded then
+    vim.fn.bufload(buf)
+  end
+  -- Neovim's client keeps the URI it attached with (loading attaches it too):
+  -- close the old document now; reading the file again attaches it anew.
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf, name = "querymoon" })) do
     vim.lsp.buf_detach_client(buf, client.id)
   end
-  if not vim.api.nvim_buf_is_loaded(buf) then
-    vim.api.nvim_buf_set_name(buf, new)
-  else
-    vim.api.nvim_buf_call(buf, function()
-      vim.cmd("keepalt file " .. vim.fn.fnameescape(new))
-      -- `:file` marks the buffer as not edited, so `:write` would refuse to
-      -- overwrite the (renamed) file: reading it again clears that.
-      if vim.bo[buf].modified then
-        local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-        local view = vim.fn.winsaveview()
-        vim.cmd("silent keepalt keepjumps edit!")
-        vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-        vim.fn.winrestview(view)
-      else
-        vim.cmd("silent keepalt keepjumps edit")
-      end
-    end)
+  vim.api.nvim_buf_call(buf, function()
+    vim.cmd("keepalt file " .. vim.fn.fnameescape(new))
+    -- `:file` marks the buffer as not edited, so `:write` would refuse to
+    -- overwrite the (renamed) file: reading it again clears that.
+    if vim.bo[buf].modified then
+      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      local view = vim.fn.winsaveview()
+      vim.cmd("silent keepalt keepjumps edit!")
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.fn.winrestview(view)
+    else
+      vim.cmd("silent keepalt keepjumps edit")
+    end
+  end)
+  if unloaded then
+    vim.cmd("bunload " .. buf)
   end
   -- `:file` keeps the old name as an unlisted, unloaded buffer.
   for _, other in ipairs(vim.api.nvim_list_bufs()) do
@@ -733,7 +739,7 @@ function M.file_renamed(old, new)
       pcall(vim.api.nvim_buf_delete, other, {})
     end
   end
-  if #clients > 0 then
+  if attached then
     start_client(buf)
   end
   if buf == vim.api.nvim_get_current_buf() then
