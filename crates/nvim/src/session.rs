@@ -297,6 +297,60 @@ pub async fn open_file(nvim: &Nvim, path: &std::path::Path) -> Result<(), String
         .map_err(|e| e.to_string())
 }
 
+/// Lua for [`file_renamed`] and [`file_deleted`]: like [`OPEN_LUA`], scheduled, so
+/// a prompt does not block the request; errors are reported inside Neovim.
+pub const FILE_CHANGE_LUA: &str = "local querymoon = require('querymoon') \
+     local args = { ... } \
+     vim.schedule(function() querymoon._file_change(unpack(args)) end)";
+
+async fn file_change(nvim: &Nvim, change: &str, paths: &[&std::path::Path]) -> Result<(), String> {
+    let mut args = vec![Value::from(change)];
+    args.extend(paths.iter().map(|p| Value::from(p.display().to_string())));
+    nvim.exec_lua(FILE_CHANGE_LUA, args)
+        .await
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// The buffer of a file renamed on disk takes the new name, keeping unsaved
+/// changes (see the plugin's `file_renamed`).
+///
+/// # Errors
+///
+/// The RPC call fails or the plugin is not loaded.
+pub async fn file_renamed(
+    nvim: &Nvim,
+    old: &std::path::Path,
+    new: &std::path::Path,
+) -> Result<(), String> {
+    file_change(nvim, "file_renamed", &[old, new]).await
+}
+
+/// The buffer of a file deleted on disk is wiped, unsaved changes included
+/// (see the plugin's `file_deleted`).
+///
+/// # Errors
+///
+/// The RPC call fails or the plugin is not loaded.
+pub async fn file_deleted(nvim: &Nvim, path: &std::path::Path) -> Result<(), String> {
+    file_change(nvim, "file_deleted", &[path]).await
+}
+
+/// Whether a file is open in Neovim with unsaved changes.
+///
+/// # Errors
+///
+/// The RPC call fails or the plugin is not loaded.
+pub async fn file_modified(nvim: &Nvim, path: &std::path::Path) -> Result<bool, String> {
+    nvim.exec_lua(
+        "return require('querymoon').file_modified(...)",
+        vec![Value::from(path.display().to_string())],
+    )
+    .await
+    .map(|v| v.as_bool() == Some(true))
+    .map_err(|e| e.to_string())
+}
+
 /// Shows a preview of edited result cells (see the plugin's `preview_edits`);
 /// scheduled, like [`OPEN_LUA`], so a pending prompt does not block the request.
 pub const PREVIEW_EDITS_LUA: &str = "local querymoon = require('querymoon') \

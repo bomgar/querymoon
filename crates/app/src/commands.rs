@@ -364,6 +364,79 @@ pub fn connection_new_sql_file(
         .map(|p| p.display().to_string())
 }
 
+/// Renames a SQL file of a connection; its buffer follows. Returns the new path.
+///
+/// # Errors
+///
+/// Missing connection or file, invalid or taken name, or I/O errors.
+#[tauri::command]
+pub async fn sql_file_rename(
+    connections: tauri::State<'_, Arc<Connections>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    id: String,
+    name: String,
+    new_name: String,
+) -> Result<String, String> {
+    let dir = connections.sql_dir(&id)?;
+    let (old, new) = crate::sql_files::rename(&dir, &name, &new_name)?;
+    if let Err(err) = editor.file_renamed(&old, &new).await {
+        tracing::warn!("the editor could not follow the rename of {name}: {err}");
+    }
+    Ok(new.display().to_string())
+}
+
+/// Copies a SQL file of a connection to a new file; returns its path.
+///
+/// # Errors
+///
+/// Missing connection or file, invalid or taken name, or I/O errors.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn sql_file_duplicate(
+    connections: tauri::State<'_, Arc<Connections>>,
+    id: String,
+    name: String,
+    new_name: String,
+) -> Result<String, String> {
+    let dir = connections.sql_dir(&id)?;
+    crate::sql_files::duplicate(&dir, &name, &new_name).map(|p| p.display().to_string())
+}
+
+/// Whether a SQL file of a connection is open with unsaved changes.
+///
+/// # Errors
+///
+/// Missing connection or file, or the editor's RPC error.
+#[tauri::command]
+pub async fn sql_file_modified(
+    connections: tauri::State<'_, Arc<Connections>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    id: String,
+    name: String,
+) -> Result<bool, String> {
+    let path = crate::sql_files::existing(&connections.sql_dir(&id)?, &name)?;
+    editor.file_modified(&path).await
+}
+
+/// Deletes a SQL file of a connection permanently; its buffer is wiped.
+///
+/// # Errors
+///
+/// Missing connection or file, or I/O errors.
+#[tauri::command]
+pub async fn sql_file_delete(
+    connections: tauri::State<'_, Arc<Connections>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    let path = crate::sql_files::delete(&connections.sql_dir(&id)?, &name)?;
+    if let Err(err) = editor.file_deleted(&path).await {
+        tracing::warn!("the editor could not close the deleted {name}: {err}");
+    }
+    Ok(())
+}
+
 /// Forwards a frontend log message (e.g. an uncaught error) to the backend log.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri deserializes into owned values.

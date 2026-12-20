@@ -62,7 +62,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   columns, target or condition; columns mark primary and foreign keys. Views
   have only Columns (PostgreSQL materialized views also Indexes). Changes on disk appear immediately.
 - Open SQL files from the tree; the tree follows the active buffer; new SQL files
-  per connection.
+  per connection; rename, duplicate and delete SQL files from the tree (an open
+  buffer follows a rename, keeping unsaved changes, and is closed on delete).
 - Search above the tree (`/`, Ctrl+F): fuzzy, finds connections and, in connected
   connections, SQL files, schemas, tables and views (also not yet loaded ones from
   the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).

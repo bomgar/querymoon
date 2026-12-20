@@ -10,7 +10,9 @@ import {
   connectionChildren,
   connectionDetails,
   deleteConnection,
+  deleteSqlFile,
   disconnectConnection,
+  duplicateSqlFile,
   type EditorStatus,
   endTransaction,
   fetchResultPage,
@@ -41,6 +43,7 @@ import {
   quitApp,
   type RevealTarget,
   refreshCatalog,
+  renameSqlFile,
   resizeEditor,
   restartEditor,
   resultEditability,
@@ -49,6 +52,7 @@ import {
   sendEditorInput,
   sendEditorMouse,
   setAutoCommit,
+  sqlFileModified,
   switchDatabase,
   type Theme,
   testConnection,
@@ -197,15 +201,28 @@ describe("backend", () => {
       if (cmd === "editor_active_buffer") {
         return { path: null, connectionId: null };
       }
-      return cmd === "connection_new_sql_file" ? "/w/x.sql" : undefined;
+      if (cmd === "sql_file_modified") {
+        return true;
+      }
+      return ["connection_new_sql_file", "sql_file_rename", "sql_file_duplicate"].includes(cmd)
+        ? "/w/x.sql"
+        : undefined;
     });
     await expect(getActiveBuffer()).resolves.toEqual({ path: null, connectionId: null });
     await openFile("/w/x.sql");
     await expect(newSqlFile("a", "x")).resolves.toBe("/w/x.sql");
+    await expect(renameSqlFile("a", "y.sql", "x")).resolves.toBe("/w/x.sql");
+    await expect(duplicateSqlFile("a", "y.sql", "x")).resolves.toBe("/w/x.sql");
+    await expect(sqlFileModified("a", "x.sql")).resolves.toBe(true);
+    await deleteSqlFile("a", "x.sql");
     expect(calls).toEqual([
       { cmd: "editor_active_buffer", payload: {} },
       { cmd: "editor_open_file", payload: { path: "/w/x.sql" } },
       { cmd: "connection_new_sql_file", payload: { id: "a", name: "x" } },
+      { cmd: "sql_file_rename", payload: { id: "a", name: "y.sql", newName: "x" } },
+      { cmd: "sql_file_duplicate", payload: { id: "a", name: "y.sql", newName: "x" } },
+      { cmd: "sql_file_modified", payload: { id: "a", name: "x.sql" } },
+      { cmd: "sql_file_delete", payload: { id: "a", name: "x.sql" } },
     ]);
   });
 

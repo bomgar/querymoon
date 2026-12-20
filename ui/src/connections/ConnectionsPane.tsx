@@ -2,9 +2,13 @@ import { useMemo, useState } from "react";
 import {
   type ActiveBuffer,
   deleteConnection,
+  deleteSqlFile,
+  duplicateSqlFile,
   newSqlFile,
   openFile,
+  renameSqlFile,
   setDefaultSchema,
+  sqlFileModified,
 } from "../backend";
 import { focusEditor } from "../editor/focus";
 import { describeError } from "../errorForwarding";
@@ -14,26 +18,40 @@ import { ConnectionTree } from "../tree/ConnectionTree";
 import { defaultTreeBackend, type TreeBackend, useConnectionTree } from "../tree/useConnectionTree";
 import { useTreeSearch } from "../tree/useTreeSearch";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { ConfirmDeleteSqlFile } from "./ConfirmDeleteSqlFile";
 import {
   type ConnectionBackend,
   ConnectionDialog,
   defaultConnectionBackend,
 } from "./ConnectionDialog";
 import { NewSqlFileDialog } from "./NewSqlFileDialog";
+import { SqlFileNameDialog, stem } from "./SqlFileNameDialog";
 
 type Dialog =
   | { kind: "create" }
   | { kind: "edit"; id: string }
   | { kind: "delete"; id: string }
   | { kind: "newFile"; id: string }
+  | { kind: "renameFile" | "duplicateFile" | "deleteFile"; id: string; name: string }
   | null;
 
 export type FileBackend = {
   open: (path: string) => Promise<void>;
   create: (id: string, name: string) => Promise<string>;
+  rename: (id: string, name: string, newName: string) => Promise<string>;
+  duplicate: (id: string, name: string, newName: string) => Promise<string>;
+  isModified: (id: string, name: string) => Promise<boolean>;
+  remove: (id: string, name: string) => Promise<void>;
 };
 
-const defaultFileBackend: FileBackend = { open: openFile, create: newSqlFile };
+const defaultFileBackend: FileBackend = {
+  open: openFile,
+  create: newSqlFile,
+  rename: renameSqlFile,
+  duplicate: duplicateSqlFile,
+  isModified: sqlFileModified,
+  remove: deleteSqlFile,
+};
 
 /** Why a save or delete did not happen: the open transaction was kept. */
 export const NOT_DONE = "Not done: the open transaction was kept (commit or roll it back first)";
@@ -141,6 +159,9 @@ export function ConnectionsPane({
           onDelete: (id) => setDialog({ kind: "delete", id }),
           onOpenFile: open,
           onNewFile: (id) => setDialog({ kind: "newFile", id }),
+          onRenameFile: (id, name) => setDialog({ kind: "renameFile", id, name }),
+          onDuplicateFile: (id, name) => setDialog({ kind: "duplicateFile", id, name }),
+          onDeleteFile: (id, name) => setDialog({ kind: "deleteFile", id, name }),
           onSetDefaultSchema: (id, schema) => {
             setError(null);
             changeDefaultSchema(id, schema).then(
@@ -176,6 +197,41 @@ export function ConnectionsPane({
             done();
             open(path);
           }}
+        />
+      )}
+      {dialog?.kind === "renameFile" && (
+        <SqlFileNameDialog
+          title={`Rename ${dialog.name}`}
+          hint="An open buffer takes the new name and keeps unsaved changes."
+          initial={dialog.name}
+          action="Rename"
+          submit={(name) => fileBackend.rename(dialog.id, dialog.name, name)}
+          onClose={close}
+          onDone={done}
+        />
+      )}
+      {dialog?.kind === "duplicateFile" && (
+        <SqlFileNameDialog
+          title={`Duplicate ${dialog.name}`}
+          hint="Copies the saved file and opens the copy in the editor."
+          initial={`${stem(dialog.name)}-copy.sql`}
+          action="Duplicate"
+          submit={(name) => fileBackend.duplicate(dialog.id, dialog.name, name)}
+          onClose={close}
+          onDone={(path) => {
+            done();
+            open(path);
+          }}
+        />
+      )}
+      {dialog?.kind === "deleteFile" && (
+        <ConfirmDeleteSqlFile
+          connectionId={dialog.id}
+          name={dialog.name}
+          isModified={fileBackend.isModified}
+          remove={fileBackend.remove}
+          onClose={close}
+          onDeleted={done}
         />
       )}
     </Pane>

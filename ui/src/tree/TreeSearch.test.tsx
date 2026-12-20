@@ -21,6 +21,9 @@ function Harness({ backend }: { backend: TreeBackend }) {
         onOpenFile: vi.fn(),
         onSetDefaultSchema: vi.fn(),
         onNewFile: vi.fn(),
+        onRenameFile: vi.fn(),
+        onDuplicateFile: vi.fn(),
+        onDeleteFile: vi.fn(),
       }}
     />
   );

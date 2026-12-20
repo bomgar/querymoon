@@ -103,6 +103,7 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
   src/editing.rs    # editing result cells: editable or why not, UPDATEs from edited values
   src/runtime_dir.rs # private per-process dir: LSP socket + Lua runtime (stale ones cleaned)
   src/files.rs      # validation of files the frontend opens or creates
+  src/sql_files.rs  # rename, duplicate, delete SQL files in a connection's sql/ (buffers follow)
   src/theme.rs      # theme tokens from Neovim highlight groups + [theme] overrides
   src/export.rs     # export to a file: re-run on a separate session, stream pages
   src/result_settings.rs # copy format/header: [results] defaults + state.toml

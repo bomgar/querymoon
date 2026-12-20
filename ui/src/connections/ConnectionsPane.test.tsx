@@ -5,7 +5,26 @@ import { TransactionGuardProvider } from "../session/TransactionGuard";
 import { fakeConnectionBackend, pgDetails } from "../test/connectionBackend";
 import { fakeSessionBackend, sessionState } from "../test/sessionBackend";
 import { fakeTreeBackend, summary } from "../test/treeBackend";
-import { ConnectionsPane, NOT_DONE } from "./ConnectionsPane";
+import { ConnectionsPane, type FileBackend, NOT_DONE } from "./ConnectionsPane";
+
+function fileBackend(overrides: Partial<FileBackend> = {}): FileBackend {
+  return {
+    open: vi.fn().mockResolvedValue(undefined),
+    create: vi.fn(),
+    rename: vi.fn(),
+    duplicate: vi.fn(),
+    isModified: vi.fn().mockResolvedValue(false),
+    remove: vi.fn(),
+    ...overrides,
+  };
+}
+
+/** Opens the context menu of `report.sql` in connection `local`'s SQL files. */
+async function fileMenu() {
+  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /SQL files/ }));
+  fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /report\.sql/ }));
+}
 
 describe("ConnectionsPane", () => {
   it("opens the create dialog from the header and closes it after saving", async () => {
@@ -142,7 +161,7 @@ describe("ConnectionsPane", () => {
       <ConnectionsPane
         treeBackend={fakeTreeBackend([summary("local")]).backend}
         connectionBackend={fakeConnectionBackend().backend}
-        fileBackend={{ open, create: vi.fn() }}
+        fileBackend={fileBackend({ open })}
       />,
     );
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
@@ -164,7 +183,7 @@ describe("ConnectionsPane", () => {
       <ConnectionsPane
         treeBackend={fakeTreeBackend([summary("local")]).backend}
         connectionBackend={fakeConnectionBackend().backend}
-        fileBackend={{ open, create }}
+        fileBackend={fileBackend({ open, create })}
       />,
     );
     fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /local/ }));
@@ -173,6 +192,100 @@ describe("ConnectionsPane", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith("/w/connections/local/sql/new.sql"));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("renames a SQL file in a dialog with the name prefilled", async () => {
+    const rename = vi
+      .fn()
+      .mockRejectedValueOnce("other.sql already exists")
+      .mockResolvedValueOnce("/w/connections/local/sql/renamed.sql");
+    const files = fileBackend({ rename });
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={files}
+      />,
+    );
+    await fileMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    expect(screen.getByRole("dialog", { name: "Rename report.sql" })).toBeInTheDocument();
+    const input = screen.getByLabelText(/File name/) as HTMLInputElement;
+    expect(input).toHaveValue("report.sql");
+    // The stem is selected, ready to be typed over.
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, "report".length]);
+    fireEvent.change(input, { target: { value: "other" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+    fireEvent.change(input, { target: { value: "renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(rename).toHaveBeenLastCalledWith("local", "report.sql", "renamed");
+    expect(files.open).not.toHaveBeenCalled();
+  });
+
+  it("duplicates a SQL file and opens the copy", async () => {
+    const duplicate = vi.fn().mockResolvedValue("/w/connections/local/sql/report-copy.sql");
+    const files = fileBackend({ duplicate });
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={files}
+      />,
+    );
+    await fileMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate…" }));
+    expect(screen.getByLabelText(/File name/)).toHaveValue("report-copy.sql");
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() =>
+      expect(files.open).toHaveBeenCalledWith("/w/connections/local/sql/report-copy.sql"),
+    );
+    expect(duplicate).toHaveBeenCalledWith("local", "report.sql", "report-copy.sql");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("deletes a SQL file after asking, warning about unsaved changes", async () => {
+    const remove = vi.fn().mockRejectedValueOnce("cannot delete").mockResolvedValueOnce(undefined);
+    const isModified = vi.fn().mockResolvedValue(true);
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={fileBackend({ remove, isModified })}
+      />,
+    );
+    await fileMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete report.sql?" });
+    expect(dialog).toHaveTextContent("connections/local/sql/report.sql permanently");
+    expect(await screen.findByText(/has unsaved changes/)).toBeInTheDocument();
+    expect(isModified).toHaveBeenCalledWith("local", "report.sql");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot delete");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(remove).toHaveBeenCalledWith("local", "report.sql");
+  });
+
+  it("asks without a warning when the file is unmodified or the editor cannot tell", async () => {
+    const isModified = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce("not running");
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={fileBackend({ isModified })}
+      />,
+    );
+    await fileMenu();
+    for (let i = 0; i < 2; i++) {
+      fireEvent.contextMenu(screen.getByRole("treeitem", { name: /report\.sql/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+      await waitFor(() => expect(isModified).toHaveBeenCalledTimes(i + 1));
+      expect(screen.queryByText(/unsaved changes/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
   });
 
   it("settles an open transaction before switching the database and shows failures", async () => {

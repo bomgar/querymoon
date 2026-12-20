@@ -113,6 +113,15 @@ it watches the whole working directory and filters to `connections/`, so it
 survives that directory being deleted and recreated (e.g. by `git checkout`) and
 works when it does not exist yet.
 
+SQL files are renamed, duplicated and deleted from the tree by name within a
+connection's `sql/` (`sql_files.rs`; new names are normalized like new files and
+never replace an existing one). The app changes the file on disk, then the
+plugin makes the buffer follow (`file_renamed` / `file_deleted`, scheduled like
+opening a file): a renamed buffer is renamed with `:file` and re-read, keeping
+unsaved changes, and its querymoon client is detached and attached again, since
+Neovim's LSP client keeps the URI it attached with; a deleted file's buffer is
+wiped. The language server sees close and open (ADR 0034).
+
 A connection session has **two database connections**: a *metadata* connection
 (tree, live checks, catalog) and an *execution* connection (runs). Metadata work
 never waits behind a running query or an open result. Exports use a third,
