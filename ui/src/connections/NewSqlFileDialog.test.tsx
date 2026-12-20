@@ -17,6 +17,9 @@ describe("NewSqlFileDialog", () => {
     expect(screen.getByRole("dialog", { name: "New SQL file in local" })).toBeInTheDocument();
     const input = screen.getByLabelText(/File name/);
     expect(input).toHaveFocus();
+    // Empty and without a placeholder: a sample name read like a prefilled value (#166).
+    expect(input).toHaveValue("");
+    expect(input).not.toHaveAttribute("placeholder");
     fireEvent.change(input, { target: { value: "report" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() =>

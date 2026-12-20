@@ -36,12 +36,7 @@ export function NewSqlFileDialog({
       <form className="form" onSubmit={submit} noValidate>
         <label className="form-field">
           <span className="form-label">File name (.sql is added)</span>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="report"
-            spellCheck={false}
-          />
+          <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
         </label>
         <p className="form-hint">
           Created in connections/{connectionId}/sql/ and opened in the editor.
