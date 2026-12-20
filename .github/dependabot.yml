@@ -10,6 +10,8 @@ multi-ecosystem-groups:
   tauri:
     schedule:
       interval: monthly
+    commit-message:
+      prefix: Deps
 
 updates:
   # Actions are pinned to commit SHAs (with a `# vX.Y.Z` comment); Dependabot
@@ -33,8 +35,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    commit-message:
-      prefix: Deps
+    # commit-message is group-only for entries in a multi-ecosystem group.
     multi-ecosystem-group: tauri
     patterns: ["tauri*"]
     groups:
@@ -55,8 +56,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    commit-message:
-      prefix: Deps
+    # commit-message is group-only for entries in a multi-ecosystem group.
     multi-ecosystem-group: tauri
     patterns: ["@tauri-apps/*"]
     groups:
