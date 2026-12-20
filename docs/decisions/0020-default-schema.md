@@ -41,5 +41,7 @@ set again once the transaction ends (detecting this would mean overriding the
 user's own `SET`s).
 
 2026-12-20 (#125): with an open session the server applies the new default first;
-only once it accepted it is `connection.toml` written, so a rejected default is
-not saved (if the write fails, the session goes back to the saved default).
+only once it accepted it is `connection.toml` written, so a default the open
+session cannot apply (rejected, or its connection lost) is not saved; without an
+open session it is saved unchecked. If the write fails, the session goes back to
+the saved default. Concurrent changes are serialised.

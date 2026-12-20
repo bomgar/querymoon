@@ -227,6 +227,25 @@ fn set_configured_schema(config: &mut ConnectionConfig, schema: Option<String>) 
     }
 }
 
+/// Keeps the cached config of `id` in step with a saved default schema, if it
+/// still belongs to `session` (the one that applied it). A session opened
+/// meanwhile kept the old config, so reconciling replaces it. Returns whether
+/// the cache changed.
+fn cache_default_schema(
+    entries: &mut HashMap<ConnectionId, Open>,
+    id: &ConnectionId,
+    session: &Arc<Session>,
+    schema: Option<String>,
+) -> bool {
+    match entries.get_mut(id) {
+        Some(entry) if Arc::ptr_eq(&entry.session, session) => {
+            set_configured_schema(&mut entry.config, schema);
+            true
+        }
+        _ => false,
+    }
+}
+
 struct Open {
     /// The config as in `connection.toml` (without a switched database).
     config: ConnectionConfig,
@@ -304,6 +323,9 @@ pub struct Connections {
     passwords: Passwords,
     closed: std::sync::Mutex<Vec<ClosedListener>>,
     switched: std::sync::Mutex<HashMap<ConnectionId, SwitchedDatabase>>,
+    /// Serialises [`Connections::set_default_schema`], so the server step and
+    /// the save of concurrent calls happen in the same order.
+    setting_default: tokio::sync::Mutex<()>,
 }
 
 impl Connections {
@@ -320,6 +342,7 @@ impl Connections {
             passwords: Passwords::default(),
             closed: std::sync::Mutex::default(),
             switched: std::sync::Mutex::default(),
+            setting_default: tokio::sync::Mutex::default(),
         }
     }
 
@@ -795,7 +818,9 @@ impl Connections {
     /// Sets (or clears) a connection's default schema (MySQL: its default
     /// database): applied to an open session first, and only saved in its
     /// `connection.toml` once the server accepted it, so a rejected setting
-    /// leaves file, cache and session as they were.
+    /// leaves file, cache and session as they were. With an open session the
+    /// change also fails when that session cannot apply it (e.g. its
+    /// connection was lost); without one it is only saved.
     ///
     /// # Errors
     ///
@@ -811,6 +836,7 @@ impl Connections {
         if matches!(config.engine, Engine::Sqlite(_)) {
             return Err("SQLite connections have no default schema".into());
         }
+        let _serialised = self.setting_default.lock().await;
         let open = self
             .open
             .lock()
@@ -834,13 +860,8 @@ impl Connections {
             }
             return Err(store_err(err));
         }
-        if let Some((session, _)) = &open
-            && let Some(entry) = entries.get_mut(&id)
-            && Arc::ptr_eq(&entry.session, session)
-        {
-            // Keep the cached config in step with the file. A session opened
-            // meanwhile kept the old config, so reconciling replaces it.
-            set_configured_schema(&mut entry.config, schema);
+        if let Some((session, _)) = &open {
+            cache_default_schema(&mut entries, &id, session, schema);
         }
         Ok(())
     }
@@ -2023,6 +2044,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_saved_default_schema_is_cached_only_for_the_session_that_applied_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        rusqlite::Connection::open(&path).unwrap();
+        let sqlite = ConnectTarget::Sqlite { path };
+        let applied = Arc::new(Session::connect(&sqlite).await.unwrap());
+        let replacement = Arc::new(Session::connect(&sqlite).await.unwrap());
+        let id = ConnectionId::new("pg").unwrap();
+        let mut entries = HashMap::from([(
+            id.clone(),
+            Open {
+                config: postgres(PasswordSource::None),
+                session: Arc::clone(&replacement),
+            },
+        )]);
+        // Replaced meanwhile: the new session keeps its config.
+        assert!(!cache_default_schema(
+            &mut entries,
+            &id,
+            &applied,
+            Some("shop".into())
+        ));
+        assert_eq!(configured_schema(&entries[&id].config), None);
+        assert!(cache_default_schema(
+            &mut entries,
+            &id,
+            &replacement,
+            Some("shop".into())
+        ));
+        assert_eq!(
+            configured_schema(&entries[&id].config).as_deref(),
+            Some("shop")
+        );
+        // Closed meanwhile: nothing to keep in step.
+        let other = ConnectionId::new("gone").unwrap();
+        assert!(!cache_default_schema(&mut entries, &other, &applied, None));
+    }
+
+    #[tokio::test]
     async fn reconcile_drops_sessions_with_changed_configs() {
         let f = fixture();
         add_sqlite(&f, "local");
@@ -2776,6 +2836,22 @@ mod tests {
             panic!()
         };
         assert_eq!(my.database.as_deref(), Some(database.as_str()));
+        assert!(!f.connections.reconcile().await);
+        assert!(session.execute("select id from t", 1).await.is_ok());
+        // Accepted by the server but not saved: the session goes back.
+        let file = f.connections.store().dir(&id).join("connection.toml");
+        let writable = std::fs::metadata(&file).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&file, read_only).unwrap();
+        let err = f
+            .connections
+            .set_default_schema("my", Some("mysql".into()))
+            .await
+            .unwrap_err();
+        std::fs::set_permissions(&file, writable).unwrap();
+        assert!(err.contains("connection.toml"), "{err}");
+        assert_eq!(f.connections.default_schema(&id), Some(database.clone()));
         assert!(!f.connections.reconcile().await);
         assert!(session.execute("select id from t", 1).await.is_ok());
         assert_eq!(kept(&f, &id, &config), Some(right.clone()));
