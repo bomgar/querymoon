@@ -845,8 +845,10 @@ impl Execution {
     }
 
     /// Cancels the run on a connection. A run still connecting stops before its
-    /// first statement. The cancel is repeated in the background until the run
-    /// has stopped, so it also catches a statement that was just starting.
+    /// first statement; a password prompt it waits for stays open (others may
+    /// share it), and once answered the run ends without sending anything. The
+    /// cancel is repeated in the background until the run has stopped, so it
+    /// also catches a statement that was just starting.
     pub async fn cancel_connection(&self, connection: &ConnectionId) {
         let flag = lock(&self.running).get(connection).map(|r| {
             r.cancelled.store(true, Ordering::SeqCst);

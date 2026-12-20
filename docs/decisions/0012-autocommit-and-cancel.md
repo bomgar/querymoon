@@ -26,3 +26,10 @@ stay held by an open result; rows beyond 10 000 are dropped and counted (ADR 001
 
 2026-12-18 (#16): auto-commit can be switched off per session, the transaction
 state shows above the editor, and Commit/Rollback are offered (ADR 0027).
+
+2026-12-20 (#123): a connection counts as busy from before its session connects
+(also while a password prompt is open), so a second run, a fetch or a commit is
+refused rather than queued. A cancel during the connect stops the run before its
+first statement. A pending password prompt stays open: other waiters (the tree)
+may share it and the user may still want to connect; once it is answered, the
+cancelled run ends without sending anything.
