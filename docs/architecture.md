@@ -56,8 +56,9 @@ result panel").
    it waits at a prompt (e.g. "-- More --" from a config that prints a lot).
    `await_past_prompts` polls `nvim_get_mode` (answered even then): at a prompt the
    status becomes `prompt` and the frontend shows the grid so the user answers it;
-   otherwise a request unanswered for 5 s is logged and the editor becomes ready
-   without it (#126).
+   otherwise after 5 s without an answer the editor becomes ready anyway (logged);
+   the plugin attach still runs to completion in a task of its own once Neovim
+   answers (#126).
 
 ## Closing
 

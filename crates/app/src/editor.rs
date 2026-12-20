@@ -224,38 +224,61 @@ pub async fn spawn(input: &LaunchInput, handler: RedrawHandler) -> Result<Spawne
 ///
 /// While Neovim waits at a prompt (e.g. "-- More --" because the config printed
 /// more than fits) `on_prompt` is called, so the editor can be shown and the user
-/// can answer it; that time does not count against [`STARTUP_TIMEOUT`] (#126).
+/// can answer it; that time does not count against `timeout` (#126).
+///
+/// `timeout` ([`STARTUP_TIMEOUT`] in the app) only decides how long startup waits
+/// for Neovim before the editor is ready: the plugin attach is still sent and
+/// completed by a task of its own once a busy Neovim answers.
 pub async fn finish_startup(
     nvim: &querymoon_nvim::session::Nvim,
     version: String,
     nvim_path: String,
     input: &LaunchInput,
+    timeout: std::time::Duration,
     mut on_prompt: impl FnMut(),
 ) -> EditorStatus {
     let info = querymoon_nvim::session::info(nvim);
     let display = |p: &std::path::Path| paths::display_path(p, &input.home);
-    let (cwd, querymoon_flag) =
-        match await_past_prompts(nvim, info, STARTUP_TIMEOUT, &mut on_prompt).await {
-            Ok(Ok(info)) => (info.cwd, Some(info.querymoon_flag)),
-            Ok(Err(err)) | Err(err) => {
-                tracing::warn!("nvim started but did not report its state: {err}");
-                (input.working_dir.clone(), None)
-            }
-        };
+    let (cwd, querymoon_flag) = match await_past_prompts(nvim, info, timeout, &mut on_prompt).await
+    {
+        Ok(Ok(info)) => (info.cwd, Some(info.querymoon_flag)),
+        Ok(Err(err)) | Err(err) => {
+            tracing::warn!("nvim started but did not report its state: {err}");
+            (input.working_dir.clone(), None)
+        }
+    };
     if let Some(plugin) = &input.plugin {
-        let attach = querymoon_nvim::session::attach_plugin(
-            nvim,
-            &plugin.socket,
-            &input.working_dir,
-            &plugin.keymaps,
-            plugin.icon_fonts.nerd_font().await,
+        let nerd_font = plugin.icon_fonts.nerd_font().await;
+        let (task_nvim, socket, working_dir, keymaps) = (
+            nvim.clone(),
+            plugin.socket.clone(),
+            input.working_dir.clone(),
+            plugin.keymaps.clone(),
         );
-        if let Err(err) = await_past_prompts(nvim, attach, STARTUP_TIMEOUT, &mut on_prompt)
+        // A task of its own: not given up with the wait below. A replaced
+        // session's Neovim is killed, so its attach just fails.
+        let attach = tokio::spawn(async move {
+            let attached = querymoon_nvim::session::attach_plugin(
+                &task_nvim,
+                &socket,
+                &working_dir,
+                &keymaps,
+                nerd_font,
+            )
+            .await;
+            if let Err(err) = attached {
+                // The editor still works; only SQL language features are missing.
+                tracing::warn!("{err}");
+            }
+        });
+        if await_past_prompts(nvim, attach, timeout, &mut on_prompt)
             .await
-            .and_then(|attached| attached)
+            .is_err()
         {
-            // The editor still works; only SQL language features are missing.
-            tracing::warn!("{err}");
+            tracing::warn!(
+                "the querymoon plugin is still attaching after {timeout:?}; \
+                 SQL features follow once Neovim answers"
+            );
         }
     }
     EditorStatus::Ready {
@@ -619,11 +642,18 @@ impl Editor {
         });
 
         let weak = Arc::downgrade(self);
-        let status = finish_startup(&nvim, spawned.version, spawned.nvim_path, &input, || {
-            if let Some(editor) = weak.upgrade() {
-                editor.on_startup_prompt(generation);
-            }
-        })
+        let status = finish_startup(
+            &nvim,
+            spawned.version,
+            spawned.nvim_path,
+            &input,
+            STARTUP_TIMEOUT,
+            || {
+                if let Some(editor) = weak.upgrade() {
+                    editor.on_startup_prompt(generation);
+                }
+            },
+        )
         .await;
         // Under the session lock, so an exit cannot be reported in between: a
         // session that ended or was replaced meanwhile is not ready.
@@ -637,17 +667,22 @@ impl Editor {
     }
 
     /// Neovim waits at a prompt while starting: show the editor (once).
+    ///
+    /// Checked, set and published under the status lock: an exit reported at the
+    /// same time sets and publishes its status after this one, so `Prompt` can
+    /// never replace `Exited` (which would refuse every restart).
     fn on_startup_prompt(&self, generation: u64) {
+        let mut status = lock(&self.status);
+        if self.generation.load(Ordering::SeqCst) != generation || *status != EditorStatus::Starting
         {
-            let status = lock(&self.status);
-            if self.generation.load(Ordering::SeqCst) != generation
-                || *status != EditorStatus::Starting
-            {
-                return;
-            }
+            return;
         }
         tracing::info!("neovim waits at a prompt while starting");
-        self.publish(EditorStatus::Prompt);
+        *status = EditorStatus::Prompt;
+        let publisher = lock(&self.publisher).clone();
+        if let Some(publish) = publisher {
+            publish(&status);
+        }
     }
 
     async fn on_exit(&self, generation: u64, info: &querymoon_nvim::session::ExitInfo) {
@@ -809,12 +844,27 @@ mod tests {
 
     /// Spawns and finishes startup in one go, as [`Editor::start`] does.
     async fn launch(input: LaunchInput, handler: RedrawHandler) -> (EditorStatus, Option<Session>) {
+        launch_with(input, handler, STARTUP_TIMEOUT).await
+    }
+
+    async fn launch_with(
+        input: LaunchInput,
+        handler: RedrawHandler,
+        timeout: std::time::Duration,
+    ) -> (EditorStatus, Option<Session>) {
         match spawn(&input, handler).await {
             Err(message) => (EditorStatus::Failed { message }, None),
             Ok(spawned) => {
                 let nvim = spawned.session.nvim.clone();
-                let status =
-                    finish_startup(&nvim, spawned.version, spawned.nvim_path, &input, || {}).await;
+                let status = finish_startup(
+                    &nvim,
+                    spawned.version,
+                    spawned.nvim_path,
+                    &input,
+                    timeout,
+                    || {},
+                )
+                .await;
                 (status, Some(spawned.session))
             }
         }
@@ -1310,6 +1360,87 @@ mod tests {
             "reported once: {seen:?}"
         );
         editor.set_session(None).await;
+    }
+
+    #[tokio::test]
+    async fn a_busy_config_still_gets_the_plugin_after_startup_gave_up_waiting() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("config/nvim");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Busy without a prompt for longer than both startup waits.
+        std::fs::write(dir.join("init.lua"), "vim.uv.sleep(1500)").unwrap();
+        let runtime = home.path().join("runtime");
+        querymoon_nvim::runtime::write(&runtime).unwrap();
+        let mut launch_input = input(home.path(), home.path());
+        launch_input.plugin = Some(PluginSetup {
+            runtime,
+            socket: home.path().join("lsp.sock"),
+            keymaps: Vec::new(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
+        });
+        let timeout = std::time::Duration::from_millis(200);
+        let (status, session) = launch_with(launch_input, quiet(), timeout).await;
+        let mut session = session.unwrap();
+        // Ready without waiting for Neovim: its state is unknown.
+        assert!(
+            matches!(
+                status,
+                EditorStatus::Ready {
+                    querymoon_flag: None,
+                    ..
+                }
+            ),
+            "{status:?}"
+        );
+        // The attach still completes once Neovim answers: the plugin's
+        // autocommands exist.
+        let attached = "local ok, cmds = pcall(vim.api.nvim_get_autocmds, { group = 'querymoon' }) \
+                        return ok and #cmds > 0";
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while session
+            .nvim
+            .exec_lua(attached, vec![])
+            .await
+            .unwrap()
+            .as_bool()
+            != Some(true)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "plugin never attached"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        session.kill().await;
+    }
+
+    #[test]
+    fn a_startup_prompt_never_replaces_another_status() {
+        let editor = Editor::default();
+        let statuses: Statuses = Arc::default();
+        let record = Arc::clone(&statuses);
+        editor.configure(
+            input(Path::new("/w"), Path::new("/h")),
+            Arc::new(move |s| record.lock().unwrap().push(s.clone())),
+        );
+        editor.generation.store(2, Ordering::SeqCst);
+        let exited = EditorStatus::Exited {
+            message: "Neovim was killed by signal 9.".into(),
+            crashed: true,
+        };
+        editor.set_status(exited.clone());
+        editor.on_startup_prompt(2);
+        assert_eq!(editor.status(), exited);
+        // Nor does a replaced start's prompt count.
+        editor.set_status(EditorStatus::Starting);
+        editor.on_startup_prompt(1);
+        assert_eq!(editor.status(), EditorStatus::Starting);
+        assert!(statuses.lock().unwrap().is_empty());
+
+        editor.on_startup_prompt(2);
+        editor.on_startup_prompt(2);
+        assert_eq!(editor.status(), EditorStatus::Prompt);
+        assert_eq!(*statuses.lock().unwrap(), [EditorStatus::Prompt]);
     }
 
     #[tokio::test]
