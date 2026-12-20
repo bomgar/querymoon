@@ -61,6 +61,35 @@ export function changedValue(edit: EditState, row: number, column: number): Cell
   return edit.changes[row]?.[column];
 }
 
+/** A loaded row as the grid shows it: edited cells with their new values. */
+export function editedRow(row: Cell[], changes: Record<number, Cell> | undefined): Cell[] {
+  if (changes === undefined) {
+    return row;
+  }
+  const shown = row.slice();
+  for (const [column, value] of Object.entries(changes)) {
+    shown[Number(column)] = value;
+  }
+  return shown;
+}
+
+/** The loaded rows as the grid shows them (for copying): edited cells with their new values. */
+export function editedRows(rows: Cell[][], changes: EditState["changes"]): Cell[][] {
+  const edited = Object.keys(changes);
+  if (edited.length === 0) {
+    return rows;
+  }
+  const shown = rows.slice();
+  for (const key of edited) {
+    const index = Number(key);
+    const row = shown[index];
+    if (row !== undefined) {
+      shown[index] = editedRow(row, changes[index]);
+    }
+  }
+  return shown;
+}
+
 /** Why a cell cannot be edited now, or `null` if it can. */
 export function editBlocker(statement: StatementState, row: number, column: number): string | null {
   const { editability, previewing } = statement.edit;

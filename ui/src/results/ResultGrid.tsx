@@ -16,7 +16,7 @@ import {
   shouldFetchMore,
   visibleRange,
 } from "./grid";
-import type { SortOrder } from "./model";
+import { editedRows, type SortOrder } from "./model";
 import {
   type CopyPayload,
   copyPayload,
@@ -272,7 +272,12 @@ export function ResultGrid({
       }
     }
     if (e.key === "y" || ((e.ctrlKey || e.metaKey) && e.key === "c")) {
-      const payload = copyPayload(selection, columns, rows, shown);
+      const payload = copyPayload(
+        selection,
+        columns,
+        editedRows(rows, editing?.changes ?? {}),
+        shown,
+      );
       if (payload) {
         e.preventDefault();
         onCopy?.(payload);
