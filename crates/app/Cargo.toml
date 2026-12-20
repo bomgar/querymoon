@@ -15,6 +15,7 @@ crate-type = ["lib", "staticlib", "cdylib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 fontdb = "0.24.0"
 querymoon-db = { path = "../db" }
 querymoon-lsp = { path = "../lsp" }
@@ -23,7 +24,6 @@ notify-debouncer-full = "0.8.0"
 rustix = { version = "1.1.6", features = ["process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 tauri = { version = "2", features = [] }
-arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 tauri-plugin-clipboard-manager = "2.5.0"
 tauri-plugin-dialog = "2.9.0"
 tempfile = "3.27.0"

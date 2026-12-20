@@ -1,5 +1,6 @@
 //! The embedded Neovim editor: launching it and tracking its status for the UI.
 
+use crate::clipboard::PasteSource;
 use crate::paths;
 use querymoon_nvim::discovery::{self, SearchContext};
 use querymoon_nvim::grid::{Frame, Grid};
@@ -299,12 +300,21 @@ pub enum InputOp {
     /// Keys in Neovim notation.
     Keys(String),
     /// Pasted text (`nvim_paste`, like a terminal's bracketed paste).
-    Paste(String),
+    Paste(Pasted),
     Mouse(MouseInput),
     Resize {
         width: u16,
         height: u16,
     },
+}
+
+/// What a paste inserts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pasted {
+    Text(String),
+    /// Read when the paste's turn in the queue comes, so keys typed right after
+    /// the paste shortcut cannot overtake it while the clipboard is read.
+    From(PasteSource),
 }
 
 /// Applies the queued writes one after another, each finished before the next
@@ -329,9 +339,22 @@ pub async fn drain_input<F, Fut>(
 async fn apply_input(nvim: &querymoon_nvim::session::Nvim, op: InputOp) -> Result<(), String> {
     match op {
         InputOp::Keys(keys) => nvim.input(&keys).await.map(drop),
-        // `false` means Neovim did not take the paste (e.g. at a prompt): nothing
-        // more to do, as a terminal would just drop it too.
-        InputOp::Paste(text) => nvim.paste(&text, true, -1).await.map(drop),
+        InputOp::Paste(pasted) => {
+            let text = match pasted {
+                Pasted::Text(text) => text,
+                Pasted::From(source) => {
+                    tauri::async_runtime::spawn_blocking(move || crate::clipboard::read(source))
+                        .await
+                        .map_err(|e| e.to_string())??
+                }
+            };
+            if text.is_empty() {
+                return Ok(());
+            }
+            // `false` means Neovim did not take the paste (e.g. at a prompt):
+            // nothing more to do, as a terminal would just drop it too.
+            nvim.paste(&text, true, -1).await.map(drop)
+        }
         InputOp::Mouse(event) => {
             nvim.input_mouse(
                 &event.button,
@@ -794,17 +817,18 @@ impl Editor {
         self.enqueue(InputOp::Keys(keys.to_owned()))
     }
 
-    /// Queues pasted text for Neovim, in order with typed keys. Empty text is
-    /// ignored.
+    /// Queues a paste for Neovim, in order with typed keys. Empty text is
+    /// ignored; a clipboard is read when the paste's turn comes (failures are
+    /// logged, like other undeliverable input).
     ///
     /// # Errors
     ///
     /// [`NOT_RUNNING`] without a session.
-    pub fn paste(&self, text: &str) -> Result<(), String> {
-        if text.is_empty() {
+    pub fn paste(&self, pasted: Pasted) -> Result<(), String> {
+        if pasted == Pasted::Text(String::new()) {
             return Ok(());
         }
-        self.enqueue(InputOp::Paste(text.to_owned()))
+        self.enqueue(InputOp::Paste(pasted))
     }
 
     /// Queues a grid resize (in cells).
@@ -980,9 +1004,16 @@ mod tests {
         let editor = Editor::default();
         assert_eq!(editor.input("i"), Err(NOT_RUNNING.to_owned()));
         assert_eq!(editor.resize(80, 24), Err(NOT_RUNNING.to_owned()));
-        assert_eq!(editor.paste("x"), Err(NOT_RUNNING.to_owned()));
+        assert_eq!(
+            editor.paste(Pasted::Text("x".into())),
+            Err(NOT_RUNNING.to_owned())
+        );
+        assert_eq!(
+            editor.paste(Pasted::From(PasteSource::Clipboard)),
+            Err(NOT_RUNNING.to_owned())
+        );
         // Nothing to paste: nothing to send, so no error either.
-        assert_eq!(editor.paste(""), Ok(()));
+        assert_eq!(editor.paste(Pasted::Text(String::new())), Ok(()));
         assert_eq!(
             editor.mouse(&mouse("left", "press", "")),
             Err(NOT_RUNNING.to_owned())
@@ -1121,7 +1152,9 @@ mod tests {
         editor.set_session(session).await;
         // Typed, the second line would get auto-indented on top of its own indent.
         editor.input("i").unwrap();
-        editor.paste("  a\r\n  b <lt>x>").unwrap();
+        editor
+            .paste(Pasted::Text("  a\r\n  b <lt>x>".into()))
+            .unwrap();
         editor.input("!<Esc>").unwrap();
 
         let nvim = editor.nvim().await.unwrap();

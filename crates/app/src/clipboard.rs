@@ -17,7 +17,7 @@ pub enum PasteSource {
 /// clipboard, non-text contents, or no primary selection on this system.
 ///
 /// On Wayland this uses the data-control protocol (the primary selection of
-/// XWayland is stale while a Wayland window has focus); compositors without it
+/// the X11 server is stale while a Wayland window has focus); compositors without it
 /// fall back to X11.
 ///
 /// Blocking: the selection's owner is asked, so run it off the main thread.
