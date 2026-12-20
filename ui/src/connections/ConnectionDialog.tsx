@@ -82,14 +82,6 @@ export function ConnectionDialog({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ state: "idle" });
   const testing = test.state === "running";
-  // A test that settles after the dialog closed has nothing left to report to.
-  const open = useRef(true);
-  useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-    };
-  }, []);
   // The form is locked while a test runs, which drops the focus from the Test
   // button: give it back once the test settled, unless the user moved it.
   const testButton = useRef<HTMLButtonElement>(null);
@@ -177,8 +169,8 @@ export function ConnectionDialog({
     // the form as shown.
     setTest({ state: "running" });
     backend.test(form.id, toConfig(form), testPassword(form)).then(
-      (version) => open.current && setTest({ state: "ok", version }),
-      (err: unknown) => open.current && setTest({ state: "failed", message: describeError(err) }),
+      (version) => setTest({ state: "ok", version }),
+      (err: unknown) => setTest({ state: "failed", message: describeError(err) }),
     );
   };
 

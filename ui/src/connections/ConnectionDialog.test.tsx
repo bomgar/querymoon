@@ -223,28 +223,6 @@ describe("ConnectionDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores a test result that arrives after the dialog closed", async () => {
-    const fake = fakeConnectionBackend();
-    let fail: (reason: string) => void = () => {};
-    fake.test.mockReturnValueOnce(
-      new Promise((_, reject) => {
-        fail = reject;
-      }),
-    );
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { unmount } = render(
-      <ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />,
-    );
-    type(/Id/, "pg");
-    type("User", "me");
-    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-    unmount();
-    await act(async () => fail("connection refused"));
-    expect(errors).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alert")).toBeNull();
-    errors.mockRestore();
-  });
-
   it("edits an existing connection, keeping or clearing the stored password", async () => {
     const fake = fakeConnectionBackend(pgDetails);
     const onSaved = vi.fn();
