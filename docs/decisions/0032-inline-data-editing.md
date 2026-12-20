@@ -42,7 +42,12 @@ overwritten silently, and the webview must not send SQL to run (ADR 0025).
   `cast(col as char) = '…'` (so `json`, floats and time stamps compare as
   shown; literals with a backslash as `_utf8mb4 X'…'`, which is coercible like a
   quoted string, so its collation never clashes with the connection's), SQLite
-  by value; `is null` for `NULL`. A binary key matches by its bytes (from the
+  by value; `is null` for `NULL`. A SQLite column without declared type has no
+  affinity, so a row's value keeps its own type (`5 = '5'` is false): a value
+  shown like a number matches either (`v in (5, '5')`), and a new number is
+  written with the row's type (`case typeof(v) when 'text' then '6' else 6
+  end`; text when the loaded value is no number, the column's kind when it is
+  `NULL`) (2026-12-20, #127). A binary key matches by its bytes (from the
   `\x…` the grid shows): `X'…'` on SQLite and MySQL/MariaDB, `E'\\x…'::bytea`
   on PostgreSQL; a cut or malformed one leaves the row unidentified (2026-12-19,
   #122). **Every statement must match
@@ -84,6 +89,6 @@ overwritten silently, and the webview must not send SQL to run (ADR 0025).
 - Editing needs no extra query per run: origins come with the statement; the
   table lookup happens once per result, when the panel asks.
 - Comparing as text can be looser than equality (case-insensitive collations,
-  `PAD SPACE`), never stricter for values the grid shows unchanged.
-- A SQLite column without declared type holding numbers and text may report a
-  false conflict for a row whose kind differs from the column's first value.
+  `PAD SPACE`; in an untyped SQLite column, a value changed between number and
+  text that looks the same), never stricter for values the grid shows
+  unchanged.
