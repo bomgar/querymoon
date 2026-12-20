@@ -517,6 +517,17 @@ button.danger {
   gap: 10px;
 }
 
+/* Groups the fields (to lock them while a test runs) without a visible box. */
+.form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .form-row {
   display: flex;
   gap: 10px;
@@ -555,6 +566,10 @@ button.danger {
 .form-file > input {
   flex: 1;
   min-width: 0;
+}
+
+.form-fields :disabled {
+  opacity: 0.6;
 }
 
 .form-port {

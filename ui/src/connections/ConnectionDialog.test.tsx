@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { fakeConnectionBackend, pgDetails } from "../test/connectionBackend";
 import { ConnectionDialog } from "./ConnectionDialog";
@@ -162,6 +162,65 @@ describe("ConnectionDialog", () => {
     fake.test.mockRejectedValueOnce("password authentication failed");
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("password authentication failed");
+  });
+
+  it("locks the form while a test runs, so the result belongs to the form as shown", async () => {
+    const fake = fakeConnectionBackend(pgDetails);
+    let settle: (version: string) => void = () => {};
+    fake.test.mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const onClose = vi.fn();
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={onClose}
+        onSaved={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(input("Host").value).toBe("db"));
+    const locked = () => [
+      input("Display name"),
+      input("Host"),
+      input("Port"),
+      input("Database"),
+      input("User"),
+      input(/New password/),
+      input("Remove the stored password"),
+      screen.getByLabelText("Engine"),
+      screen.getByLabelText("TLS"),
+      screen.getByLabelText("Password source"),
+      screen.getByRole("button", { name: "Test connection" }),
+      screen.getByRole("button", { name: "Save" }),
+    ];
+    const testButton = screen.getByRole("button", { name: "Test connection" });
+    testButton.focus();
+    fireEvent.click(testButton);
+    expect(screen.getByRole("status")).toHaveTextContent("Testing…");
+    for (const control of locked()) {
+      expect(control).toBeDisabled();
+    }
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    // A disabled button loses focus; it gets it back once the test settled.
+    testButton.blur();
+
+    await act(async () => settle("PostgreSQL 17.2"));
+    expect(screen.getByRole("status")).toHaveTextContent("Connected: PostgreSQL 17.2");
+    for (const control of locked()) {
+      expect(control).toBeEnabled();
+    }
+    expect(testButton).toHaveFocus();
+    expect(fake.test).toHaveBeenCalledTimes(1);
+    expect(fake.test.mock.calls[0]?.[1]).toMatchObject({ engine: { host: "db" } });
+
+    // Cancel works while a test runs.
+    fake.test.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(testButton);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("edits an existing connection, keeping or clearing the stored password", async () => {
