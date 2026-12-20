@@ -592,6 +592,9 @@ impl Editor {
 
     /// Asks Neovim to save its modified buffers and quit (before the app closes
     /// or the editor restarts). The session lock is held only to get the handle.
+    ///
+    /// A Neovim that does not answer is killed: the app closes anyway, and a
+    /// busy Neovim would not notice its closed stdin and keep running (#128).
     pub async fn save_and_quit(&self) -> QuitOutcome {
         let handle = self
             .session
@@ -602,7 +605,12 @@ impl Editor {
         let Some((nvim, exited)) = handle else {
             return QuitOutcome::NotRunning;
         };
-        querymoon_nvim::session::save_and_quit(&nvim, exited, SAVE_TIMEOUT).await
+        let outcome = querymoon_nvim::session::save_and_quit(&nvim, exited, SAVE_TIMEOUT).await;
+        if matches!(outcome, QuitOutcome::NoAnswer(_)) {
+            tracing::warn!("killing neovim: {}", outcome.describe());
+            self.set_session(None).await;
+        }
+        outcome
     }
 
     /// Restarts Neovim, saving a running one's buffers first.
@@ -1171,6 +1179,42 @@ mod tests {
     async fn save_and_quit_without_neovim_allows_closing() {
         let editor = Editor::default();
         assert_eq!(editor.save_and_quit().await, QuitOutcome::NotRunning);
+    }
+
+    #[tokio::test]
+    async fn save_and_quit_kills_a_neovim_that_does_not_answer() {
+        let home = tempfile::tempdir().unwrap();
+        let (editor, _) = configured(home.path());
+        editor.start().await.unwrap();
+        let pid = editor
+            .session
+            .lock()
+            .await
+            .as_ref()
+            .and_then(Session::pid)
+            .unwrap();
+        let alive = || {
+            std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        // Neovim hangs (e.g. a plugin in an endless loop) and never answers.
+        let nvim = editor.nvim().await.unwrap();
+        let hang = tokio::spawn(async move { nvim.exec_lua("while true do end", vec![]).await });
+
+        let outcome = editor.save_and_quit().await;
+        let still_alive = alive();
+        if still_alive {
+            editor.set_session(None).await; // Do not leave it behind either way.
+        }
+        hang.abort();
+        assert!(matches!(outcome, QuitOutcome::NoAnswer(_)), "{outcome:?}");
+        // The app may close now; Neovim must not outlive it.
+        assert!(!still_alive, "neovim {pid} still runs");
+        assert!(!editor.has_session().await);
     }
 
     #[tokio::test]
