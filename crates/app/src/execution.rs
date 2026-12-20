@@ -14,7 +14,9 @@ pub use transactions::{
 use crate::connections::Connections;
 use querymoon_db::config::{ConnectionId, Engine};
 use querymoon_db::driver::catalog::Catalog;
-use querymoon_db::driver::{ExecError, LOST_TRANSACTION, Outcome, Page, ResultColumn, Session};
+use querymoon_db::driver::{
+    Canceller, ExecError, LOST_TRANSACTION, Outcome, Page, ResultColumn, Session,
+};
 use querymoon_db::split::Dialect;
 use querymoon_lsp::execute::{
     BoxFuture, CheckUnavailable, Executor, Problem, ProgressSink, RunOutcome, RunRequest,
@@ -269,7 +271,9 @@ impl Sessions for Connections {
 
 struct Running {
     cancelled: Arc<AtomicBool>,
-    canceller: querymoon_db::driver::Canceller,
+    /// `None` while the session is still being connected (a cancel then only
+    /// sets `cancelled`, which the run checks once connected).
+    canceller: Option<Canceller>,
 }
 
 type RunningMap = Arc<Mutex<HashMap<ConnectionId, Running>>>;
@@ -282,6 +286,43 @@ struct RunningGuard {
     running: RunningMap,
     connection: ConnectionId,
     cancelled: Arc<AtomicBool>,
+}
+
+impl RunningGuard {
+    /// The session is connected: cancels can reach what runs on it now.
+    fn arm(&self, session: &Session) {
+        if let Some(entry) = lock(&self.running)
+            .get_mut(&self.connection)
+            .filter(|r| Arc::ptr_eq(&r.cancelled, &self.cancelled))
+        {
+            entry.canceller = Some(session.canceller());
+        }
+    }
+}
+
+/// Where the run with a given cancel flag is.
+enum RunPhase {
+    Over,
+    Connecting,
+    Executing(Canceller),
+}
+
+/// The phase of the run whose flag is `flag` (a later run on the connection
+/// does not count).
+fn phase(running: &RunningMap, connection: &ConnectionId, flag: &Arc<AtomicBool>) -> RunPhase {
+    match lock(running)
+        .get(connection)
+        .filter(|r| Arc::ptr_eq(&r.cancelled, flag))
+    {
+        None => RunPhase::Over,
+        Some(Running {
+            canceller: None, ..
+        }) => RunPhase::Connecting,
+        Some(Running {
+            canceller: Some(canceller),
+            ..
+        }) => RunPhase::Executing(canceller.clone()),
+    }
 }
 
 impl Drop for RunningGuard {
@@ -370,12 +411,12 @@ const CANCEL_PERSIST: Duration = Duration::from_secs(10);
 
 impl Execution {
     /// Marks a connection busy until the returned guard is dropped; `None` when
-    /// a query already runs on it.
+    /// a query already runs on it. Claimed before connecting, so a cancel during
+    /// the connect is seen; [`RunningGuard::arm`] it once the session is there.
     fn claim(
         &self,
         connection: &ConnectionId,
         cancelled: &Arc<AtomicBool>,
-        session: &Session,
     ) -> Option<RunningGuard> {
         let mut running = lock(&self.running);
         if running.contains_key(connection) {
@@ -385,7 +426,7 @@ impl Execution {
             connection.clone(),
             Running {
                 cancelled: Arc::clone(cancelled),
-                canceller: session.canceller(),
+                canceller: None,
             },
         );
         Some(RunningGuard {
@@ -707,20 +748,22 @@ impl Execution {
     ///
     /// The connection is busy or unreachable, or the statement failed.
     async fn run_one(&self, connection: &ConnectionId, sql: &str) -> Result<SingleResult, String> {
-        let busy = || format!("A query is already running on {connection}; cancel it first");
-        if lock(&self.running).contains_key(connection) {
-            return Err(busy());
-        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let Some(guard) = self.claim(connection, &cancelled) else {
+            return Err(format!(
+                "A query is already running on {connection}; cancel it first"
+            ));
+        };
         let session = self.sessions.session(connection).await?;
         if let Err(err) = session.prepare_execution().await {
             // A transaction lost with the connection is gone: show it.
             self.refresh_transaction(connection, &session).await;
             return Err(err.0);
         }
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let Some(guard) = self.claim(connection, &cancelled, &session) else {
-            return Err(busy());
-        };
+        guard.arm(&session);
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Cancelled".to_owned()); // While connecting.
+        }
         self.replace_open_result(connection);
         let started = Instant::now();
         let result = session.execute(sql, self.page_size).await;
@@ -801,31 +844,33 @@ impl Execution {
         page
     }
 
-    /// Cancels the run on a connection. The cancel is repeated in the background
-    /// until the run has stopped, so it also catches a statement that was just
-    /// starting.
+    /// Cancels the run on a connection. A run still connecting stops before its
+    /// first statement; a password prompt it waits for stays open (others may
+    /// share it), and once answered the run ends without sending anything. The
+    /// cancel is repeated in the background until the run has stopped, so it
+    /// also catches a statement that was just starting.
     pub async fn cancel_connection(&self, connection: &ConnectionId) {
-        let target = lock(&self.running).get(connection).map(|r| {
+        let flag = lock(&self.running).get(connection).map(|r| {
             r.cancelled.store(true, Ordering::SeqCst);
-            (Arc::clone(&r.cancelled), r.canceller.clone())
+            Arc::clone(&r.cancelled)
         });
-        let Some((flag, canceller)) = target else {
+        let Some(flag) = flag else {
             return;
         };
-        canceller.cancel().await;
+        if let RunPhase::Executing(canceller) = phase(&self.running, connection, &flag) {
+            canceller.cancel().await;
+        }
         let running = Arc::clone(&self.running);
         let connection = connection.clone();
         tokio::spawn(async move {
             let deadline = Instant::now() + CANCEL_PERSIST;
             while Instant::now() < deadline {
                 tokio::time::sleep(CANCEL_RETRY).await;
-                let still_running = lock(&running)
-                    .get(&connection)
-                    .is_some_and(|r| Arc::ptr_eq(&r.cancelled, &flag));
-                if !still_running {
-                    return;
+                match phase(&running, &connection, &flag) {
+                    RunPhase::Over => return,
+                    RunPhase::Connecting => {}
+                    RunPhase::Executing(canceller) => canceller.cancel().await,
                 }
-                canceller.cancel().await;
             }
         });
     }
@@ -906,22 +951,29 @@ impl Execution {
             RunOutcome::Rejected(message)
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        {
-            let running = lock(&self.running);
-            if running.contains_key(&request.connection) {
-                drop(running);
-                return reject(format!(
-                    "A query is already running on {connection_id}; cancel it first"
-                ));
-            }
-        }
+        // Busy from here on, so a cancel while connecting is not lost.
+        let Some(guard) = self.claim(&request.connection, &cancelled) else {
+            return reject(format!(
+                "A query is already running on {connection_id}; cancel it first"
+            ));
+        };
         let session = match self.sessions.session(&request.connection).await {
             Ok(session) => session,
             Err(err) => return reject(format!("Cannot connect to {connection_id}: {err}")),
         };
         // Open the execution connection first, so cancelling can reach it at once.
         let prepared = session.prepare_execution().await;
+        guard.arm(&session);
+        if cancelled.load(Ordering::SeqCst) {
+            // Cancelled while connecting: nothing ran.
+            if prepared.is_err() {
+                self.refresh_transaction(&request.connection, &session)
+                    .await;
+            }
+            return RunOutcome::Cancelled;
+        }
         if self.typed_rollback_of_lost(&request, &session).await {
+            drop(guard); // Ending the transaction claims the connection itself.
             return self.roll_back_lost(&request, &session, &progress).await;
         }
         if let Err(err) = prepared {
@@ -934,11 +986,6 @@ impl Execution {
                 format!("Cannot connect to {connection_id}: {}", err.0)
             });
         }
-        let Some(guard) = self.claim(&request.connection, &cancelled, &session) else {
-            return reject(format!(
-                "A query is already running on {connection_id}; cancel it first"
-            ));
-        };
         if let Err(err) = self.begin_if_manual(&request.connection, &session).await {
             drop(guard);
             self.refresh_transaction(&request.connection, &session)
@@ -1100,10 +1147,27 @@ mod tests {
     use std::time::Duration;
 
     /// SQLite sessions for any connection id; ids starting with `down` fail,
-    /// ids starting with `locked` have no password yet for background work.
+    /// ids starting with `locked` have no password yet for background work,
+    /// ids starting with `slow` connect only once `connect` lets them.
     struct SqliteSessions {
         path: PathBuf,
         session: tokio::sync::OnceCell<Arc<Session>>,
+        connect: Arc<SlowConnect>,
+    }
+
+    /// Holds connects of `slow` ids until released.
+    struct SlowConnect {
+        waiting: std::sync::atomic::AtomicUsize,
+        gate: tokio::sync::Semaphore,
+    }
+
+    impl Default for SlowConnect {
+        fn default() -> Self {
+            Self {
+                waiting: std::sync::atomic::AtomicUsize::new(0),
+                gate: tokio::sync::Semaphore::new(0),
+            }
+        }
     }
 
     impl Sessions for SqliteSessions {
@@ -1126,6 +1190,10 @@ mod tests {
             Box::pin(async move {
                 if id.as_str().starts_with("down") {
                     return Err("connection refused".into());
+                }
+                if id.as_str().starts_with("slow") {
+                    self.connect.waiting.fetch_add(1, Ordering::SeqCst);
+                    self.connect.gate.acquire().await.unwrap().forget();
                 }
                 self.session
                     .get_or_try_init(|| async {
@@ -1164,6 +1232,7 @@ mod tests {
         execution: Arc<Execution>,
         events: Arc<Mutex<Vec<QueryEvent>>>,
         states: Arc<Mutex<Vec<SessionState>>>,
+        connect: Arc<SlowConnect>,
     }
 
     fn fixture(page_size: usize) -> Fixture {
@@ -1185,10 +1254,12 @@ mod tests {
         let record = Arc::clone(&events);
         let states: Arc<Mutex<Vec<SessionState>>> = Arc::default();
         let record_state = Arc::clone(&states);
+        let connect: Arc<SlowConnect> = Arc::default();
         let execution = Execution::new(
             Arc::new(SqliteSessions {
                 path,
                 session: tokio::sync::OnceCell::new(),
+                connect: Arc::clone(&connect),
             }),
             Arc::new(move |e| record.lock().unwrap().push(e)),
             page_size,
@@ -1201,6 +1272,7 @@ mod tests {
             execution,
             events,
             states,
+            connect,
         }
     }
 
@@ -1671,6 +1743,83 @@ mod tests {
         }
     }
 
+    /// Waits until `n` connects of `slow` ids are held.
+    async fn connecting(f: &Fixture, n: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while f.connect.waiting.load(Ordering::SeqCst) < n {
+            assert!(Instant::now() < deadline, "no connect started");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// Regression (#123): a cancel while the session was still connecting found
+    /// no running entry and was lost; the statements ran anyway.
+    #[tokio::test]
+    async fn cancel_while_connecting_runs_nothing() {
+        let f = fixture(10);
+        let running = {
+            let execution = Arc::clone(&f.execution);
+            tokio::spawn(async move {
+                let (progress, _) = sink();
+                execution
+                    .run(request("slow", &["delete from n"]), progress)
+                    .await
+            })
+        };
+        connecting(&f, 1).await;
+        // Busy while connecting: a second run is refused, not queued behind it.
+        let (progress, _) = sink();
+        let busy = f
+            .execution
+            .run(request("slow", &["select 1"]), progress)
+            .await;
+        assert!(
+            matches!(&busy, RunOutcome::Rejected(m) if m.contains("already running")),
+            "{busy:?}"
+        );
+        f.execution.cancel(&id("slow")).await;
+        f.connect.gate.add_permits(1);
+        let outcome = tokio::time::timeout(Duration::from_secs(10), running)
+            .await
+            .expect("the run stops")
+            .unwrap();
+        assert_eq!(outcome, RunOutcome::Cancelled);
+        assert!(
+            !f.events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, QueryEvent::RunStarted { .. })),
+            "nothing was started"
+        );
+        assert!(!lock(&f.execution.running).contains_key(&id("slow")));
+        assert_eq!(count(&f).await, "25");
+
+        // The same for a single statement (re-sorting).
+        let single = {
+            let execution = Arc::clone(&f.execution);
+            tokio::spawn(async move { execution.run_one(&id("slow"), "delete from n").await })
+        };
+        connecting(&f, 2).await;
+        f.execution.cancel_connection(&id("slow")).await;
+        f.connect.gate.add_permits(1);
+        let outcome = tokio::time::timeout(Duration::from_secs(10), single)
+            .await
+            .expect("the statement stops")
+            .unwrap();
+        assert_eq!(outcome, Err("Cancelled".to_owned()));
+        assert_eq!(count(&f).await, "25");
+        // Not cancelled, a run on the connection works.
+        f.connect.gate.add_permits(1);
+        let (progress, _) = sink();
+        assert_eq!(
+            f.execution
+                .run(request("slow", &["select 1"]), progress)
+                .await,
+            RunOutcome::Completed
+        );
+    }
+
     #[tokio::test]
     async fn checks_statements_on_the_session() {
         let f = fixture(10);
@@ -2122,7 +2271,7 @@ mod tests {
             db.clone(),
             Running {
                 cancelled: Arc::default(),
-                canceller,
+                canceller: Some(canceller),
             },
         );
         let err = f
@@ -2662,7 +2811,7 @@ mod tests {
             id("db"),
             Running {
                 cancelled: Arc::default(),
-                canceller,
+                canceller: Some(canceller),
             },
         );
         let err = f.execution.apply_edits(preview.id).await.unwrap_err();
@@ -2754,23 +2903,29 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let session = rt.block_on(f.execution.sessions.session(&db)).unwrap();
         let first = Arc::new(AtomicBool::new(false));
-        let guard = f.execution.claim(&db, &first, &session).unwrap();
-        assert!(f.execution.claim(&db, &first, &session).is_none(), "busy");
+        let guard = f.execution.claim(&db, &first).unwrap();
+        assert!(f.execution.claim(&db, &first).is_none(), "busy");
+        assert!(lock(&f.execution.running)[&db].canceller.is_none());
+        guard.arm(&session);
+        assert!(lock(&f.execution.running)[&db].canceller.is_some());
         drop(guard);
         assert!(!lock(&f.execution.running).contains_key(&db));
-        // A later entry for the same connection stays.
-        let guard = f.execution.claim(&db, &first, &session).unwrap();
+        // A later entry for the same connection stays, and is not armed.
+        let guard = f.execution.claim(&db, &first).unwrap();
         let later = Arc::new(AtomicBool::new(false));
         lock(&f.execution.running).insert(
             db.clone(),
             Running {
                 cancelled: Arc::clone(&later),
-                canceller: session.canceller(),
+                canceller: None,
             },
         );
+        guard.arm(&session);
         drop(guard);
         let running = lock(&f.execution.running);
-        assert!(Arc::ptr_eq(&running.get(&db).unwrap().cancelled, &later));
+        let entry = running.get(&db).unwrap();
+        assert!(Arc::ptr_eq(&entry.cancelled, &later));
+        assert!(entry.canceller.is_none());
     }
 
     #[tokio::test]
