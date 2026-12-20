@@ -144,7 +144,7 @@ about.toml          # cargo-about: license allowlist (Rust + frontend), nvim-rs 
 assets/             # logo (large_logo.png; README shows logo.webp, 960 px) and icon artwork; app-icon.png =
                     #   icon.png cut out and padded, source of crates/app/icons
                     #   (`pnpm tauri icon assets/app-icon.png -o <tmp>`, copy the ones in tauri.conf.json)
-packaging/          # Homebrew cask and AUR templates (rendered on release);
+packaging/          # Homebrew cask template (rendered on release; AUR package lives in its own repo);
                     #   licenses/ = notices template + frontend notices/check script
 justfile            # single entry point for all tasks
 ```

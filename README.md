@@ -28,6 +28,9 @@ updates come through your package manager.
   packages are often older than 0.13; install a current Neovim from
   [neovim.io](https://github.com/neovim/neovim/releases) and, if it is not on
   `PATH`, set `nvim = "…"` in the config.
+- **Arch Linux:** install [`querymoon-bin`](https://aur.archlinux.org/packages/querymoon-bin)
+  from the AUR, e.g. `yay -S querymoon-bin` or `paru -S querymoon-bin` (it
+  repackages the release `.deb` and needs `neovim` 0.13 or newer).
 - **macOS:** install Neovim (`brew install neovim`), download
   `querymoon_<version>_universal.app.zip` (Apple Silicon and Intel), unzip it
   and move `querymoon.app` to `/Applications`. The app is not notarized (no
