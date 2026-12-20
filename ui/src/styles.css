@@ -302,6 +302,48 @@ body,
   user-select: none;
 }
 
+/* Stays at the top while the tree scrolls below it. */
+.tree-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tree-search-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+.tree-search-input:focus {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.tree-search-status {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.tree-match {
+  background: none;
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
 .tree-row {
   display: flex;
   align-items: center;

@@ -129,6 +129,17 @@ checks (and their `CONSTRAINT` names) are found by a small tokenizer over the
 table's `CREATE TABLE` SQL. Columns carry `foreign_key` from the same sources. "Reveal in tree" (go to definition) expands
 down to the relation and selects it; its folders stay closed.
 
+**Tree search** (`ui/src/tree/search.ts`, `useTreeSearch.ts`) is frontend-side
+over a list of entries in tree order, built when a search starts and whenever the
+connection list changes: every connection's name, and for connected ones their
+SQL files (`Connections::children` of the SQL folder) and the `catalog_outline`
+command (`search.rs`: schemas, tables then views per schema from the cached
+`Execution` catalog, plus the active database), which returns nothing for a
+connection without an open session, so searching never connects. Each entry
+carries the row key it is shown at and the keys to expand, built with the
+tree's own `childKey`; a jump uses the same reveal as go to definition. Matching
+is a case-insensitive substring, else subsequence match.
+
 **Switching the database** (PostgreSQL, ADR 0029): `Connections` keeps a switched
 database per connection in memory, applied to the config whenever a session is
 opened (`active_config`), so the shared session, live checks and exports all use

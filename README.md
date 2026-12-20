@@ -179,6 +179,17 @@ transaction is committed or rolled back first (you are asked). The switch lasts
 until the app restarts or the connection is saved; `connection.toml` keeps its
 `database`. A password typed for the server is not asked for again.
 
+**Search** with the box above the tree (press `/` or Ctrl+F in the tree to get
+there): it finds connections by name and, in connected connections, SQL files,
+schemas, tables and views, also in schemas you have not expanded yet. Matching is
+fuzzy and ignores case (`ordit` finds `order_items`). While you type, the tree
+jumps to the first match from the selected row on, expanding its parents; Enter
+or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one.
+Escape clears the search and returns to the tree, ArrowDown returns without
+clearing. Connections that are not connected are not searched beyond their names
+(searching never connects); the status next to the box counts them. In the tree
+itself, typing letters jumps to the next row starting with them.
+
 **Double-click a SQL file** to open it in Neovim; **New SQL file…** (context menu of
 a connection or its SQL files) creates one and opens it. The file shown in Neovim
 and its connection are highlighted in the tree, however you opened it.

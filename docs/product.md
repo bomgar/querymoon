@@ -60,6 +60,10 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   have only Columns (PostgreSQL materialized views also Indexes). Changes on disk appear immediately.
 - Open SQL files from the tree; the tree follows the active buffer; new SQL files
   per connection.
+- Search above the tree (`/`, Ctrl+F): fuzzy, finds connections and, in connected
+  connections, SQL files, schemas, tables and views (also not yet loaded ones from
+  the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).
+  Never connects. Type-ahead in the tree jumps to rows by their first letters.
 - Default schema per PostgreSQL connection, default database per MySQL connection,
   chosen in the tree.
 - PostgreSQL: the server's databases are a tree level above the schemas; the

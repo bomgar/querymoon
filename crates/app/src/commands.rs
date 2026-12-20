@@ -10,6 +10,7 @@ use crate::editor::{ActiveBuffer, Editor, EditorStatus, MouseInput};
 use crate::execution::{Execution, SessionState, TransactionEnd};
 use crate::fonts::IconFonts;
 use crate::passwords::PasswordRequest;
+use crate::search::CatalogOutline;
 use crate::workspace::WorkspaceInfo;
 use querymoon_db::config::{ConnectionConfig, ConnectionId};
 use querymoon_db::driver::Page;
@@ -516,6 +517,25 @@ pub fn catalog_refresh(
     let id = ConnectionId::new(&connection_id)?;
     execution.refresh_catalog(&id);
     Ok(())
+}
+
+/// The schemas, tables and views the tree's search looks through; `None` when
+/// the connection is not connected (searching never connects).
+///
+/// # Errors
+///
+/// Invalid id, or loading the catalog failed.
+#[tauri::command]
+pub async fn catalog_outline(
+    connections: tauri::State<'_, Arc<Connections>>,
+    execution: tauri::State<'_, Arc<Execution>>,
+    connection_id: String,
+) -> Result<Option<CatalogOutline>, String> {
+    let id = ConnectionId::new(&connection_id)?;
+    if !connections.is_connected(&id).await {
+        return Ok(None);
+    }
+    execution.catalog_outline(&id).await.map(Some)
 }
 
 /// The current app theme (tokens from the colorscheme plus overrides).

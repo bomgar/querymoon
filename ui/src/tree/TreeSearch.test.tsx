@@ -1,0 +1,206 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CatalogOutline, ConnectionSummary, NodeRef, TreeNode } from "../backend";
+import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
+import { ConnectionTree, TYPE_AHEAD_MS } from "./ConnectionTree";
+import { searchStatus } from "./TreeSearchBox";
+import { type TreeBackend, useConnectionTree } from "./useConnectionTree";
+import { type TreeSearchState, useTreeSearch } from "./useTreeSearch";
+
+function Harness({ backend }: { backend: TreeBackend }) {
+  const tree = useConnectionTree(backend);
+  const search = useTreeSearch(tree, backend);
+  return (
+    <ConnectionTree
+      tree={tree}
+      search={search}
+      actions={{
+        onNew: vi.fn(),
+        onEdit: vi.fn(),
+        onDelete: vi.fn(),
+        onOpenFile: vi.fn(),
+        onSetDefaultSchema: vi.fn(),
+        onNewFile: vi.fn(),
+      }}
+    />
+  );
+}
+
+const connected = { status: { state: "connected" } } as const;
+
+/** `main` with the table `users` (as the fake tree backend shows it). */
+const outline: CatalogOutline = {
+  database: null,
+  schemas: [{ name: "main", relations: [{ name: "users", kind: "table" }] }],
+};
+
+function setup(
+  connections: ConnectionSummary[] = [summary("local", connected), summary("other")],
+  children?: (ref: NodeRef) => Promise<TreeNode[]>,
+  outlineOf: (id: string) => Promise<CatalogOutline | null> = () => Promise.resolve(outline),
+) {
+  const fake = fakeTreeBackend(connections, children, outlineOf);
+  render(<Harness backend={fake.backend} />);
+  return fake;
+}
+
+function selected(): string | undefined {
+  return screen
+    .getAllByRole("treeitem")
+    .find((el) => el.getAttribute("aria-selected") === "true")
+    ?.querySelector(".tree-label")?.textContent;
+}
+
+function box(): HTMLElement {
+  return screen.getByRole("searchbox", { name: "Search connections" });
+}
+
+function type(text: string) {
+  fireEvent.change(box(), { target: { value: text } });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("tree search", () => {
+  it("jumps to a table in a schema not expanded yet and marks the match", async () => {
+    const fake = setup();
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+    type("usr");
+    await waitFor(() => expect(selected()).toBe("users"));
+    // Only the connected connection's files and catalog are searched.
+    expect(fake.outlined).toEqual(["local"]);
+    expect(fake.calls).toContainEqual({ kind: "sqlFolder", connectionId: "local" });
+    expect(fake.calls).not.toContainEqual({ kind: "sqlFolder", connectionId: "other" });
+    expect(screen.getByRole("status")).toHaveTextContent("1 / 1 · 1 not connected");
+    const marks = document.querySelectorAll(".tree-row--selected .tree-match");
+    expect([...marks].map((m) => m.textContent)).toEqual(["us", "r"]);
+  });
+
+  it("goes through matches with Enter, F3 and Shift", async () => {
+    setup([summary("orders", connected), summary("dorm")]);
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+    // Connection names match before anything else is loaded.
+    type("or");
+    await waitFor(() => expect(selected()).toBe("orders"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 / 3"));
+    // report.sql, then dorm.
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(selected()).toBe("report.sql"));
+    fireEvent.keyDown(box(), { key: "F3" });
+    expect(selected()).toBe("dorm");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(selected()).toBe("orders");
+    fireEvent.keyDown(box(), { key: "Enter", shiftKey: true });
+    expect(selected()).toBe("dorm");
+    fireEvent.keyDown(box(), { key: "F3", shiftKey: true });
+    await waitFor(() => expect(selected()).toBe("report.sql"));
+    // Other keys type as usual.
+    fireEvent.keyDown(box(), { key: "x" });
+  });
+
+  it("says when nothing matches", async () => {
+    setup();
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+    type("zzz");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("no matches"));
+    expect(selected()).toBeUndefined();
+  });
+
+  it("searches names when files or the catalog cannot be loaded", async () => {
+    setup(
+      [summary("local", connected)],
+      (ref) =>
+        ref.kind === "sqlFolder"
+          ? Promise.reject("unreadable")
+          : Promise.resolve(defaultChildren(ref)),
+      () => Promise.reject("down"),
+    );
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(1));
+    type("loc");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 / 1"));
+    expect(screen.getByRole("status")).not.toHaveTextContent("not connected");
+  });
+
+  it("is focused with / and Ctrl+F; Escape clears it and ArrowDown returns to the tree", async () => {
+    setup();
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+    const tree = screen.getByRole("tree");
+    tree.focus();
+    fireEvent.keyDown(tree, { key: "/" });
+    expect(box()).toHaveFocus();
+    fireEvent.keyDown(box(), { key: "ArrowDown" });
+    expect(tree).toHaveFocus();
+    fireEvent.keyDown(tree, { key: "f", ctrlKey: true });
+    expect(box()).toHaveFocus();
+    type("oth");
+    await waitFor(() => expect(selected()).toBe("other"));
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(box()).toHaveValue("");
+    expect(tree).toHaveFocus();
+    expect(screen.queryByRole("status")).toBeNull();
+    // The selection stays where the search left it.
+    expect(selected()).toBe("other");
+    // Other Ctrl / Alt combinations are left alone.
+    fireEvent.keyDown(tree, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(tree, { key: "a", altKey: true });
+    expect(selected()).toBe("other");
+  });
+});
+
+describe("type-ahead", () => {
+  it("jumps to rows starting with the typed characters", async () => {
+    setup([summary("alpha"), summary("beta"), summary("bravo")]);
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(3));
+    const tree = screen.getByRole("tree");
+    let now = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    fireEvent.keyDown(tree, { key: "b" });
+    expect(selected()).toBe("beta");
+    now += 100;
+    fireEvent.keyDown(tree, { key: "r" });
+    expect(selected()).toBe("bravo");
+    now += TYPE_AHEAD_MS + 1;
+    fireEvent.keyDown(tree, { key: "a" });
+    expect(selected()).toBe("alpha");
+    now += TYPE_AHEAD_MS + 1;
+    // A space starts nothing; unknown prefixes keep the selection.
+    fireEvent.keyDown(tree, { key: " " });
+    fireEvent.keyDown(tree, { key: "z" });
+    expect(selected()).toBe("alpha");
+  });
+});
+
+describe("searchStatus", () => {
+  const base = {
+    query: "x",
+    matches: [],
+    current: null,
+    loading: false,
+    notSearched: 0,
+  } as unknown as TreeSearchState;
+
+  it("describes the search state", () => {
+    expect(searchStatus({ ...base, query: " " })).toBe("");
+    expect(searchStatus({ ...base, loading: true })).toBe("searching…");
+    expect(searchStatus(base)).toBe("no matches");
+    const two = { ...base, matches: [{}, {}] } as unknown as TreeSearchState;
+    expect(searchStatus(two)).toBe("– / 2");
+    expect(searchStatus({ ...two, current: 2, notSearched: 3 })).toBe("2 / 2 · 3 not connected");
+  });
+});
+
+describe("useTreeSearch", () => {
+  it("reloads what it searches when connections change", async () => {
+    const fake = setup([summary("local")]);
+    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(1));
+    type("users");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("no matches"));
+    expect(fake.outlined).toEqual([]);
+    fake.setList([summary("local", connected)]);
+    act(() => fake.fireChanged());
+    await waitFor(() => expect(selected()).toBe("users"));
+    expect(fake.outlined).toEqual(["local"]);
+  });
+});

@@ -12,6 +12,7 @@ import { Pane } from "../layout/Pane";
 import { useTransactionGuard } from "../session/TransactionGuard";
 import { ConnectionTree } from "../tree/ConnectionTree";
 import { defaultTreeBackend, type TreeBackend, useConnectionTree } from "../tree/useConnectionTree";
+import { useTreeSearch } from "../tree/useTreeSearch";
 import { ConfirmDelete } from "./ConfirmDelete";
 import {
   type ConnectionBackend,
@@ -54,6 +55,7 @@ export function ConnectionsPane({
   active?: ActiveBuffer;
 }) {
   const plainTree = useConnectionTree(treeBackend);
+  const search = useTreeSearch(plainTree, treeBackend);
   const guard = useTransactionGuard();
   const [error, setError] = useState<string | null>(null);
   // Disconnecting, switching the database, saving and deleting end the session:
@@ -132,6 +134,7 @@ export function ConnectionsPane({
       <ConnectionTree
         tree={tree}
         active={active}
+        search={search}
         actions={{
           onNew: () => setDialog({ kind: "create" }),
           onEdit: (id) => setDialog({ kind: "edit", id }),

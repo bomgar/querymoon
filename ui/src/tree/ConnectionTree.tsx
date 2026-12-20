@@ -1,9 +1,15 @@
-import { type KeyboardEvent, type MouseEvent, useEffect, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import type { ActiveBuffer } from "../backend";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
 import type { Row } from "./model";
+import { matchedRows, typeAhead } from "./search";
+import { TreeSearchBox } from "./TreeSearchBox";
 import type { ConnectionTreeState } from "./useConnectionTree";
+import type { TreeSearchState } from "./useTreeSearch";
+
+/** Characters typed within this time form one type-ahead prefix. */
+export const TYPE_AHEAD_MS = 500;
 
 export type ConnectionActions = {
   onNew: () => void;
@@ -42,6 +48,39 @@ function rowDomId(key: string): string {
   return `tree-row-${key.replace(/[^a-zA-Z0-9_-]/g, (c) => `_${c.charCodeAt(0).toString(16)}`)}`;
 }
 
+/** A label with the characters at `positions` marked (search matches). */
+function Highlighted({ text, positions }: { text: string; positions: number[] | undefined }) {
+  if (!positions || positions.length === 0) {
+    return <>{text}</>;
+  }
+  const marked = new Set(positions);
+  const parts: { text: string; mark: boolean }[] = [];
+  // By UTF-16 unit, as the positions count.
+  text.split("").forEach((char, i) => {
+    const mark = marked.has(i);
+    const last = parts.at(-1);
+    if (last && last.mark === mark) {
+      last.text += char;
+    } else {
+      parts.push({ text: char, mark });
+    }
+  });
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.mark ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional
+          <mark key={i} className="tree-match">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  );
+}
+
 /** Status dot / warning shown in front of a connection's label. */
 function StatusMark({ row }: { row: Row }) {
   if (row.item.type !== "connection") {
@@ -74,13 +113,19 @@ export function ConnectionTree({
   tree,
   actions,
   active,
+  search,
 }: {
   tree: ConnectionTreeState;
   actions: ConnectionActions;
   /** The buffer shown in Neovim: its file and connection are highlighted. */
   active?: ActiveBuffer;
+  /** The search box above the tree (none without). */
+  search?: TreeSearchState;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const typed = useRef({ text: "", at: 0 });
   const { rows } = tree;
 
   // Scroll a revealed row into view once its parents have loaded.
@@ -115,6 +160,7 @@ export function ConnectionTree({
 
   const index = rows.findIndex((r) => r.key === tree.selected);
   const current = index >= 0 ? rows[index] : undefined;
+  const highlights = search ? matchedRows(rows, search.matches) : undefined;
 
   const menuItems = (row: Row): MenuItem[] => {
     const id = connectionIdOf(row);
@@ -208,13 +254,6 @@ export function ConnectionTree({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const move = (to: number) => {
-      const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
-      if (row) {
-        tree.select(row.key);
-        document.getElementById(rowDomId(row.key))?.scrollIntoView?.({ block: "nearest" });
-      }
-    };
     switch (event.key) {
       case "ArrowDown":
         move(index + 1);
@@ -257,9 +296,55 @@ export function ConnectionTree({
         }
         break;
       default:
-        return;
+        if (!onTyped(event)) {
+          return;
+        }
     }
     event.preventDefault();
+  };
+
+  /** `/` or Ctrl+F: to the search box; other characters: type-ahead. Handled? */
+  const onTyped = (event: KeyboardEvent): boolean => {
+    if (event.altKey || event.metaKey) {
+      return false;
+    }
+    if (event.ctrlKey) {
+      if (search && event.key.toLowerCase() === "f") {
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return true;
+      }
+      return false;
+    }
+    if (event.key.length !== 1) {
+      return false;
+    }
+    if (search && event.key === "/") {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+      return true;
+    }
+    const now = Date.now();
+    const text =
+      now - typed.current.at <= TYPE_AHEAD_MS ? typed.current.text + event.key : event.key;
+    if (text.trim() === "") {
+      // A space starts nothing.
+      return false;
+    }
+    typed.current = { text, at: now };
+    const target = typeAhead(rows, index, text);
+    if (target !== null) {
+      move(target);
+    }
+    return true;
+  };
+
+  const move = (to: number) => {
+    const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
+    if (row) {
+      tree.select(row.key);
+      document.getElementById(rowDomId(row.key))?.scrollIntoView?.({ block: "nearest" });
+    }
   };
 
   const pseudoRow = (row: Row) => {
@@ -290,7 +375,15 @@ export function ConnectionTree({
 
   return (
     <>
+      {search && (
+        <TreeSearchBox
+          search={search}
+          inputRef={searchRef}
+          onLeave={() => treeRef.current?.focus()}
+        />
+      )}
       <div
+        ref={treeRef}
         className="tree"
         role="tree"
         aria-label="Connections"
@@ -349,7 +442,9 @@ export function ConnectionTree({
                 </span>
                 <StatusMark row={row} />
                 <RowIcon item={row.item} />
-                <span className="tree-label">{row.label}</span>
+                <span className="tree-label">
+                  <Highlighted text={row.label} positions={highlights?.get(row.key)} />
+                </span>
                 {row.detail && (
                   <span className="tree-detail" title={row.detail}>
                     {row.detail}

@@ -725,6 +725,18 @@ export function refreshCatalog(connectionId: string): Promise<void> {
   return invoke<void>("catalog_refresh", { connectionId });
 }
 
+/** Mirrors `search::CatalogOutline`: what the tree's search looks through in a connection. */
+export type CatalogOutline = {
+  /** The active database (PostgreSQL), the tree level above the schemas. */
+  database: string | null;
+  schemas: { name: string; relations: { name: string; kind: RelationKind }[] }[];
+};
+
+/** A connected connection's schemas, tables and views; null when it is not connected. */
+export function catalogOutline(connectionId: string): Promise<CatalogOutline | null> {
+  return invoke<CatalogOutline | null>("catalog_outline", { connectionId });
+}
+
 /** Mirrors `execution::RevealTarget`: a table or view to show in the tree. */
 export type RevealTarget = {
   connectionId: string;
