@@ -29,7 +29,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 
 ### Editor
 - Embedded system Neovim (0.13+) with the user's config; `vim.g.querymoon = true`
-  is set before the config runs, so it can adapt (like `vim.g.vscode`).
+  is set before the config runs, so it can adapt (like `vim.g.vscode`). A prompt
+  the config raises at startup ("-- More --", "Press ENTER") is shown in the
+  editor and answered there.
 - Fonts from `guifont`, Nerd Font icons found automatically, mouse, IME and dead
   keys, restart after `:qa` or a crash.
 - Cursor shape and blinking follow `guicursor` (no app-level blink setting); the

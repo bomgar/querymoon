@@ -2,7 +2,7 @@
 //! The user's config, data and state are isolated in a temporary directory.
 
 use querymoon_nvim::discovery::{self, SearchContext};
-use querymoon_nvim::session::{IgnoreNotifications, LaunchOptions, Session, StartError};
+use querymoon_nvim::session::{self, IgnoreNotifications, LaunchOptions, Session, StartError};
 use querymoon_nvim::ui::{PluginEvent, RedrawHandler};
 use querymoon_nvim::version;
 use std::path::{Path, PathBuf};
@@ -82,6 +82,63 @@ async fn user_config_sees_flag() {
         .await
         .unwrap();
     assert_eq!(seen.as_bool(), Some(true));
+    session.kill().await;
+}
+
+/// A config that prints more lines than fit in the grid: Neovim waits at
+/// "-- More --" during startup (#126).
+const MORE_PROMPT_CONFIG: &str = r#"for i = 1, 200 do print("line " .. i) end"#;
+
+#[tokio::test]
+async fn a_startup_prompt_is_reported_until_the_user_answers_it() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let opts = isolated(sandbox.path(), MORE_PROMPT_CONFIG);
+    let mut session = Session::start(&opts, IgnoreNotifications).await.unwrap();
+    let prompts = Arc::new(Mutex::new(0usize));
+    let seen = Arc::clone(&prompts);
+    let nvim = session.nvim.clone();
+    let answer = tokio::spawn(async move {
+        // The user answers once the editor shows the prompt: to the end of the
+        // messages, then ENTER ("q" would interrupt the rest of startup).
+        while *seen.lock().unwrap() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        nvim.input("G<CR>").await.unwrap();
+    });
+    let counter = Arc::clone(&prompts);
+    // Longer at the prompt than the timeout: time at a prompt does not count.
+    let info = session::await_past_prompts(
+        &session.nvim,
+        session.info(),
+        Duration::from_millis(100),
+        || *counter.lock().unwrap() += 1,
+    )
+    .await
+    .expect("answered after the prompt")
+    .unwrap();
+    assert!(info.querymoon_flag);
+    assert!(*prompts.lock().unwrap() > 0);
+    answer.await.unwrap();
+    session.kill().await;
+}
+
+#[tokio::test]
+async fn a_busy_neovim_times_out_without_a_prompt() {
+    let sandbox = tempfile::tempdir().unwrap();
+    // Busy (not at a prompt) for longer than the timeout.
+    let opts = isolated(sandbox.path(), "vim.uv.sleep(3000)");
+    let mut session = Session::start(&opts, IgnoreNotifications).await.unwrap();
+    let mut prompts = 0;
+    let err = session::await_past_prompts(
+        &session.nvim,
+        session.info(),
+        Duration::from_millis(400),
+        || prompts += 1,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, "nvim did not answer within 400ms");
+    assert_eq!(prompts, 0);
     session.kill().await;
 }
 

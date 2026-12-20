@@ -47,10 +47,17 @@ result panel").
    `vim.g.querymoon = true` and prepends the runtime to `runtimepath` before the
    user config runs; socket and runtime paths are passed as environment variables,
    never spliced into commands.
-4. Attach as a UI, then call `require("querymoon")._attach(...)` over RPC: the
+4. Attach as a UI and keep the session (input works from here on), then read
+   Neovim's state and call `require("querymoon")._attach(...)` over RPC: the
    plugin starts the LSP client for `sql` buffers, sets keymaps from
    `config.toml`, reports the active buffer and the theme, closes start
    screens and shows the welcome page in a blank start buffer (decision 0026).
+   Neovim answers these requests only after the user's config ran and not while
+   it waits at a prompt (e.g. "-- More --" from a config that prints a lot).
+   `await_past_prompts` polls `nvim_get_mode` (answered even then): at a prompt the
+   status becomes `prompt` and the frontend shows the grid so the user answers it;
+   otherwise a request unanswered for 5 s is logged and the editor becomes ready
+   without it (#126).
 
 ## Closing
 

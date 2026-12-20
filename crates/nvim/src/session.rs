@@ -191,8 +191,13 @@ local v = vim.version()
 return { string.format("%d.%d.%d", v.major, v.minor, v.patch), vim.fn.getcwd(), vim.g.querymoon == true }
 "#;
 
-/// How long reading [`Info`] may take (a broken user config can block Neovim).
-pub const INFO_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a startup request ([`Session::info`], [`Session::attach_plugin`]) may
+/// go unanswered while Neovim is not waiting at a prompt (a broken user config
+/// can block Neovim); see [`await_past_prompts`].
+pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How often [`await_past_prompts`] checks whether Neovim waits at a prompt.
+pub const PROMPT_POLL: Duration = Duration::from_millis(200);
 
 /// Interprets the result of [`INFO_LUA`].
 ///
@@ -210,6 +215,64 @@ pub fn parse_info(value: &Value) -> Result<Info, String> {
         }),
         _ => Err(unexpected()),
     }
+}
+
+/// Reads version, cwd and the `vim.g.querymoon` flag from Neovim. Answered
+/// once startup (the user's config) is done; no timeout of its own, see
+/// [`await_past_prompts`].
+///
+/// # Errors
+///
+/// Describes an RPC failure or unexpected answer.
+pub async fn info(nvim: &Nvim) -> Result<Info, String> {
+    let value = nvim
+        .exec_lua(INFO_LUA, vec![])
+        .await
+        .map_err(|err| err.to_string())?;
+    parse_info(&value)
+}
+
+/// Activates the `querymoon` plugin: language server socket, working directory,
+/// the channel to report events on, and the buffer-local mappings for SQL
+/// buffers as (action, keys) pairs, and whether a Nerd Font is installed
+/// (default glyphs of the run signs). Requires the runtime directory in
+/// `QUERYMOON_RUNTIME`.
+///
+/// # Errors
+///
+/// The RPC calls fail or the plugin cannot be loaded.
+pub async fn attach_plugin(
+    nvim: &Nvim,
+    socket: &std::path::Path,
+    working_dir: &std::path::Path,
+    keymaps: &[(String, String)],
+    nerd_font: bool,
+) -> Result<(), String> {
+    let info = nvim.get_api_info().await.map_err(|e| e.to_string())?;
+    let channel = info
+        .first()
+        .and_then(Value::as_i64)
+        .ok_or("nvim did not report its channel id")?;
+    nvim.exec_lua(
+        ATTACH_LUA,
+        vec![
+            Value::from(socket.display().to_string()),
+            Value::from(working_dir.display().to_string()),
+            Value::from(channel),
+            Value::Map(
+                keymaps
+                    .iter()
+                    .map(|(action, keys)| {
+                        (Value::from(action.as_str()), Value::from(keys.as_str()))
+                    })
+                    .collect(),
+            ),
+            Value::from(nerd_font),
+        ],
+    )
+    .await
+    .map(drop)
+    .map_err(|e| format!("cannot load the querymoon plugin: {e}"))
 }
 
 /// Lua for [`open_file`]: the plugin must be loaded (an error otherwise), the open
@@ -395,6 +458,43 @@ pub fn is_at_prompt(mode: &[(Value, Value)]) -> bool {
     })
 }
 
+/// Awaits `request`, a call Neovim answers only once it is not busy, e.g. at
+/// startup while the user's config runs.
+///
+/// Neovim does not answer such a call while it waits at a prompt (a
+/// "-- More --" or "Press ENTER" prompt from the user's config, a `confirm()`),
+/// so this checks every [`PROMPT_POLL`] whether it does and calls `on_prompt`
+/// each time: the caller shows the editor so the user can answer. `timeout`
+/// counts only the time since Neovim was last seen at a prompt.
+///
+/// # Errors
+///
+/// Neovim did not answer within `timeout` and was not at a prompt.
+pub async fn await_past_prompts<T>(
+    nvim: &Nvim,
+    request: impl Future<Output = T>,
+    timeout: Duration,
+    mut on_prompt: impl FnMut(),
+) -> Result<T, String> {
+    let mut request = std::pin::pin!(request);
+    let mut since_prompt = tokio::time::Instant::now();
+    loop {
+        if let Ok(answer) = tokio::time::timeout(PROMPT_POLL, &mut request).await {
+            return Ok(answer);
+        }
+        match tokio::time::timeout(PROBE_TIMEOUT, nvim.get_mode()).await {
+            Ok(Ok(mode)) if is_at_prompt(&mode) => {
+                since_prompt = tokio::time::Instant::now();
+                on_prompt();
+            }
+            _ if since_prompt.elapsed() >= timeout => {
+                return Err(format!("nvim did not answer within {timeout:?}"));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Asks Neovim to write all modified file buffers and quit (see `save.lua`).
 /// `exited` resolves when the process has ended ([`Session::exited`]).
 /// Gives up after `timeout`, unless Neovim is then waiting at a prompt.
@@ -493,25 +593,16 @@ impl Session {
         Ok(session)
     }
 
-    /// Reads version, cwd and the `vim.g.querymoon` flag from Neovim.
+    /// Reads version, cwd and the `vim.g.querymoon` flag; see [`info`].
     ///
     /// # Errors
     ///
-    /// Describes a timeout, RPC failure or unexpected answer.
+    /// Describes an RPC failure or unexpected answer.
     pub async fn info(&self) -> Result<Info, String> {
-        let call = self.nvim.exec_lua(INFO_LUA, vec![]);
-        let value = tokio::time::timeout(INFO_TIMEOUT, call)
-            .await
-            .map_err(|_| format!("nvim did not answer within {INFO_TIMEOUT:?}"))?
-            .map_err(|err| err.to_string())?;
-        parse_info(&value)
+        info(&self.nvim).await
     }
 
-    /// Activates the `querymoon` plugin: language server socket, working directory,
-    /// the channel to report events on, and the buffer-local mappings for SQL
-    /// buffers as (action, keys) pairs, and whether a Nerd Font is installed
-    /// (default glyphs of the run signs). Requires the runtime directory in
-    /// `QUERYMOON_RUNTIME`.
+    /// Activates the `querymoon` plugin; see [`attach_plugin`].
     ///
     /// # Errors
     ///
@@ -523,32 +614,7 @@ impl Session {
         keymaps: &[(String, String)],
         nerd_font: bool,
     ) -> Result<(), String> {
-        let info = self.nvim.get_api_info().await.map_err(|e| e.to_string())?;
-        let channel = info
-            .first()
-            .and_then(Value::as_i64)
-            .ok_or("nvim did not report its channel id")?;
-        self.nvim
-            .exec_lua(
-                ATTACH_LUA,
-                vec![
-                    Value::from(socket.display().to_string()),
-                    Value::from(working_dir.display().to_string()),
-                    Value::from(channel),
-                    Value::Map(
-                        keymaps
-                            .iter()
-                            .map(|(action, keys)| {
-                                (Value::from(action.as_str()), Value::from(keys.as_str()))
-                            })
-                            .collect(),
-                    ),
-                    Value::from(nerd_font),
-                ],
-            )
-            .await
-            .map(drop)
-            .map_err(|e| format!("cannot load the querymoon plugin: {e}"))
+        attach_plugin(&self.nvim, socket, working_dir, keymaps, nerd_font).await
     }
 
     /// Opens a file with the plugin's configured open command; see [`open_file`].
@@ -579,6 +645,12 @@ impl Session {
                 .await
                 .map_or(unknown, |info| info.unwrap_or(unknown))
         }
+    }
+
+    /// Whether the process has ended.
+    #[must_use]
+    pub fn has_exited(&self) -> bool {
+        self.exit.borrow().is_some()
     }
 
     /// Kills the process, waits until it is gone and stops the RPC loop.

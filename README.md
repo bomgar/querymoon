@@ -219,6 +219,10 @@ end
   an empty buffer instead (e.g. for your own start setup), set
   `vim.g.querymoon_welcome = false` in your Neovim config; a start buffer your
   config already filled is left alone either way.
+- **Startup prompts:** if your config makes Neovim wait at a prompt while it
+  starts (e.g. "-- More --" because it printed more lines than fit, or "Press
+  ENTER"), the editor appears with that prompt; answer it as in a terminal and
+  startup continues.
 - **Quitting Neovim** (`:qa`) or a crash keeps the app open and offers a restart.
 - **Closing the app** (window close, Cmd+Q) saves all modified files first (like
   `:wall`) and quits Neovim cleanly, so no swap files are left. If a buffer cannot

@@ -37,6 +37,8 @@ export function logToBackend(level: LogLevel, message: string): Promise<void> {
 /** Mirrors `editor::EditorStatus` in the app crate. */
 export type EditorStatus =
   | { state: "starting" }
+  /** Still starting, but Neovim waits at a prompt (e.g. "-- More --" from the user's config). */
+  | { state: "prompt" }
   | {
       state: "ready";
       version: string;
