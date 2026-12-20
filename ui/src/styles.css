@@ -22,6 +22,8 @@
   --color-menu-selection: var(--color-selection);
   --color-search-bg: #fde68a;
   --color-search-fg: #1c1917;
+  --color-search-current-bg: #f59e0b;
+  --color-search-current-fg: #1c1917;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -40,6 +42,8 @@
     --color-menu-selection: var(--color-selection);
     --color-search-bg: #6b5a1e;
     --color-search-fg: #e7e5e4;
+    --color-search-current-bg: #d4a72c;
+    --color-search-current-fg: #16181d;
   }
 }
 
@@ -347,6 +351,12 @@ body,
   background: var(--color-search-bg);
   color: var(--color-search-fg);
   border-radius: 2px;
+}
+
+/* The current match, like Neovim's `CurSearch`. */
+.tree-row--selected .tree-match {
+  background: var(--color-search-current-bg);
+  color: var(--color-search-current-fg);
 }
 
 .tree-row {

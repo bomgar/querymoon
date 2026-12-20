@@ -85,7 +85,8 @@ cursor_animation = "smear"  # the cursor stretches along its path and settles; "
 
 # Theme overrides (colors otherwise come from your Neovim colorscheme).
 # Tokens: bg, surface, fg, muted, border, accent, selection, error, warning_fg,
-# warning_bg, menu, menu_selection, search_bg, search_fg.
+# warning_bg, menu, menu_selection, search_bg, search_fg, search_current_bg,
+# search_current_fg.
 [theme]
 accent = "#c4a7e7"
 ```

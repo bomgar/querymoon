@@ -91,6 +91,7 @@ end
 local theme_groups = {
   "Normal", "NormalFloat", "Comment", "WinSeparator", "Title", "Visual", "CursorLine",
   "Pmenu", "PmenuSel", "DiagnosticError", "DiagnosticWarn", "Search",
+  "CurSearch", "IncSearch",
 }
 
 --- The colorscheme as the app needs it: resolved fg/bg per group (-1 if unset).
