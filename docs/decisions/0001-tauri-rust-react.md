@@ -19,7 +19,9 @@ dialogs.
 - Task runner: **`just`** as the single entry point (`just check` runs what CI runs).
 - `rust-version` tracks current stable (an app has no reason to support old
   compilers; an old MSRV held dependencies back). Node is pinned via
-  `.node-version` (24; Vite needs ≥ 22.12), pnpm via `packageManager`.
+  `.node-version` (24), pnpm via `packageManager`.
+  2026-12-20: Node 24 is the only supported version (frontend test dependencies
+  fail on older Node 22 releases; #178).
 - Logging with `tracing`, filter from `QUERYMOON_LOG`; invalid values fall back
   to `info` with a warning.
 - `ui/src/backend.ts` is the only place that calls Tauri commands; Tauri commands
