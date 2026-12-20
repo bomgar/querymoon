@@ -22,7 +22,10 @@ import {
 } from "./model";
 
 function apply(...events: QueryEvent[]): ResultsState {
-  return events.reduce((s, event) => resultsReducer(s, { type: "event", event }), EMPTY_RESULTS);
+  return events.reduce(
+    (s, event) => resultsReducer(s, { type: "event", at: 0, event }),
+    EMPTY_RESULTS,
+  );
 }
 
 function run(state: ResultsState, path = "/w/q.sql"): RunState {
@@ -85,9 +88,10 @@ describe("results reducer", () => {
       index: 1,
     });
     expect(run(state).selected).toBe(1);
-    state = resultsReducer(state, { type: "event", event: updateFinished });
+    state = resultsReducer(state, { type: "event", at: 0, event: updateFinished });
     state = resultsReducer(state, {
       type: "event",
+      at: 0,
       event: { type: "runFinished", runId: 1, status: "completed" },
     });
     const done = run(state);
@@ -104,6 +108,26 @@ describe("results reducer", () => {
       elapsedMs: 12,
     });
     expect(done.statements[1]).toMatchObject({ command: "UPDATE", rowsAffected: 2 });
+  });
+
+  it("records when each statement started running", () => {
+    let state = apply(started);
+    expect(run(state).statements.map((s) => s.startedAt)).toEqual([null, null]);
+    state = resultsReducer(state, {
+      type: "event",
+      at: 1_000,
+      event: { type: "statementStarted", runId: 1, index: 0 },
+    });
+    state = resultsReducer(state, { type: "event", at: 1_500, event: rowsFinished });
+    state = resultsReducer(state, {
+      type: "event",
+      at: 2_000,
+      event: { type: "statementStarted", runId: 1, index: 1 },
+    });
+    expect(run(state).statements.map((s) => s.startedAt)).toEqual([1_000, 2_000]);
+    // Later events (finishing, selecting) keep it.
+    state = resultsReducer(state, { type: "select", path: "/w/q.sql", index: 0 });
+    expect(run(state).statements[0]?.startedAt).toBe(1_000);
   });
 
   it("keeps the count of rows a data-modifying statement did not keep", () => {
@@ -171,20 +195,26 @@ describe("results reducer", () => {
     let state = apply(started, rowsFinished);
     state = resultsReducer(state, {
       type: "event",
+      at: 0,
       event: { ...started, runId: 2, statements: ["select 2"] },
     });
     expect(run(state).runId).toBe(2);
     // Events of the replaced run change nothing.
     const after = resultsReducer(state, {
       type: "event",
+      at: 0,
       event: { type: "runFinished", runId: 1, status: "completed" },
     });
     expect(after).toBe(state);
-    expect(resultsReducer(state, { type: "event", event: { ...updateFinished, runId: 99 } })).toBe(
-      state,
-    );
     expect(
-      resultsReducer(state, { type: "event", event: { ...updateFinished, runId: 2, index: 7 } }),
+      resultsReducer(state, { type: "event", at: 0, event: { ...updateFinished, runId: 99 } }),
+    ).toBe(state);
+    expect(
+      resultsReducer(state, {
+        type: "event",
+        at: 0,
+        event: { ...updateFinished, runId: 2, index: 7 },
+      }),
     ).toBe(state);
   });
 
@@ -218,7 +248,7 @@ describe("results reducer", () => {
     let state = apply(started, { type: "statementStarted", runId: 1, index: 0 }, rejected);
     expect(run(state)).toMatchObject({ runId: 1, rejection: "A query is already running on pg" });
     // Its events still arrive.
-    state = resultsReducer(state, { type: "event", event: rowsFinished });
+    state = resultsReducer(state, { type: "event", at: 0, event: rowsFinished });
     expect(run(state).statements[0]?.rows).toEqual(numberRows(1, 3));
     state = resultsReducer(state, { type: "dismissRejection", path: "/w/q.sql" });
     expect(run(state).rejection).toBeNull();
@@ -227,9 +257,10 @@ describe("results reducer", () => {
     // A finished run is replaced by the rejection.
     state = resultsReducer(state, {
       type: "event",
+      at: 0,
       event: { type: "runFinished", runId: 1, status: "completed" },
     });
-    state = resultsReducer(state, { type: "event", event: rejected });
+    state = resultsReducer(state, { type: "event", at: 0, event: rejected });
     expect(state.buffers["/w/q.sql"]?.kind).toBe("rejected");
   });
 
@@ -300,6 +331,7 @@ describe("results reducer", () => {
     const rejected = apply({ type: "runRejected", path: "/x", connectionId: "pg", message: "m" });
     const unknown = resultsReducer(rejected, {
       type: "event",
+      at: 0,
       event: { type: "resultClosed", connectionId: "pg", resultId: 1, message: "x" },
     });
     expect(unknown).toBe(rejected);
@@ -398,6 +430,7 @@ function statement(overrides: Partial<StatementState>): StatementState {
     sql: "select 1",
     readOnly: true,
     status: "done",
+    startedAt: null,
     elapsedMs: 5,
     columns: null,
     rows: [],
@@ -554,17 +587,20 @@ describe("editing cells", () => {
     // The abort that follows says nothing about changes that are gone.
     const quiet = act(discarded, {
       type: "event",
+      at: 0,
       event: { type: "editsAborted", runId: 1, index: 0 },
     });
     expect(edit(quiet).message).toBeNull();
     const aborted = act(previewing, {
       type: "event",
+      at: 0,
       event: { type: "editsAborted", runId: 1, index: 0 },
     });
     expect(edit(aborted)).toMatchObject({ previewing: false, changes: { 0: { 1: "b" } } });
     expect(edit(aborted).message).toMatch(/Not applied/);
     const failed = act(previewing, {
       type: "event",
+      at: 0,
       event: { type: "editsFailed", runId: 1, index: 0, row: 0, message: "conflict" },
     });
     expect(edit(failed)).toMatchObject({
@@ -578,6 +614,7 @@ describe("editing cells", () => {
     expect(edit(act(failed, { type: "previewStarted", runId: 1, index: 0 })).failedRow).toBeNull();
     const applied = act(previewing, {
       type: "event",
+      at: 0,
       event: { type: "editsApplied", runId: 1, index: 0, message: "saved" },
     });
     expect(edit(applied)).toMatchObject({ previewing: false, changes: {}, message: "saved" });

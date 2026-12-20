@@ -385,6 +385,44 @@ describe("ResultsPane", () => {
     }
   });
 
+  it("counts the running time from the statement's start across buffer and tab switches", async () => {
+    const fake = fakeResultsSource();
+    const view = render(<Harness source={fake.source} active={FILE} />);
+    await screen.findByText("Run a query to see results");
+    vi.useFakeTimers();
+    try {
+      fake.push(startRun(["select 1", "select pg_sleep(100)"]), rows(0, [["1", "a"]]), {
+        type: "statementStarted",
+        runId: 1,
+        index: 1,
+      });
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(screen.getByText("Running… 30.00 s")).toBeInTheDocument();
+      // Another buffer and back: the time goes on from the start.
+      view.rerender(
+        <Harness source={fake.source} active={{ path: "/w/other.sql", connectionId: "pg" }} />,
+      );
+      expect(screen.queryByText(/Running…/)).not.toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      view.rerender(<Harness source={fake.source} active={FILE} />);
+      expect(screen.getByText("Running… 35.00 s")).toBeInTheDocument();
+      // Another statement tab and back.
+      fireEvent.click(screen.getByRole("tab", { name: /^1:/ }));
+      expect(screen.queryByText(/Running… \d/)).not.toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      fireEvent.click(screen.getByRole("tab", { name: /^2:/ }));
+      expect(screen.getByText("Running… 37.00 s")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("resizes the row-number column", async () => {
     const { fake } = await setup();
     fake.push(startRun(["select n, name from t"]), rows(0, [["1", "Ada"]]));
