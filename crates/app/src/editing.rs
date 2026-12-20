@@ -32,6 +32,8 @@ pub struct EditTarget {
     pub kinds: Vec<ColumnKind>,
     /// Per result column: the database's type name, if known (`bpchar`, ...).
     pub types: Vec<String>,
+    /// A SQLite `STRICT` table: its `ANY` columns have no affinity.
+    pub strict: bool,
     /// The result columns that identify a row, in key order.
     pub key: Vec<usize>,
     /// Per result column: why it cannot be edited (`None`: it can).
@@ -204,6 +206,7 @@ pub fn target(
         columns,
         kinds: kinds.to_vec(),
         types: Vec::new(),
+        strict: false,
         key,
         locked,
     })
@@ -345,11 +348,28 @@ fn value(cell: &Cell, kind: ColumnKind, dialect: Dialect) -> String {
     }
 }
 
+/// Whether `text` is how the grid shows a number SQLite stores (an integer,
+/// or a real as Rust prints it; see `sqlite_exec::cell`), so a value shown
+/// like this may be stored as a number or as text.
+fn shown_as_number(text: &str) -> bool {
+    text.parse::<i64>().is_ok_and(|i| i.to_string() == text)
+        || text
+            .parse::<f64>()
+            .is_ok_and(|f| f.is_finite() && format!("{f:?}") == text)
+}
+
 impl EditTarget {
     /// The same with the result columns' type names.
     #[must_use]
     pub fn with_types(mut self, types: Vec<String>) -> Self {
         self.types = types;
+        self
+    }
+
+    /// The same for a SQLite `STRICT` table (or not).
+    #[must_use]
+    pub fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
         self
     }
 
@@ -370,6 +390,52 @@ impl EditTarget {
 
     fn kind(&self, index: usize) -> ColumnKind {
         self.kinds.get(index).copied().unwrap_or(ColumnKind::Text)
+    }
+
+    /// A SQLite column without affinity (no declared type, or `ANY` in a
+    /// `STRICT` table; elsewhere `ANY` has `NUMERIC` affinity): each row's
+    /// value keeps its own type (`5 = '5'` is false), whatever the column's
+    /// kind (taken from its first value or the declared type) says.
+    fn untyped(&self, index: usize) -> bool {
+        self.dialect == Dialect::Sqlite
+            && self
+                .types
+                .get(index)
+                .is_some_and(|t| t.is_empty() || (self.strict && t == "any"))
+    }
+
+    /// The condition that an untyped column holds the value the grid shows
+    /// as `text`: one shown like a number may be stored as one or as text.
+    fn untyped_equals(&self, index: usize, text: &str) -> String {
+        let column = self.column(index);
+        let literal = string_literal(text, self.dialect);
+        if shown_as_number(text) {
+            format!("{column} in ({text}, {literal})")
+        } else {
+            format!("{column} = {literal}")
+        }
+    }
+
+    /// The new value of a column as SQL. In an untyped column it keeps the
+    /// row's own type: text stays text, a number written as a number stays
+    /// one; a row loaded as `NULL` has no type of its own and takes the
+    /// column's kind.
+    fn new_value(&self, index: usize, loaded: &Cell, cell: &Cell) -> String {
+        let kind = self.kind(index);
+        match (cell, loaded) {
+            (Some(text), Some(old)) if self.untyped(index) && is_number(text) => {
+                let literal = string_literal(text, self.dialect);
+                if shown_as_number(old) {
+                    format!(
+                        "case typeof({}) when 'text' then {literal} else {text} end",
+                        self.column(index)
+                    )
+                } else {
+                    literal
+                }
+            }
+            _ => value(cell, kind, self.dialect),
+        }
     }
 
     /// The condition that a column still has the value it was loaded with,
@@ -393,6 +459,7 @@ impl EditTarget {
                 "cast({column} as char) = {}",
                 string_literal(text, self.dialect)
             ),
+            Dialect::Sqlite if self.untyped(index) => self.untyped_equals(index, text),
             Dialect::Sqlite => format!(
                 "{column} = {}",
                 value(loaded, self.kind(index), self.dialect)
@@ -466,6 +533,10 @@ impl EditTarget {
                         )
                     })?
                 }
+                (_, Some(text)) if self.untyped(index) => {
+                    conditions.push(self.untyped_equals(index, text));
+                    continue;
+                }
                 _ => value(loaded, self.kind(index), self.dialect),
             };
             conditions.push(format!("{} = {literal}", self.column(index)));
@@ -479,7 +550,7 @@ impl EditTarget {
                 format!(
                     "{} = {}",
                     self.column(index),
-                    value(cell, self.kind(index), self.dialect)
+                    self.new_value(index, &edit.original[index], cell)
                 )
             })
             .collect();
@@ -695,6 +766,70 @@ mod tests {
             "update public.users\nset Note = 1.5e3, name = 'a\\b'\n\
              where id = 5 and name = 'O''Brien' and Note is null"
         );
+    }
+
+    #[test]
+    fn untyped_sqlite_columns_use_each_rows_own_type() {
+        // `name` and `Note` without declared type; `id` declared.
+        let t = users(Dialect::Sqlite).with_types(names(&["integer", "", "", "blob"]));
+        let sql = |original: &[Option<&str>], changes: &[(usize, Option<&str>)]| {
+            t.update(&edit(0, original, changes)).unwrap().unwrap().sql
+        };
+        // Shown as a number: stored as one or as text; the new number keeps
+        // whichever it is.
+        assert_eq!(
+            sql(
+                &[Some("5"), Some("1.5"), Some("-3"), None],
+                &[(1, Some("2.5")), (2, Some("x"))]
+            ),
+            "update public.users\nset Note = 'x', \
+             name = case typeof(name) when 'text' then '2.5' else 2.5 end\n\
+             where id = 5 and name in (1.5, '1.5') and Note in (-3, '-3')"
+        );
+        // Not shown like a number (`007`, `1e3`): text, and a number written
+        // over it stays text. The column's kind (here a number) does not count.
+        assert_eq!(
+            sql(
+                &[Some("5"), Some("007"), Some("1e3"), None],
+                &[(1, Some("8")), (2, Some("9"))]
+            ),
+            "update public.users\nset Note = '9', name = '8'\n\
+             where id = 5 and name = '007' and Note = '1e3'"
+        );
+        // `NULL` has no type of its own: the column's kind decides.
+        assert_eq!(
+            sql(
+                &[Some("5"), None, None, None],
+                &[(1, Some("8")), (2, Some("9"))]
+            ),
+            "update public.users\nset Note = 9, name = '8'\n\
+             where id = 5 and name is null and Note is null"
+        );
+        // `ANY` has no affinity only in a `STRICT` table.
+        let any = users(Dialect::Sqlite).with_types(names(&["integer", "any", "any", "blob"]));
+        let change = edit(0, &[Some("5"), Some("1"), None, None], &[(1, Some("2"))]);
+        assert_eq!(
+            any.update(&change).unwrap().unwrap().sql,
+            "update public.users\nset name = '2'\nwhere id = 5 and name = '1'"
+        );
+        assert_eq!(
+            any.with_strict(true).update(&change).unwrap().unwrap().sql,
+            "update public.users\nset name = case typeof(name) when 'text' then '2' else 2 end\n\
+             where id = 5 and name in (1, '1')"
+        );
+        // An untyped key matches either type too.
+        let keyed = users(Dialect::Sqlite).with_types(names(&["", "text", "", ""]));
+        let sql = keyed
+            .update(&edit(0, &[Some("5"), Some("a"), None, None], &[(1, None)]))
+            .unwrap()
+            .unwrap()
+            .sql;
+        assert_eq!(
+            sql,
+            "update public.users\nset name = null\nwhere id in (5, '5') and name = 'a'"
+        );
+        assert!(shown_as_number("-12") && shown_as_number("2.5") && shown_as_number("1e20"));
+        assert!(!shown_as_number("1.50") && !shown_as_number("+1") && !shown_as_number("inf"));
     }
 
     #[test]

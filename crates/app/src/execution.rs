@@ -2634,6 +2634,152 @@ mod tests {
         assert!(err.contains("its key id is cut"), "{err}");
     }
 
+    /// Edits column 1 of a table `t (id, v, note)` and returns `typeof(v):v` per row.
+    async fn edit_untyped(f: &Fixture, edits: &[RowEdit]) -> Vec<Option<String>> {
+        let run = run_ok(f, &["select id, v, note from t order by id"]).await;
+        let preview = f.execution.preview_edits(run, 0, edits).await.unwrap();
+        f.execution.apply_edits(preview.id).await.unwrap();
+        column(&probe(f), "select typeof(v) || ':' || v from t order by id")
+    }
+
+    #[tokio::test]
+    async fn untyped_columns_keep_each_rows_own_type() {
+        let f = fixture(10);
+        // A column without declared type has no affinity: `5 = '5'` is false.
+        // The grid's kind of `v` comes from the first row: text here.
+        run_ok(
+            &f,
+            &[
+                "create table t (id integer primary key, v, note text)",
+                "insert into t values (1, 'abc', null), (2, 5, null), (3, '7', null), \
+                 (4, 2.5, null)",
+            ],
+        )
+        .await;
+        let stored = edit_untyped(
+            &f,
+            &[
+                change(0, [Some("1"), Some("abc"), None], 1, Some("9")),
+                change(1, [Some("2"), Some("5"), None], 1, Some("6")),
+                change(2, [Some("3"), Some("7"), None], 1, Some("8")),
+                change(3, [Some("4"), Some("2.5"), None], 1, Some("3.5")),
+            ],
+        )
+        .await;
+        assert_eq!(
+            stored,
+            [
+                Some("text:9".into()),
+                Some("integer:6".into()),
+                Some("text:8".into()),
+                Some("real:3.5".into()),
+            ]
+        );
+        // What the preview shows: each row matches whichever type it has.
+        let run = run_ok(&f, &["select id, v, note from t order by id"]).await;
+        let preview = f
+            .execution
+            .preview_edits(
+                run,
+                0,
+                &[
+                    change(0, [Some("1"), Some("9"), None], 1, Some("10")),
+                    change(2, [Some("3"), Some("8"), None], 1, Some("y")),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            preview.statements,
+            [
+                "update t\nset v = case typeof(v) when 'text' then '10' else 10 end\n\
+                 where id = 1 and v in (9, '9');",
+                "update t\nset v = 'y'\nwhere id = 3 and v in (8, '8');",
+            ]
+        );
+        f.execution.abort_edits(preview.id).unwrap();
+        // The other way round: a number first, text later.
+        run_ok(
+            &f,
+            &[
+                "delete from t",
+                "insert into t values (1, 5, null), (2, '7', null), (3, 'abc', null)",
+            ],
+        )
+        .await;
+        let stored = edit_untyped(
+            &f,
+            &[
+                change(0, [Some("1"), Some("5"), None], 1, Some("x")),
+                change(1, [Some("2"), Some("7"), None], 1, Some("8")),
+                change(2, [Some("3"), Some("abc"), None], 1, Some("1")),
+            ],
+        )
+        .await;
+        assert_eq!(
+            stored,
+            [
+                Some("text:x".into()),
+                Some("text:8".into()),
+                Some("text:1".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn any_columns_of_strict_tables_keep_each_rows_own_type() {
+        let f = fixture(10);
+        // `ANY` in a `STRICT` table has no affinity either.
+        run_ok(
+            &f,
+            &[
+                "create table t (id integer primary key, v any, note text) strict",
+                "insert into t values (1, 5, null), (2, '7', null)",
+            ],
+        )
+        .await;
+        let stored = edit_untyped(
+            &f,
+            &[
+                change(0, [Some("1"), Some("5"), None], 1, Some("6")),
+                change(1, [Some("2"), Some("7"), None], 1, Some("8")),
+            ],
+        )
+        .await;
+        assert_eq!(stored, [Some("integer:6".into()), Some("text:8".into())]);
+    }
+
+    #[tokio::test]
+    async fn untyped_keys_match_either_type() {
+        let f = fixture(10);
+        // An untyped key, and the rowid of a table without primary key (an
+        // integer, with a declared type).
+        run_ok(
+            &f,
+            &[
+                "create table u (k primary key, v, note)",
+                "insert into u values ('1', 'a', null), (2, 'b', null)",
+                "create table w (v, note)",
+                "insert into w values ('b', null)",
+            ],
+        )
+        .await;
+        for (select, key, condition) in [
+            ("select k, v, note from u order by k", "2", "k in (2, '2')"),
+            ("select rowid, v, note from w", "1", "rowid = 1"),
+        ] {
+            let run = run_ok(&f, &[select]).await;
+            let edit = change(0, [Some(key), Some("b"), None], 1, Some("c"));
+            let preview = f.execution.preview_edits(run, 0, &[edit]).await.unwrap();
+            assert!(
+                preview.statements[0].contains(&format!("where {condition} and v = 'b'")),
+                "{:?}",
+                preview.statements
+            );
+            f.execution.abort_edits(preview.id).unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn a_conflict_saves_nothing() {
         let f = fixture(10);

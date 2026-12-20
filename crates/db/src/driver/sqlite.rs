@@ -6,7 +6,7 @@ use super::{
     Column, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation, RelationKind,
     TransactionState, referential_action,
 };
-use rusqlite::{Connection, InterruptHandle, OpenFlags};
+use rusqlite::{Connection, InterruptHandle, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -278,6 +278,23 @@ impl SqliteSession {
                 })
             })
             .collect()
+        })
+        .await
+    }
+
+    /// Whether a table is `STRICT`: there a column declared `ANY` has no
+    /// affinity (elsewhere it has `NUMERIC` affinity). `false` for views and
+    /// unknown tables.
+    pub async fn strict(&self, schema: &str, relation: &str) -> Result<bool, DbError> {
+        let (schema, relation) = (schema.to_owned(), relation.to_owned());
+        self.with_conn(move |c| {
+            c.query_row(
+                "select \"strict\" from pragma_table_list where schema = ?1 and name = ?2",
+                [&schema, &relation],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map(|strict| strict.unwrap_or(0) != 0)
         })
         .await
     }
@@ -948,6 +965,24 @@ mod tests {
             panic!("should fail");
         };
         assert!(err.message.contains("not a database"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn tells_strict_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = sample_db(dir.path());
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("create table s (id integer primary key, v any) strict")
+            .unwrap();
+        let session = Session::connect(&ConnectTarget::Sqlite { path })
+            .await
+            .unwrap();
+        assert!(session.strict("main", "s").await.unwrap());
+        assert!(!session.strict("main", "users").await.unwrap());
+        assert!(!session.strict("main", "active_users").await.unwrap());
+        assert!(!session.strict("main", "gone").await.unwrap());
+        session.close().await;
     }
 
     #[tokio::test]
