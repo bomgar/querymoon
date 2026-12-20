@@ -298,9 +298,10 @@ impl Execution {
             return Err(Failure::new(err.0));
         }
         let cancelled = Arc::new(AtomicBool::new(false));
-        let Some(guard) = self.claim(connection, &cancelled, &session) else {
+        let Some(guard) = self.claim(connection, &cancelled) else {
             return Err(busy());
         };
+        guard.arm(&session);
         self.replace_open_result(connection);
         let auto_commit = self.flags(connection).auto_commit;
         let result = apply_in_session(&session, &pending.updates, auto_commit).await;

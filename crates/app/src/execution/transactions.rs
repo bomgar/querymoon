@@ -184,9 +184,10 @@ impl Execution {
         }
         let session = self.sessions.session(connection).await?;
         let cancelled = Arc::new(AtomicBool::new(false));
-        let Some(guard) = self.claim(connection, &cancelled, &session) else {
+        let Some(guard) = self.claim(connection, &cancelled) else {
             return Err(busy());
         };
+        guard.arm(&session);
         let (result, verb) = match end {
             TransactionEnd::Commit => (session.commit().await, "commit"),
             TransactionEnd::Rollback => (session.rollback().await, "rollback"),
