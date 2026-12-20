@@ -19,6 +19,8 @@ pub const TOKENS: &[&str] = &[
     "warning_bg",
     "menu",
     "menu_selection",
+    "search_bg",
+    "search_fg",
 ];
 
 /// Tauri event carrying the current [`Theme`].
@@ -107,6 +109,7 @@ pub fn derive(colors: &NvimColors) -> Theme {
         .or_else(|| bg_of("CursorLine"))
         .unwrap_or_else(|| surface.mix(fg, 0.15));
     let warning = fg_of("DiagnosticWarn").unwrap_or(Rgb(0xd9, 0xa4, 0x41));
+    let accent = fg_of("Title").unwrap_or_else(|| surface.mix(fg, 0.7));
     let tokens = [
         ("bg", bg),
         ("surface", surface),
@@ -119,10 +122,7 @@ pub fn derive(colors: &NvimColors) -> Theme {
             "border",
             fg_of("WinSeparator").unwrap_or_else(|| surface.mix(fg, 0.2)),
         ),
-        (
-            "accent",
-            fg_of("Title").unwrap_or_else(|| surface.mix(fg, 0.7)),
-        ),
+        ("accent", accent),
         ("selection", selection),
         (
             "error",
@@ -132,6 +132,12 @@ pub fn derive(colors: &NvimColors) -> Theme {
         ("warning_bg", surface.mix(warning, 0.18)),
         ("menu", bg_of("Pmenu").unwrap_or(bg)),
         ("menu_selection", bg_of("PmenuSel").unwrap_or(selection)),
+        // Search matches look like Neovim's (`Search`).
+        (
+            "search_bg",
+            bg_of("Search").unwrap_or_else(|| surface.mix(accent, 0.35)),
+        ),
+        ("search_fg", fg_of("Search").unwrap_or(fg)),
     ];
     Theme {
         scheme: Some(colors.scheme),
@@ -240,6 +246,7 @@ mod tests {
                 ("PmenuSel", None, Some(0x26233a)),
                 ("DiagnosticError", Some(0xeb6f92), None),
                 ("DiagnosticWarn", Some(0xf6c177), None),
+                ("Search", Some(0x191724), Some(0xf6c177)),
             ],
         ));
         assert_eq!(theme.scheme, Some(Scheme::Dark));
@@ -253,6 +260,8 @@ mod tests {
         assert_eq!(token("selection"), "#403d52");
         assert_eq!(token("menu"), "#1f1d2e");
         assert_eq!(token("menu_selection"), "#26233a");
+        assert_eq!(token("search_bg"), "#f6c177");
+        assert_eq!(token("search_fg"), "#191724");
         assert_eq!(token("error"), "#eb6f92");
         assert_eq!(token("warning_fg"), "#f6c177");
         assert_eq!(theme.tokens.len(), TOKENS.len());
@@ -273,6 +282,8 @@ mod tests {
         assert_eq!(token("selection"), "#d9d9d9");
         assert_eq!(token("menu"), token("bg"));
         assert_eq!(token("menu_selection"), token("selection"));
+        assert_eq!(token("search_fg"), "#000000");
+        assert_ne!(token("search_bg"), token("surface"));
         // Without even Normal, defaults per light/dark.
         let empty = derive(&colors(Scheme::Dark, &[]));
         assert_eq!(empty.tokens["surface"], "#1c1c1c");

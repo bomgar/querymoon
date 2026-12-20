@@ -20,6 +20,8 @@
   --color-selection: #e7e5e4;
   --color-menu: var(--color-surface);
   --color-menu-selection: var(--color-selection);
+  --color-search-bg: #fde68a;
+  --color-search-fg: #1c1917;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -36,6 +38,8 @@
     --color-selection: #2a2f3a;
     --color-menu: var(--color-surface);
     --color-menu-selection: var(--color-selection);
+    --color-search-bg: #6b5a1e;
+    --color-search-fg: #e7e5e4;
   }
 }
 
@@ -338,10 +342,11 @@ body,
   white-space: nowrap;
 }
 
+/* Like Neovim's `Search` highlight. */
 .tree-match {
-  background: none;
-  color: var(--color-accent);
-  font-weight: 600;
+  background: var(--color-search-bg);
+  color: var(--color-search-fg);
+  border-radius: 2px;
 }
 
 .tree-row {

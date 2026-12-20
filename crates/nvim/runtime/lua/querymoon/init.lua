@@ -90,7 +90,7 @@ end
 -- Highlight groups the app derives its theme from.
 local theme_groups = {
   "Normal", "NormalFloat", "Comment", "WinSeparator", "Title", "Visual", "CursorLine",
-  "Pmenu", "PmenuSel", "DiagnosticError", "DiagnosticWarn",
+  "Pmenu", "PmenuSel", "DiagnosticError", "DiagnosticWarn", "Search",
 }
 
 --- The colorscheme as the app needs it: resolved fg/bg per group (-1 if unset).
