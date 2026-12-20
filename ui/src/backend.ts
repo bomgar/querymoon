@@ -469,6 +469,26 @@ export function newSqlFile(id: string, name: string): Promise<string> {
   return invoke<string>("connection_new_sql_file", { id, name });
 }
 
+/** Renames a SQL file of a connection (its buffer follows); resolves to the new path. */
+export function renameSqlFile(id: string, name: string, newName: string): Promise<string> {
+  return invoke<string>("sql_file_rename", { id, name, newName });
+}
+
+/** Copies a SQL file of a connection to a new file; resolves to its path. */
+export function duplicateSqlFile(id: string, name: string, newName: string): Promise<string> {
+  return invoke<string>("sql_file_duplicate", { id, name, newName });
+}
+
+/** Whether a SQL file of a connection is open in the editor with unsaved changes. */
+export function sqlFileModified(id: string, name: string): Promise<boolean> {
+  return invoke<boolean>("sql_file_modified", { id, name });
+}
+
+/** Deletes a SQL file of a connection permanently (its buffer is wiped). */
+export function deleteSqlFile(id: string, name: string): Promise<void> {
+  return invoke<void>("sql_file_delete", { id, name });
+}
+
 // ---- Query results --------------------------------------------------------------
 
 /** Mirrors `driver::ColumnKind`. */

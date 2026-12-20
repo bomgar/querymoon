@@ -574,6 +574,49 @@ impl Editor {
         querymoon_nvim::session::open_file(&nvim, path).await
     }
 
+    /// After a file was renamed on disk: its buffer, if any, takes the new name.
+    /// Nothing to do while Neovim is not running.
+    ///
+    /// # Errors
+    ///
+    /// The RPC error.
+    pub async fn file_renamed(
+        &self,
+        old: &std::path::Path,
+        new: &std::path::Path,
+    ) -> Result<(), String> {
+        match self.nvim().await {
+            Ok(nvim) => querymoon_nvim::session::file_renamed(&nvim, old, new).await,
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// After a file was deleted on disk: its buffer, if any, is wiped.
+    /// Nothing to do while Neovim is not running.
+    ///
+    /// # Errors
+    ///
+    /// The RPC error.
+    pub async fn file_deleted(&self, path: &std::path::Path) -> Result<(), String> {
+        match self.nvim().await {
+            Ok(nvim) => querymoon_nvim::session::file_deleted(&nvim, path).await,
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Whether a file is open with unsaved changes (`false` while Neovim is not
+    /// running).
+    ///
+    /// # Errors
+    ///
+    /// The RPC error.
+    pub async fn file_modified(&self, path: &std::path::Path) -> Result<bool, String> {
+        match self.nvim().await {
+            Ok(nvim) => querymoon_nvim::session::file_modified(&nvim, path).await,
+            Err(_) => Ok(false),
+        }
+    }
+
     /// Shows the statements that save edited result cells in a floating window
     /// in Neovim (applied or aborted from there, through the language server).
     ///
@@ -2176,6 +2219,180 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         drop(session);
+        editor.set_session(None).await;
+    }
+
+    /// Renaming and deleting SQL files from the tree, with real processes: the
+    /// buffer follows a rename (unsaved changes kept, writable, the language
+    /// server moved to the new document) and is wiped when the file is deleted.
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // One scenario; splitting it restarts Neovim per step.
+    async fn renamed_and_deleted_files_take_their_buffers_along() {
+        let home = tempfile::tempdir().unwrap();
+        let wd = home.path().join("work");
+        let sql_dir = wd.join("connections/local/sql");
+        std::fs::create_dir_all(&sql_dir).unwrap();
+        std::fs::write(sql_dir.join("a.sql"), "select 1;\n").unwrap();
+        std::fs::write(sql_dir.join("other.sql"), "select 2;\n").unwrap();
+
+        let runtime = crate::runtime_dir::RuntimeDir::create_in(home.path()).unwrap();
+        let documents = querymoon_lsp::Documents::new(&wd);
+        let _socket =
+            querymoon_lsp::socket::LspSocket::bind(&runtime.socket(), test_context(&documents))
+                .unwrap();
+        let editor = Arc::new(Editor::default());
+        let mut launch_input = input(&wd, home.path());
+        launch_input.plugin = Some(PluginSetup {
+            runtime: runtime.runtime(),
+            socket: runtime.socket(),
+            keymaps: Vec::new(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
+        });
+        editor.configure(launch_input, Arc::new(|_| {}));
+        let buffers: Arc<Mutex<Vec<ActiveBuffer>>> = Arc::default();
+        let record = Arc::clone(&buffers);
+        editor.on_active_buffer(Arc::new(move |b| record.lock().unwrap().push(b.clone())));
+        editor.start().await.unwrap();
+
+        let uri = |p: &Path| format!("file://{}", p.display());
+        let wait_for_documents = async |expected: &[&Path]| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let all_open = expected.iter().all(|p| documents.get(&uri(p)).is_some());
+                if all_open && documents.len() == expected.len() {
+                    return;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "documents never became {expected:?}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let nvim = editor.nvim().await.unwrap();
+        let lua = async |code: &str| nvim.exec_lua(code, vec![]).await.unwrap();
+
+        // Nothing open: a rename or delete has nothing to follow.
+        let other = crate::sql_files::existing(&sql_dir, "other.sql").unwrap();
+        assert!(!editor.file_modified(&other).await.unwrap());
+        editor.file_deleted(&other).await.unwrap();
+        editor.file_renamed(&other, &other).await.unwrap();
+
+        // `other.sql` is the alternate buffer of `a.sql`'s window.
+        editor.open_file(&other).await.unwrap();
+        let a = crate::sql_files::existing(&sql_dir, "a.sql").unwrap();
+        editor.open_file(&a).await.unwrap();
+        wait_for_documents(&[&a, &other]).await;
+        assert!(!editor.file_modified(&a).await.unwrap());
+
+        // Unsaved changes survive the rename and are still unsaved.
+        lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'select 42;' })").await;
+        assert!(editor.file_modified(&a).await.unwrap());
+        let (old, renamed) = crate::sql_files::rename(&sql_dir, "a.sql", "b").unwrap();
+        editor.file_renamed(&old, &renamed).await.unwrap();
+        wait_for_documents(&[&renamed, &other]).await;
+        wait_for_lua(
+            &nvim,
+            &format!(
+                "return vim.api.nvim_buf_get_name(0) == '{}' and vim.bo.modified",
+                renamed.display()
+            ),
+        )
+        .await;
+        // The unsaved text reaches the server (changes are sent debounced).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while documents.get(&uri(&renamed)).map(|d| d.text).as_deref() != Some("select 42;\n") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "unsaved text not sent"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            lua("return vim.fn.bufnr('a.sql')").await.as_i64(),
+            Some(-1),
+            "no buffer keeps the old name"
+        );
+        // Written to the new name without `!`.
+        lua("vim.cmd('silent write')").await;
+        assert_eq!(std::fs::read_to_string(&renamed).unwrap(), "select 42;\n");
+        assert!(!old.exists());
+        // The header saw the new name.
+        let seen = |name: &str| {
+            buffers
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|b| b.path.as_deref().is_some_and(|p| p.ends_with(name)))
+        };
+        assert!(seen("b.sql"));
+
+        // An unmodified buffer follows too, also when it is not the current one.
+        let (old, renamed_other) =
+            crate::sql_files::rename(&sql_dir, "other.sql", "third").unwrap();
+        editor.file_renamed(&old, &renamed_other).await.unwrap();
+        wait_for_documents(&[&renamed, &renamed_other]).await;
+        wait_for_lua(
+            &nvim,
+            &format!(
+                "return vim.fn.bufnr('{}') > 0 and vim.fn.bufnr('other.sql') == -1",
+                renamed_other.display()
+            ),
+        )
+        .await;
+
+        // An unloaded buffer follows too and can be written once loaded again.
+        lua("vim.cmd('bunload third.sql')").await;
+        wait_for_documents(&[&renamed]).await;
+        let (old, renamed_other) =
+            crate::sql_files::rename(&sql_dir, "third.sql", "fourth").unwrap();
+        editor.file_renamed(&old, &renamed_other).await.unwrap();
+        wait_for_lua(
+            &nvim,
+            &format!(
+                "local b = vim.fn.bufnr('{}') \
+                 return b > 0 and not vim.api.nvim_buf_is_loaded(b) and vim.bo[b].buflisted \
+                 and vim.fn.bufnr('third.sql') == -1",
+                renamed_other.display()
+            ),
+        )
+        .await;
+        lua("vim.cmd('buffer fourth.sql') vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'select 4;' }) vim.cmd('silent write')").await;
+        assert_eq!(
+            std::fs::read_to_string(&renamed_other).unwrap(),
+            "select 4;\n"
+        );
+        wait_for_documents(&[&renamed, &renamed_other]).await;
+
+        // Deleting the current file shows the alternate buffer and closes the
+        // document, even with unsaved changes.
+        lua("vim.cmd('buffer b.sql') vim.cmd('buffer fourth.sql') vim.cmd('buffer b.sql')").await;
+        lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'unsaved' })").await;
+        assert!(editor.file_modified(&renamed).await.unwrap());
+        let deleted = crate::sql_files::delete(&sql_dir, "b.sql").unwrap();
+        editor.file_deleted(&deleted).await.unwrap();
+        wait_for_documents(&[&renamed_other]).await;
+        wait_for_lua(
+            &nvim,
+            &format!(
+                "return vim.api.nvim_buf_get_name(0) == '{}' and vim.fn.bufnr('b.sql') == -1",
+                renamed_other.display()
+            ),
+        )
+        .await;
+
+        // Deleting the last file leaves the welcome page.
+        let deleted = crate::sql_files::delete(&sql_dir, "fourth.sql").unwrap();
+        editor.file_deleted(&deleted).await.unwrap();
+        wait_for_documents(&[]).await;
+        wait_for_lua(&nvim, "return vim.bo.filetype == 'querymoon_welcome'").await;
+        let messages = lua("return vim.fn.execute('messages')").await;
+        let messages = messages.as_str().unwrap_or_default();
+        assert!(
+            !messages.contains("querymoon:") && !messages.contains("E1"),
+            "{messages}"
+        );
+        drop(nvim);
         editor.set_session(None).await;
     }
 

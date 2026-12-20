@@ -210,6 +210,12 @@ itself, typing letters jumps to the next row starting with them.
 a connection or its SQL files) creates one and opens it. The file shown in Neovim
 and its connection are highlighted in the tree, however you opened it.
 
+The context menu of a SQL file also has **Rename…**, **Duplicate…** and
+**Delete…**. A file open in Neovim follows a rename and keeps unsaved changes.
+**Duplicate…** copies the saved file and opens the copy. **Delete…** asks first,
+says if the file has unsaved changes, and deletes it permanently (not to the
+trash); its buffer is closed. Files stay in their connection's `sql/` folder.
+
 ## Neovim integration
 
 Your normal Neovim config is loaded. Before it runs, the app sets

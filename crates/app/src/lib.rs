@@ -19,6 +19,7 @@ pub mod paths;
 pub mod result_settings;
 pub mod runtime_dir;
 pub mod search;
+pub mod sql_files;
 pub mod theme;
 pub mod watcher;
 pub mod workspace;
@@ -212,6 +213,10 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::editor_active_buffer,
         commands::editor_open_file,
         commands::connection_new_sql_file,
+        commands::sql_file_rename,
+        commands::sql_file_duplicate,
+        commands::sql_file_modified,
+        commands::sql_file_delete,
         commands::connections_list,
         commands::connection_children,
         commands::connection_connect,

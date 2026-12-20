@@ -17,6 +17,10 @@ export type ConnectionActions = {
   onDelete: (id: string) => void;
   onOpenFile: (path: string) => void;
   onNewFile: (connectionId: string) => void;
+  /** A SQL file by its connection and file name. */
+  onRenameFile: (connectionId: string, name: string) => void;
+  onDuplicateFile: (connectionId: string, name: string) => void;
+  onDeleteFile: (connectionId: string, name: string) => void;
   /** Makes a schema the connection's default (`null` clears it). */
   onSetDefaultSchema: (connectionId: string, schema: string | null) => void;
 };
@@ -31,9 +35,14 @@ function databaseOf(row: Row): { name: string; active: boolean } | null {
   return row.item.type === "node" && row.item.node.kind === "database" ? row.item.node : null;
 }
 
+/** The SQL file node of a row, if it is a SQL file. */
+function sqlFileNodeOf(row: Row): { name: string; path: string } | null {
+  return row.item.type === "node" && row.item.node.kind === "sqlFile" ? row.item.node : null;
+}
+
 /** The SQL file path of a row, if it is a SQL file. */
 function sqlFileOf(row: Row): string | null {
-  return row.item.type === "node" && row.item.node.kind === "sqlFile" ? row.item.node.path : null;
+  return sqlFileNodeOf(row)?.path ?? null;
 }
 
 function connectionIdOf(row: Row): string | null {
@@ -169,9 +178,15 @@ export function ConnectionTree({
     }
     if (row.item.type !== "connection") {
       const refresh = { label: "Refresh connection", onSelect: () => tree.refreshConnection(id) };
-      const file = sqlFileOf(row);
+      const file = sqlFileNodeOf(row);
       if (file) {
-        return [{ label: "Open", onSelect: () => actions.onOpenFile(file) }, refresh];
+        return [
+          { label: "Open", onSelect: () => actions.onOpenFile(file.path) },
+          { label: "Rename…", onSelect: () => actions.onRenameFile(id, file.name) },
+          { label: "Duplicate…", onSelect: () => actions.onDuplicateFile(id, file.name) },
+          refresh,
+          { label: "Delete…", onSelect: () => actions.onDeleteFile(id, file.name), danger: true },
+        ];
       }
       if (row.item.node.kind === "sqlFolder") {
         return [{ label: "New SQL file…", onSelect: () => actions.onNewFile(id) }, refresh];

@@ -1180,6 +1180,17 @@ impl Connections {
         Ok(path)
     }
 
+    /// The `sql/` directory of an existing connection (see [`crate::sql_files`]).
+    ///
+    /// # Errors
+    ///
+    /// Invalid id or missing connection.
+    pub fn sql_dir(&self, raw_id: &str) -> Result<PathBuf, String> {
+        let id = parse_id(raw_id)?;
+        self.store.load(&id).map_err(store_err)?;
+        Ok(self.store.sql_dir(&id))
+    }
+
     /// Tests a (possibly unsaved) config. Without an explicit password, the
     /// configured source is used: an environment variable, the keychain entry
     /// of `raw_id` — the latter only while the tested config still points at the
@@ -2182,6 +2193,18 @@ mod tests {
                 .new_sql_file("local", "again")
                 .unwrap()
                 .is_file()
+        );
+        assert!(
+            f.connections
+                .sql_dir("local")
+                .unwrap()
+                .ends_with("connections/local/sql")
+        );
+        assert!(
+            f.connections
+                .sql_dir("missing")
+                .unwrap_err()
+                .contains("does not exist")
         );
     }
 

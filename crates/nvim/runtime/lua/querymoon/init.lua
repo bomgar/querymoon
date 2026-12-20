@@ -664,6 +664,117 @@ function M.open(path)
   end
 end
 
+-- Files renamed or deleted from the app's tree (decision record 0034). The app
+-- changes the file on disk; the file's buffer follows here.
+
+--- A path with its directory resolved (symlinks, `..`) but not its last part,
+--- which may be gone from disk already or be a symlink itself.
+local function resolved(path)
+  return vim.fs.joinpath(vim.fn.resolve(vim.fs.dirname(path)), vim.fs.basename(path))
+end
+
+--- The file buffer of `path`, if there is one.
+local function file_buffer(path)
+  local target = resolved(path)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    local name = vim.api.nvim_buf_get_name(buf)
+    if name ~= "" and vim.bo[buf].buftype == "" and resolved(name) == target then
+      return buf
+    end
+  end
+end
+
+--- Whether `path` is open with unsaved changes.
+function M.file_modified(path)
+  local buf = file_buffer(path)
+  return buf ~= nil and vim.bo[buf].modified
+end
+
+--- Gives the buffer of a file renamed on disk from `old` to `new` the new name.
+--- Unsaved changes are kept; the language server sees the old document close
+--- and the new one open.
+function M.file_renamed(old, new)
+  local buf = file_buffer(old)
+  if not buf then
+    return
+  end
+  local old_name = vim.api.nvim_buf_get_name(buf)
+  local attached = #vim.lsp.get_clients({ bufnr = buf, name = "querymoon" }) > 0
+  -- An unloaded buffer is loaded for the rename and unloaded again: renaming it
+  -- alone would leave it "not edited" (E13 on its next `:write`) too.
+  local unloaded = not vim.api.nvim_buf_is_loaded(buf)
+  if unloaded then
+    vim.fn.bufload(buf)
+  end
+  -- Neovim's client keeps the URI it attached with (loading attaches it too):
+  -- close the old document now; reading the file again attaches it anew.
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf, name = "querymoon" })) do
+    vim.lsp.buf_detach_client(buf, client.id)
+  end
+  vim.api.nvim_buf_call(buf, function()
+    vim.cmd("keepalt file " .. vim.fn.fnameescape(new))
+    -- `:file` marks the buffer as not edited, so `:write` would refuse to
+    -- overwrite the (renamed) file: reading it again clears that.
+    if vim.bo[buf].modified then
+      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      local view = vim.fn.winsaveview()
+      vim.cmd("silent keepalt keepjumps edit!")
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.fn.winrestview(view)
+    else
+      vim.cmd("silent keepalt keepjumps edit")
+    end
+  end)
+  if unloaded then
+    vim.cmd("bunload " .. buf)
+  end
+  -- `:file` keeps the old name as an unlisted, unloaded buffer.
+  for _, other in ipairs(vim.api.nvim_list_bufs()) do
+    if
+      other ~= buf
+      and vim.api.nvim_buf_get_name(other) == old_name
+      and not vim.bo[other].buflisted
+      and not vim.api.nvim_buf_is_loaded(other)
+    then
+      pcall(vim.api.nvim_buf_delete, other, {})
+    end
+  end
+  if attached then
+    start_client(buf)
+  end
+  if buf == vim.api.nvim_get_current_buf() then
+    notify_app("buf_enter", buffer_payload(buf))
+  end
+end
+
+--- Wipes the buffer of a file deleted on disk, discarding unsaved changes.
+--- Windows that showed it show their alternate buffer or an empty one.
+function M.file_deleted(path)
+  local buf = file_buffer(path)
+  if not buf then
+    return
+  end
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    local alt = vim.api.nvim_win_call(win, function()
+      return vim.fn.bufnr("#")
+    end)
+    if alt <= 0 or alt == buf or not vim.bo[alt].buflisted then
+      alt = vim.api.nvim_create_buf(true, false)
+    end
+    vim.api.nvim_win_set_buf(win, alt)
+  end
+  pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  show_welcome()
+end
+
+--- Runs a file change from the app, reporting errors inside Neovim.
+function M._file_change(fn, ...)
+  local ok, err = pcall(M[fn], ...)
+  if not ok then
+    vim.notify("querymoon: " .. tostring(err), vim.log.levels.ERROR)
+  end
+end
+
 --- Internal state, for the health check and tests.
 function M._state()
   return vim.deepcopy(state)

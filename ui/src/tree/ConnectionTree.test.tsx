@@ -34,6 +34,9 @@ function actions(): ConnectionActions {
     onOpenFile: vi.fn(),
     onSetDefaultSchema: vi.fn(),
     onNewFile: vi.fn(),
+    onRenameFile: vi.fn(),
+    onDuplicateFile: vi.fn(),
+    onDeleteFile: vi.fn(),
   };
 }
 
@@ -276,8 +279,24 @@ describe("ConnectionTree", () => {
     expect(acts.onOpenFile).toHaveBeenCalledTimes(2);
 
     fireEvent.contextMenu(file);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Open",
+      "Rename…",
+      "Duplicate…",
+      "Refresh connection",
+      "Delete…",
+    ]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
     expect(acts.onOpenFile).toHaveBeenCalledTimes(3);
+    for (const [label, action] of [
+      ["Rename…", acts.onRenameFile],
+      ["Duplicate…", acts.onDuplicateFile],
+      ["Delete…", acts.onDeleteFile],
+    ] as const) {
+      fireEvent.contextMenu(file);
+      fireEvent.click(screen.getByRole("menuitem", { name: label }));
+      expect(action).toHaveBeenCalledWith("local", "report.sql");
+    }
 
     // Enter on a leaf that is not a file does nothing.
     fireEvent.doubleClick(screen.getByRole("treeitem", { name: /main/ }));
