@@ -137,6 +137,8 @@ export type StatementState = {
   /** It only reads: sorting and export (which run it again) are offered. */
   readOnly: boolean;
   status: "pending" | "running" | "done" | "error" | "cancelled";
+  /** When it started running (ms since the epoch, as the panel received it); `null` before. */
+  startedAt: number | null;
   elapsedMs: number | null;
   /** Set for statements that produced a result set. */
   columns: ResultColumn[] | null;
@@ -193,6 +195,7 @@ function pending(sql: string, readOnly: boolean): StatementState {
     sql,
     readOnly,
     status: "pending",
+    startedAt: null,
     elapsedMs: null,
     columns: null,
     rows: [],
@@ -244,7 +247,8 @@ function finished(
 }
 
 type Action =
-  | { type: "event"; event: QueryEvent }
+  /** `at`: when the event arrived (ms since the epoch); the reducer stays pure. */
+  | { type: "event"; event: QueryEvent; at: number }
   | { type: "select"; path: string | null; index: number }
   | { type: "dismissRejection"; path: string | null }
   | { type: "loadingMore"; runId: number; index: number }
@@ -379,7 +383,7 @@ function withValue(
   return Object.keys(cells).length > 0 ? { ...rows, [row]: cells } : rows;
 }
 
-function applyEvent(state: ResultsState, event: QueryEvent): ResultsState {
+function applyEvent(state: ResultsState, event: QueryEvent, at: number): ResultsState {
   switch (event.type) {
     case "runStarted": {
       const key = bufferKey(event.path);
@@ -398,7 +402,7 @@ function applyEvent(state: ResultsState, event: QueryEvent): ResultsState {
     }
     case "statementStarted":
       return updateStatement(state, event.runId, event.index, (statement) => ({
-        statement: { ...statement, status: "running" },
+        statement: { ...statement, status: "running", startedAt: at },
         selected: event.index,
       }));
     case "statementFinished":
@@ -489,7 +493,7 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
         statement: { ...statement, sorting: false, message: action.message },
       }));
     case "event":
-      return applyEvent(state, action.event);
+      return applyEvent(state, action.event, action.at);
     case "editability":
       return updateEdit(state, action.runId, action.index, (edit) => ({
         ...edit,

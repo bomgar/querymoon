@@ -25,17 +25,26 @@ export type ResultsPaneProps = {
   active: ActiveBuffer;
 };
 
-/** A running statement: elapsed time and a prominent way to stop it. */
-function RunningView({ run, results }: { run: RunState; results: QueryResults }) {
-  const [started] = useState(() => Date.now());
-  const [now, setNow] = useState(started);
+/** A running statement: elapsed time since it started and a prominent way to stop it. */
+function RunningView({
+  run,
+  startedAt,
+  results,
+}: {
+  run: RunState;
+  /** When the statement started; the time counts from there, not from when this is shown. */
+  startedAt: number | null;
+  results: QueryResults;
+}) {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const elapsed = Math.max(0, now - (startedAt ?? now));
   return (
     <div className="result-running">
-      <span>Running… {formatDuration(now - started)}</span>
+      <span>Running… {formatDuration(elapsed)}</span>
       <button
         type="button"
         className="result-cancel"
@@ -227,7 +236,14 @@ function StatementView({
     case "pending":
       return <p className="placeholder">{summarize(statement)}</p>;
     case "running":
-      return <RunningView key={`${run.runId}-${index}`} run={run} results={results} />;
+      return (
+        <RunningView
+          key={`${run.runId}-${index}`}
+          run={run}
+          startedAt={statement.startedAt}
+          results={results}
+        />
+      );
     case "cancelled":
       return <p className="placeholder">Cancelled</p>;
     case "error":

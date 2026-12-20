@@ -172,7 +172,7 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
     source
       .subscribe((event) => {
         if (active) {
-          dispatch({ type: "event", event });
+          dispatch({ type: "event", event, at: Date.now() });
           // Saved: show what the database stored (in the current sort).
           if (event.type === "editsApplied") {
             const statement = findStatement(current.current, event.runId, event.index);
