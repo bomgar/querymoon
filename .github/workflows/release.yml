@@ -3,7 +3,7 @@ name: Release
 # Pushing a tag vX.Y.Z builds the packages and publishes a GitHub Release once the
 # CI workflow has succeeded for the tagged commit. The Homebrew cask is updated
 # when its secret exists, and not for pre-release tags (with a `-`, e.g.
-# v1.0.0-rc.1). The AUR package is maintained by hand outside this repository.
+# v1.0.0-rc.1).
 # Started by hand (Actions → Release → Run workflow), it is a dry run: packages are
 # built and kept as workflow artifacts, nothing is published.
 on:
