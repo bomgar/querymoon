@@ -42,7 +42,8 @@ overwritten silently, and the webview must not send SQL to run (ADR 0025).
   `cast(col as char) = '…'` (so `json`, floats and time stamps compare as
   shown; literals with a backslash as `_utf8mb4 X'…'`, which is coercible like a
   quoted string, so its collation never clashes with the connection's), SQLite
-  by value; `is null` for `NULL`. A SQLite column without declared type has no
+  by value; `is null` for `NULL`. A SQLite column without declared type (or
+  declared `ANY` in a `STRICT` table, from `pragma_table_list`) has no
   affinity, so a row's value keeps its own type (`5 = '5'` is false): a value
   shown like a number matches either (`v in (5, '5')`), and a new number is
   written with the row's type (`case typeof(v) when 'text' then '6' else 6
@@ -92,3 +93,6 @@ overwritten silently, and the webview must not send SQL to run (ADR 0025).
   `PAD SPACE`; in an untyped SQLite column, a value changed between number and
   text that looks the same), never stricter for values the grid shows
   unchanged.
+- An untyped SQLite primary key can hold both `2` and `'2'` as two rows;
+  `k in (2, '2')` matches both, so such a row is not saved and is shown as a
+  conflict (never written wrongly).

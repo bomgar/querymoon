@@ -324,6 +324,19 @@ impl Session {
         }
     }
 
+    /// Whether a SQLite table is `STRICT` (its `ANY` columns have no
+    /// affinity); `false` for other engines.
+    ///
+    /// # Errors
+    ///
+    /// The query failed.
+    pub async fn strict(&self, schema: &str, relation: &str) -> Result<bool, DbError> {
+        match self {
+            Self::Postgres(_) | Self::Mysql(_) => Ok(false),
+            Self::Sqlite(s) => s.strict(schema, relation).await,
+        }
+    }
+
     /// Indexes of a table or materialized view: the primary key first, then by
     /// name. Empty for relations without indexes (views).
     ///

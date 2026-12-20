@@ -32,6 +32,8 @@ pub struct EditTarget {
     pub kinds: Vec<ColumnKind>,
     /// Per result column: the database's type name, if known (`bpchar`, ...).
     pub types: Vec<String>,
+    /// A SQLite `STRICT` table: its `ANY` columns have no affinity.
+    pub strict: bool,
     /// The result columns that identify a row, in key order.
     pub key: Vec<usize>,
     /// Per result column: why it cannot be edited (`None`: it can).
@@ -204,6 +206,7 @@ pub fn target(
         columns,
         kinds: kinds.to_vec(),
         types: Vec::new(),
+        strict: false,
         key,
         locked,
     })
@@ -363,6 +366,13 @@ impl EditTarget {
         self
     }
 
+    /// The same for a SQLite `STRICT` table (or not).
+    #[must_use]
+    pub fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+
     /// The table as written in statements (SQLite's `main` left out).
     #[must_use]
     pub fn qualified_name(&self) -> String {
@@ -382,11 +392,16 @@ impl EditTarget {
         self.kinds.get(index).copied().unwrap_or(ColumnKind::Text)
     }
 
-    /// A SQLite column without declared type: it has no affinity, so each
-    /// row's value keeps its own type (`5 = '5'` is false), whatever the
-    /// column's kind (taken from its first value) says.
+    /// A SQLite column without affinity (no declared type, or `ANY` in a
+    /// `STRICT` table; elsewhere `ANY` has `NUMERIC` affinity): each row's
+    /// value keeps its own type (`5 = '5'` is false), whatever the column's
+    /// kind (taken from its first value or the declared type) says.
     fn untyped(&self, index: usize) -> bool {
-        self.dialect == Dialect::Sqlite && self.types.get(index).is_some_and(String::is_empty)
+        self.dialect == Dialect::Sqlite
+            && self
+                .types
+                .get(index)
+                .is_some_and(|t| t.is_empty() || (self.strict && t == "any"))
     }
 
     /// The condition that an untyped column holds the value the grid shows
@@ -789,6 +804,18 @@ mod tests {
             ),
             "update public.users\nset Note = 9, name = '8'\n\
              where id = 5 and name is null and Note is null"
+        );
+        // `ANY` has no affinity only in a `STRICT` table.
+        let any = users(Dialect::Sqlite).with_types(names(&["integer", "any", "any", "blob"]));
+        let change = edit(0, &[Some("5"), Some("1"), None, None], &[(1, Some("2"))]);
+        assert_eq!(
+            any.update(&change).unwrap().unwrap().sql,
+            "update public.users\nset name = '2'\nwhere id = 5 and name = '1'"
+        );
+        assert_eq!(
+            any.with_strict(true).update(&change).unwrap().unwrap().sql,
+            "update public.users\nset name = case typeof(name) when 'text' then '2' else 2 end\n\
+             where id = 5 and name in (1, '1')"
         );
         // An untyped key matches either type too.
         let keyed = users(Dialect::Sqlite).with_types(names(&["", "text", "", ""]));

@@ -2724,6 +2724,34 @@ mod tests {
                 Some("text:1".into()),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn any_columns_of_strict_tables_keep_each_rows_own_type() {
+        let f = fixture(10);
+        // `ANY` in a `STRICT` table has no affinity either.
+        run_ok(
+            &f,
+            &[
+                "create table t (id integer primary key, v any, note text) strict",
+                "insert into t values (1, 5, null), (2, '7', null)",
+            ],
+        )
+        .await;
+        let stored = edit_untyped(
+            &f,
+            &[
+                change(0, [Some("1"), Some("5"), None], 1, Some("6")),
+                change(1, [Some("2"), Some("7"), None], 1, Some("8")),
+            ],
+        )
+        .await;
+        assert_eq!(stored, [Some("integer:6".into()), Some("text:8".into())]);
+    }
+
+    #[tokio::test]
+    async fn untyped_keys_match_either_type() {
+        let f = fixture(10);
         // An untyped key, and the rowid of a table without primary key (an
         // integer, with a declared type).
         run_ok(

@@ -337,9 +337,10 @@ async fn find_target(
     let table_columns = session.columns(&table.0, &table.1).await?;
     let kinds: Vec<_> = columns.iter().map(|c| c.kind).collect();
     let types = columns.iter().map(|c| c.data_type.clone()).collect();
+    let strict = session.strict(&table.0, &table.1).await?;
     Ok(
         editing::target(session.dialect(), table, &sources, &kinds, &table_columns)
-            .map(|target| target.with_types(types)),
+            .map(|target| target.with_types(types).with_strict(strict)),
     )
 }
 
