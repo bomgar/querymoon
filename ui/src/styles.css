@@ -409,6 +409,12 @@ body,
   color: var(--color-muted);
 }
 
+.tree-icon-fill {
+  fill: currentColor;
+  fill-opacity: 0.45;
+  stroke: none;
+}
+
 .tree-icon--database,
 .tree-icon--key {
   color: var(--color-accent);

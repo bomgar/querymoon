@@ -9,13 +9,19 @@ const PATHS: Record<string, string> = {
   schema: "M3 3h4v4H3zM9 9h4v4H9zM5 7v4h4",
   table: "M2 3h12v10H2zM2 6.5h12M6 6.5V13",
   view: "M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
-  column: "M5 2h6v12H5z",
+  // A column of cells under a header (the header is filled, see FILLS).
+  column: "M5 2h6v12H5zM5 5h6M5 8h6M5 11h6",
   index: "M3 3h10M3 6.5h7M3 10h4M12 6v7m-2-2 2 2 2-2",
   key: "M6 9a3 3 0 1 1 2.8-4H14v2h-1.5v2H11V7H8.8A3 3 0 0 1 6 9z",
   link: "M7 9.5a2.5 2.5 0 0 0 3.5 0l2.5-2.5a2.5 2.5 0 0 0-3.5-3.5L8.5 4.5M9 6.5a2.5 2.5 0 0 0-3.5 0L3 9a2.5 2.5 0 0 0 3.5 3.5l1-1",
   unique: "M3 3h10v10H3zM7 6l1.5-1v6",
   check: "M3 3h10v10H3zM5.5 8l2 2 3-4",
   info: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 7v4M8 5v.5",
+};
+
+/** Parts of icons drawn filled (in the icon's color, lighter) under the strokes. */
+const FILLS: Record<string, string> = {
+  column: "M5 2h6v3H5z",
 };
 
 const CONSTRAINT_ICONS: Record<ConstraintKind, string> = {
@@ -61,8 +67,10 @@ function iconName(item: RowItem): string {
 /** A small stroke icon for a tree row. */
 export function RowIcon({ item }: { item: RowItem }) {
   const name = iconName(item);
+  const fill = FILLS[name];
   return (
     <svg className={`tree-icon tree-icon--${name}`} viewBox="0 0 16 16" aria-hidden="true">
+      {fill && <path className="tree-icon-fill" d={fill} />}
       <path d={PATHS[name]} />
     </svg>
   );

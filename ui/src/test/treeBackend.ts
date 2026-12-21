@@ -101,6 +101,14 @@ export function defaultChildren(ref: NodeRef): TreeNode[] {
               primaryKey: false,
               foreignKey: false,
             },
+            {
+              kind: "column",
+              name: "team_id",
+              dataType: "integer",
+              nullable: true,
+              primaryKey: false,
+              foreignKey: true,
+            },
           ]
         : [
             {
