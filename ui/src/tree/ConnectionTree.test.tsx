@@ -378,6 +378,21 @@ describe("ConnectionTree", () => {
     expect(foreign.querySelector(".tree-icon--link")).not.toBeNull();
   });
 
+  it("draws columns as cells under a filled header; key columns keep the key", async () => {
+    const fake = fakeTreeBackend([summary("local")]);
+    render(<Harness backend={fake.backend} actions={actions()} />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /Tables/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^users/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Columns/ }));
+    const plain = await screen.findByRole("treeitem", { name: /^name/ });
+    expect(plain.querySelector(".tree-icon--column .tree-icon-fill")).not.toBeNull();
+    const key = screen.getByRole("treeitem", { name: /^id/ });
+    expect(key.querySelector(".tree-icon--key")).not.toBeNull();
+    expect(key.querySelector(".tree-icon-fill")).toBeNull();
+  });
+
   it("offers new SQL files on connections and SQL folders", async () => {
     const acts = actions();
     const fake = fakeTreeBackend([summary("local")]);
