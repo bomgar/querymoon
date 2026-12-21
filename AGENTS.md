@@ -175,6 +175,11 @@ not on the allowlist in `about.toml`. Extending the allowlist is a reviewed chan
   your own conclusions, so its review is unbiased. It posts its findings as inline
   PR comments. Check each comment against the code. Fix the ones that are correct.
   Reply to the ones that are wrong, explaining why, and reject them.
+- **Clean up after a merge.** Once a PR is merged, remove its worktree
+  (`git worktree remove .claude/worktrees/<name>`) and delete its local branch
+  (`git branch -D <branch>`; squash merges need `-D`). The remote branch is deleted
+  by GitHub on merge. Then fast-forward the main checkout (`git fetch --prune`,
+  `git merge --ff-only origin/main`).
 - **Decision records:** a significant decision (architecture, product behaviour,
   dependencies, data formats, user-visible conventions) gets a record in
   `docs/decisions/` in the same change: copy `template.md` to the next number, add
