@@ -91,23 +91,25 @@ export function useTreeSearch(
   // After typing, stay on or move to a match: at once (connection names) and
   // again when the connected connections' files and objects have arrived. Later
   // reloads (the connection list changes often) leave the selection alone.
-  const jumpPending = useRef(false);
+  // The pending jump names its query: an effect of an earlier render, which
+  // React may run after the change but before rendering it, leaves it alone.
+  const jumpPending = useRef<string | null>(null);
   const changeQuery = useCallback((next: string) => {
-    jumpPending.current = true;
+    jumpPending.current = next;
     setQuery(next);
   }, []);
   const loaded = sources !== null;
   useEffect(() => {
-    if (!jumpPending.current) {
+    if (jumpPending.current !== query) {
       return;
     }
     if (searching) {
       go("here");
     }
     if (loaded || !searching) {
-      jumpPending.current = false;
+      jumpPending.current = null;
     }
-  }, [searching, loaded, go]);
+  }, [query, searching, loaded, go]);
 
   const position = matches.findIndex((m) => m.entry.key === tree.selected);
   return {
