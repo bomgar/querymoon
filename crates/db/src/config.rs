@@ -462,6 +462,21 @@ pub fn update_toml(existing: &str, config: &ConnectionConfig) -> String {
 mod tests {
     use super::*;
 
+    /// The frontend types a connection's engine as the `engine` tag of
+    /// [`Engine`] (`Engine["engine"]` in TypeScript); `name()` must be that tag.
+    #[test]
+    fn engine_name_is_the_serialized_tag() {
+        for text in [
+            "engine = \"postgres\"\nuser = \"me\"\n",
+            "engine = \"mysql\"\nuser = \"me\"\n",
+            "engine = \"sqlite\"\npath = \"db.sqlite\"\n",
+        ] {
+            let engine = parse(text).unwrap().engine;
+            let json = serde_json::to_value(&engine).unwrap();
+            assert_eq!(json["engine"], engine.name(), "{text}");
+        }
+    }
+
     #[test]
     fn default_schema_is_read_set_and_kept_by_dialog_saves() {
         let text = "# my db\nengine = \"postgres\"\nuser = \"me\"\ndefault_schema = \" shop \"\n";

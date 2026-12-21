@@ -36,9 +36,9 @@ pub struct ConnectionSummary {
     pub id: String,
     /// Display name (`name` from the config, else the id).
     pub label: String,
-    /// `postgres` / `mysql` / `sqlite` (the `engine` tag of [`Engine`]), or
-    /// `None` if the config is invalid.
-    #[cfg_attr(feature = "ts", ts(type = r#""postgres" | "mysql" | "sqlite" | null"#))]
+    /// The `engine` tag of [`Engine`] (`postgres`, ...), or `None` if the config
+    /// is invalid.
+    #[cfg_attr(feature = "ts", ts(type = r#"Engine["engine"] | null"#))]
     pub engine: Option<String>,
     /// Why the config cannot be used, if it cannot.
     pub config_error: Option<String>,

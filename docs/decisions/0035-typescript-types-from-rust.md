@@ -44,9 +44,10 @@ fields or unhandled variants. One copy had already drifted (PostgreSQL's
 - **Where ts-rs cannot know the wire format, a `#[ts(...)]` attribute says it:**
   `ts(optional)` for fields omitted when unset (`skip_serializing_if` without
   `default`), `ts(rename_all)` where serde uses `rename_all(serialize = …)`, and
-  `ts(type = …)` for strings with a fixed set of values (`MouseInput`, the engine
-  of `ConnectionSummary`). A test fails on snake_case field names, so a missed
-  rename shows up.
+  `ts(type = …)` for strings with a fixed set of values (`MouseInput`). Where
+  such a set already exists as a generated type, the override refers to it rather
+  than copying it: `ConnectionSummary.engine` is `Engine["engine"] | null`. A test
+  fails on snake_case field names, so a missed rename shows up.
 - The generated file is excluded from frontend coverage. It contains no code.
 
 ## Consequences
@@ -57,6 +58,11 @@ fields or unhandled variants. One copy had already drifted (PostgreSQL's
   feature), which is incremental after the first one. A fresh clone has no
   bindings until `just bindings`, `just lint` or `just dev` has run. Until then,
   the editor's TypeScript server shows missing imports.
+- `pnpm build` keeps its type check (it had one before), and Tauri runs it as
+  `beforeBuildCommand`. So `just build` and the release bundles also compile the
+  app in the dev profile with the `ts` feature, and CI's build step repeats the
+  check `just check` already ran. This cost is accepted: a build never ships a
+  frontend that does not match the backend, whichever way it was started.
 - A new type sent to or from the frontend needs the derive and, if no root uses
   it yet, an entry in the root list in `crates/app/src/bindings.rs`.
 - Command names and parameters are still hand-written: a renamed command or

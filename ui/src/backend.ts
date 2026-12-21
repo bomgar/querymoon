@@ -32,6 +32,7 @@ import type {
   Run as GridRun,
   HlAttrs,
   Index as IndexInfo,
+  FrontendLogLevel as LogLevel,
   MouseInput,
   NodeRef,
   Outcome,
@@ -90,6 +91,7 @@ export type {
   GridRun,
   HlAttrs,
   IndexInfo,
+  LogLevel,
   MouseInput,
   NodeRef,
   Outcome,
@@ -118,8 +120,6 @@ export type {
   WorkingDirSource,
   WorkspaceInfo,
 };
-
-export type LogLevel = "error" | "warn" | "info" | "debug";
 
 export function getEditorSettings(): Promise<EditorSettings> {
   return invoke<EditorSettings>("editor_settings");

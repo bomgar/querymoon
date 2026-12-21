@@ -21,6 +21,7 @@ use tauri::ipc::Channel;
 
 /// Log level of a message forwarded from the frontend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum FrontendLogLevel {
     Error,

@@ -52,11 +52,12 @@ impl TypeVisitor for Collect<'_> {
 /// Visits the types the frontend uses directly; the types they contain follow.
 fn visit_roots(v: &mut impl TypeVisitor) {
     use crate::{
-        clipboard, config, connections, editing, editor, execution, export, passwords,
+        clipboard, commands, config, connections, editing, editor, execution, export, passwords,
         result_settings, search, theme, workspace,
     };
     use querymoon_nvim::grid;
 
+    v.visit::<commands::FrontendLogLevel>();
     v.visit::<workspace::WorkspaceInfo>();
     v.visit::<config::EditorConfig>();
     v.visit::<editor::EditorStatus>();
@@ -138,6 +139,14 @@ mod tests {
             .collect();
         assert!(snake.is_empty(), "snake_case fields: {snake:?}");
         assert!(ts.contains("cursorAnimation: CursorAnimation"));
+    }
+
+    /// `ts(type = ...)` overrides may name generated types: they must be declared.
+    #[test]
+    fn types_named_in_overrides_are_declared() {
+        let ts = typescript();
+        assert!(ts.contains(r#"engine: Engine["engine"] | null"#));
+        assert!(ts.contains("export type Engine = "));
     }
 
     #[test]
