@@ -76,6 +76,7 @@ impl From<ConnectionId> for String {
 /// TLS usage for PostgreSQL and MySQL, with libpq's meaning (no certificate
 /// verification).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum SslMode {
     Disable,
@@ -96,6 +97,7 @@ impl SslMode {
 
 /// Where a connection's password comes from. Never the TOML itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "kind", content = "var")]
 pub enum PasswordSource {
     /// The OS keychain / secret service.
@@ -110,6 +112,7 @@ pub enum PasswordSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PostgresConfig {
     pub host: String,
@@ -127,6 +130,7 @@ pub struct PostgresConfig {
 /// A MySQL or MariaDB server. Its databases are the schema level: one
 /// connection sees every database the user may access.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MysqlConfig {
     pub host: String,
@@ -140,6 +144,7 @@ pub struct MysqlConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SqliteConfig {
     /// Database file: absolute, `~/…`, or relative to the connection directory.
@@ -148,6 +153,7 @@ pub struct SqliteConfig {
 
 /// Engine-specific settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "engine")]
 pub enum Engine {
     Postgres(PostgresConfig),
@@ -187,6 +193,7 @@ impl Engine {
 
 /// A validated `connection.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionConfig {
     /// Display name; the id is shown when absent.
@@ -454,6 +461,21 @@ pub fn update_toml(existing: &str, config: &ConnectionConfig) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The frontend types a connection's engine as the `engine` tag of
+    /// [`Engine`] (`Engine["engine"]` in TypeScript); `name()` must be that tag.
+    #[test]
+    fn engine_name_is_the_serialized_tag() {
+        for text in [
+            "engine = \"postgres\"\nuser = \"me\"\n",
+            "engine = \"mysql\"\nuser = \"me\"\n",
+            "engine = \"sqlite\"\npath = \"db.sqlite\"\n",
+        ] {
+            let engine = parse(text).unwrap().engine;
+            let json = serde_json::to_value(&engine).unwrap();
+            assert_eq!(json["engine"], engine.name(), "{text}");
+        }
+    }
 
     #[test]
     fn default_schema_is_read_set_and_kept_by_dialog_saves() {

@@ -28,6 +28,7 @@ impl Cell {
 
 /// Consecutive cells of one row sharing a highlight id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub col: u16,
@@ -38,6 +39,7 @@ pub struct Run {
 
 /// The full content of one row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RowUpdate {
     pub row: u16,
@@ -46,6 +48,7 @@ pub struct RowUpdate {
 
 /// Cursor position and its style in the current mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Cursor {
     pub row: u16,
@@ -63,6 +66,7 @@ pub struct Cursor {
 
 /// A highlight definition sent to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Highlight {
     pub id: u64,
@@ -71,6 +75,7 @@ pub struct Highlight {
 
 /// What the frontend needs to update its copy of the grid.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
     pub width: u16,

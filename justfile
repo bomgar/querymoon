@@ -18,7 +18,7 @@ install:
     pnpm install --frozen-lockfile
 
 # Run the app in development mode (frontend hot reload + Rust rebuilds)
-dev:
+dev: bindings
     pnpm tauri dev
 
 # Build a release binary (no installer bundles)
@@ -57,6 +57,11 @@ notices:
     } > target/notices/THIRD-PARTY-NOTICES.txt
     echo "target/notices/THIRD-PARTY-NOTICES.txt"
 
+# Generate the frontend's TypeScript types from the Rust types
+# (ui/src/generated/bindings.ts, not committed; typecheck and build run it too)
+bindings:
+    pnpm bindings
+
 # Format all code in place
 fmt:
     cargo fmt --all
@@ -69,7 +74,7 @@ fmt-check:
 
 # Lint and typecheck (warnings are errors)
 lint:
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     pnpm lint
     pnpm typecheck
 
@@ -77,7 +82,7 @@ lint:
 test: test-rust test-ui
 
 test-rust:
-    cargo test --workspace --locked --no-fail-fast
+    cargo test --workspace --all-features --locked --no-fail-fast
 
 test-ui:
     pnpm test
@@ -87,7 +92,7 @@ coverage: coverage-rust coverage-ui
 
 coverage-rust:
     mkdir -p coverage/rust
-    cargo llvm-cov --workspace --locked \
+    cargo llvm-cov --workspace --all-features --locked \
         --ignore-filename-regex '{{rust_cov_ignore}}' \
         --lcov --output-path coverage/rust/lcov.info \
         --fail-under-lines {{coverage_min}}
@@ -109,7 +114,7 @@ coverage-summary:
 
 # Open the Rust coverage report as HTML
 coverage-html:
-    cargo llvm-cov --workspace --ignore-filename-regex '{{rust_cov_ignore}}' --open
+    cargo llvm-cov --workspace --all-features --ignore-filename-regex '{{rust_cov_ignore}}' --open
 
 # (Re)build the demo SQLite database testdata/demo/demo.sqlite from testdata/demo/seed.sql
 demo-db:

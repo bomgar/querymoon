@@ -8,6 +8,7 @@ use serde::Serialize;
 
 /// The searchable objects of a connection, in tree order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogOutline {
     /// The active database (PostgreSQL), the tree level above the schemas.
@@ -16,6 +17,7 @@ pub struct CatalogOutline {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaOutline {
     pub name: String,
@@ -24,6 +26,7 @@ pub struct SchemaOutline {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RelationOutline {
     pub name: String,

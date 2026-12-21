@@ -2,6 +2,8 @@
 //!
 //! Keep this file thin glue: logic belongs in modules with their own tests.
 
+#[cfg(feature = "ts")]
+pub mod bindings;
 pub mod clipboard;
 pub mod closing;
 pub mod commands;

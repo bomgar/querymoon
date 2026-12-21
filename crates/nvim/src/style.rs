@@ -8,6 +8,7 @@ pub type Rgb = u32;
 
 /// Default foreground / background / special colors (`default_colors_set`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DefaultColors {
     pub foreground: Option<Rgb>,
@@ -18,24 +19,33 @@ pub struct DefaultColors {
 /// RGB highlight attributes of one highlight id (`hl_attr_define`). Unset colors
 /// fall back to the default colors.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)] // Mirrors Neovim's attribute flags.
 pub struct HlAttrs {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub foreground: Option<Rgb>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub background: Option<Rgb>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub special: Option<Rgb>,
     #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub reverse: bool,
     #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub bold: bool,
     #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub italic: bool,
     #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub strikethrough: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub underline: Option<Underline>,
 }
 
@@ -46,6 +56,7 @@ fn is_false(b: &bool) -> bool {
 
 /// Underline style; when several are set, the first in this order wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum Underline {
     Line,
@@ -119,6 +130,7 @@ impl HlAttrs {
 
 /// Cursor shape of a mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum CursorShape {
     #[default]
@@ -130,6 +142,7 @@ pub enum CursorShape {
 /// Cursor blink timing of a mode (`guicursor` `blinkwait` / `blinkon` / `blinkoff`),
 /// in milliseconds. Only present when all three are non-zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CursorBlink {
     /// Delay before the cursor starts blinking.
@@ -371,6 +384,7 @@ mod tests {
 
 /// Font settings derived from the `guifont` and `linespace` options.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FontSettings {
     /// Font families in preference order; empty means "use the app default".

@@ -32,6 +32,17 @@ toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
 ttf-parser = "0.25.1"
+# TypeScript bindings for the frontend (decision record 0035); only for generation.
+ts-rs = { version = "12.0.1", optional = true }
+
+[features]
+# TypeScript bindings for the frontend: `cargo run --example bindings --features ts`
+# (`just bindings`). An example, not a bin: the bundles would ship every bin.
+ts = ["dep:ts-rs", "querymoon-db/ts", "querymoon-nvim/ts"]
+
+[[example]]
+name = "bindings"
+required-features = ["ts"]
 
 [lints]
 workspace = true

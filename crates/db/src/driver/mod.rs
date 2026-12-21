@@ -92,6 +92,7 @@ impl std::fmt::Debug for ConnectTarget {
 
 /// Kind of a table-like object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum RelationKind {
     Table,
@@ -123,6 +124,7 @@ pub struct Column {
 
 /// An index of a table (or materialized view).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)] // One flag per marker shown in the tree.
 pub struct Index {
@@ -145,6 +147,7 @@ pub struct Index {
 
 /// Kind of a table constraint, in the order the tree lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ConstraintKind {
     PrimaryKey,
@@ -157,6 +160,7 @@ pub enum ConstraintKind {
 
 /// A constraint of a table (NOT NULL is not one here: columns show it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Constraint {
     /// `None` where the engine does not report one (SQLite, except named checks).
@@ -175,6 +179,7 @@ pub struct Constraint {
 
 /// The referenced side of a foreign key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ForeignKeyTarget {
     /// `None` when it is the constrained table's own schema.
@@ -196,6 +201,7 @@ pub(crate) fn referential_action(action: &str) -> Option<String> {
 /// Whether a session's execution connection is inside a transaction, as the
 /// database reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum TransactionState {
     /// No transaction: every statement commits on its own.

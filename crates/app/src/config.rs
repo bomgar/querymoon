@@ -93,7 +93,9 @@ impl Keymaps {
 
 /// `[editor]` settings, sent to the frontend's editor.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default, deny_unknown_fields, rename_all(serialize = "camelCase"))]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))] // ts-rs ignores `rename_all(serialize)`.
 pub struct EditorConfig {
     /// How the cursor moves between positions.
     pub cursor_animation: CursorAnimation,
@@ -114,6 +116,7 @@ impl Default for EditorConfig {
 
 /// `cursor_animation` in `[editor]`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum CursorAnimation {
     /// The cursor stretches along its path and settles (leading edge first).

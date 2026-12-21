@@ -28,6 +28,7 @@ pub struct ExportRequest {
 
 /// A finished export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSummary {
     pub rows: u64,

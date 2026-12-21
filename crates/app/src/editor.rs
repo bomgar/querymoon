@@ -23,6 +23,7 @@ const INITIAL_SIZE: (u16, u16) = (80, 24);
 
 /// Lifecycle of the embedded Neovim, as shown in the editor pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     tag = "state",
     rename_all = "camelCase",
@@ -92,6 +93,7 @@ pub struct PluginSetup {
 
 /// The buffer currently shown in Neovim, as far as the app cares.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveBuffer {
     /// File path of a normal file buffer; `None` for unnamed or special buffers.
@@ -425,11 +427,17 @@ pub const NOT_RUNNING: &str = "neovim is not running";
 
 /// A mouse event from the frontend, for `nvim_input_mouse`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MouseInput {
     /// `left`, `right`, `middle`, `wheel` (or `move`).
+    #[cfg_attr(feature = "ts", ts(type = r#""left" | "right" | "middle" | "wheel""#))]
     pub button: String,
     /// `press`, `drag`, `release`; for the wheel `up`, `down`, `left`, `right`.
+    #[cfg_attr(
+        feature = "ts",
+        ts(type = r#""press" | "drag" | "release" | "up" | "down" | "left" | "right""#)
+    )]
     pub action: String,
     /// Modifier letters, e.g. `CS` for Ctrl+Shift.
     pub modifier: String,

@@ -30,6 +30,7 @@ pub const THEME_EVENT: &str = "theme";
 
 /// Light or dark.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Scheme {
     Light,
@@ -54,6 +55,7 @@ pub struct NvimColors {
 
 /// The theme handed to the frontend: `None` tokens keep the stylesheet's defaults.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
     /// `None` until Neovim reported (the OS preference applies until then).

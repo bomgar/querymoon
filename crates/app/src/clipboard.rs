@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 /// Where pasted text comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum PasteSource {
     /// The system clipboard (Ctrl+Shift+V, Shift+Insert, Cmd+V).

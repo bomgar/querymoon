@@ -89,6 +89,8 @@ under version control:
 Cargo.toml          # Rust workspace (members: crates/*); shared lints
 crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
   src/lib.rs        # startup glue only; commands.rs = Tauri commands (thin wrappers)
+  src/bindings.rs   # TypeScript bindings (feature `ts`): types the frontend exchanges;
+                    #   examples/bindings.rs writes them (`just bindings`)
   src/{paths,config,workspace,logging}.rs  # tested logic
   src/editor.rs     # embedded Neovim lifecycle (start/restart/exit), EditorStatus, input
   src/clipboard.rs  # reads the clipboard / primary selection for terminal-style paste
@@ -129,7 +131,8 @@ crates/nvim/        # querymoon-nvim: find/version-check/spawn Neovim, UI sessio
   capabilities/     # Tauri permission sets
 package.json        # frontend deps + scripts (pnpm); vite.config.ts, tsconfig.json at root
 ui/                 # React + TypeScript frontend (Vite root)
-  src/backend.ts    # the only place that calls Tauri commands (typed wrappers)
+  src/backend.ts    # the only place that calls Tauri commands (typed wrappers); its types
+                    #   come from src/generated/bindings.ts (generated from Rust, gitignored)
   src/tree/         # connection tree (model, state hook, component)
   src/connections/  # connections pane, dialog, form helpers
   src/results/      # result panel: reducer over query events, virtualized grid
@@ -183,6 +186,11 @@ not on the allowlist in `about.toml`. Extending the allowlist is a reviewed chan
   changes.
 - Prefer small vertical slices that can be run and looked at over broad scaffolding.
 - Keep Rust and frontend code formatted and lint-clean.
+- **Types crossing the Tauri boundary are defined once, in Rust.** Give a new one
+  `#[cfg_attr(feature = "ts", derive(ts_rs::TS))]` (and a root entry in
+  `crates/app/src/bindings.rs` if nothing listed uses it). Then import it in
+  `ui/src/backend.ts` from the generated bindings; never mirror it by hand
+  (decision record 0035).
 - **Tests are part of every change.** Coverage minimum is 70% (line coverage, Rust and
   frontend measured separately) and CI fails below it. Keep logic out of thin glue
   layers (Tauri commands, React components, nvim/webview I/O) so it stays testable;
@@ -200,6 +208,7 @@ on Linux the WebKitGTK 4.1 dev packages.
 just                # list recipes
 just install        # install frontend dependencies
 just dev            # run the app with hot reload
+just bindings       # TypeScript types from the Rust types (lint/typecheck/build run it)
 just build          # release binary, no installer
 just fmt            # format Rust + frontend in place
 just lint           # clippy (-D warnings), biome, tsc

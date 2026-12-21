@@ -4,23 +4,122 @@
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  ActiveBuffer,
+  CatalogOutline,
+  ColumnKind,
+  ConnectionConfig,
+  ConnectionDetails,
+  ConnectionStatus,
+  ConnectionSummary,
+  Constraint as ConstraintInfo,
+  ConstraintKind,
+  CursorBlink,
+  CursorShape,
+  DefaultColors,
+  Editability,
+  EditorConfig as EditorSettings,
+  EditorStatus,
+  Engine as EngineConfig,
+  Format as ExportFormat,
+  ExportSummary,
+  FolderKind,
+  FontSettings,
+  ForeignKeyTarget,
+  Cursor as GridCursor,
+  Frame as GridFrame,
+  RowUpdate as GridRow,
+  Run as GridRun,
+  HlAttrs,
+  Index as IndexInfo,
+  FrontendLogLevel as LogLevel,
+  MouseInput,
+  NodeRef,
+  Outcome,
+  Page,
+  PasswordAnswer,
+  PasswordChange,
+  PasswordRequest,
+  PasswordSource,
+  PasteSource,
+  QueryEvent,
+  RelationKind,
+  ResultColumn,
+  ResultSettings,
+  RevealTarget,
+  RowEdit,
+  RunStatus,
+  SessionState,
+  SingleResult,
+  SslMode,
+  StatementResult,
+  Theme,
+  TransactionEnd,
+  TransactionState,
+  TreeNode,
+  Underline,
+  WorkingDirSource,
+  WorkspaceInfo,
+} from "./generated/bindings";
 
-export type WorkingDirSource = "default" | "config" | "env";
-
-/** Mirrors `workspace::WorkspaceInfo` in the app crate. */
-export type WorkspaceInfo = {
-  /** Display form, home abbreviated as `~`. */
-  workingDir: string;
-  workingDirPath: string;
-  workingDirSource: WorkingDirSource;
-  configFile: string;
-  problems: string[];
+// The types the backend exchanges, generated from the Rust types (`just bindings`).
+export type {
+  ActiveBuffer,
+  CatalogOutline,
+  ColumnKind,
+  ConnectionConfig,
+  ConnectionDetails,
+  ConnectionStatus,
+  ConnectionSummary,
+  ConstraintInfo,
+  ConstraintKind,
+  CursorBlink,
+  CursorShape,
+  DefaultColors,
+  Editability,
+  EditorSettings,
+  EditorStatus,
+  EngineConfig,
+  ExportFormat,
+  ExportSummary,
+  FolderKind,
+  FontSettings,
+  ForeignKeyTarget,
+  GridCursor,
+  GridFrame,
+  GridRow,
+  GridRun,
+  HlAttrs,
+  IndexInfo,
+  LogLevel,
+  MouseInput,
+  NodeRef,
+  Outcome,
+  Page,
+  PasswordAnswer,
+  PasswordChange,
+  PasswordRequest,
+  PasswordSource,
+  PasteSource,
+  QueryEvent,
+  RelationKind,
+  ResultColumn,
+  ResultSettings,
+  RevealTarget,
+  RowEdit,
+  RunStatus,
+  SessionState,
+  SingleResult,
+  SslMode,
+  StatementResult,
+  Theme,
+  TransactionEnd,
+  TransactionState,
+  TreeNode,
+  Underline,
+  WorkingDirSource,
+  WorkspaceInfo,
 };
-
-export type LogLevel = "error" | "warn" | "info" | "debug";
-
-/** Mirrors `config::EditorConfig` (`[editor]` in config.toml). */
-export type EditorSettings = { cursorAnimation: "smear" | "none"; bracketedPaste: boolean };
 
 export function getEditorSettings(): Promise<EditorSettings> {
   return invoke<EditorSettings>("editor_settings");
@@ -34,23 +133,6 @@ export function logToBackend(level: LogLevel, message: string): Promise<void> {
   return invoke<void>("log_frontend", { level, message });
 }
 
-/** Mirrors `editor::EditorStatus` in the app crate. */
-export type EditorStatus =
-  | { state: "starting" }
-  /** Still starting, but Neovim waits at a prompt (e.g. "-- More --" from the user's config). */
-  | { state: "prompt" }
-  | {
-      state: "ready";
-      version: string;
-      nvimPath: string;
-      cwd: string;
-      /** `vim.g.querymoon` as read back from Neovim; null if it did not answer. */
-      querymoonFlag: boolean | null;
-    }
-  | { state: "failed"; message: string }
-  /** Neovim ended after it was running; `crashed` is false for a normal `:qa`. */
-  | { state: "exited"; message: string; crashed: boolean };
-
 export const EDITOR_STATUS_EVENT = "editor-status";
 
 export function getEditorStatus(): Promise<EditorStatus> {
@@ -61,95 +143,8 @@ export function onEditorStatus(handler: (status: EditorStatus) => void): Promise
   return listen<EditorStatus>(EDITOR_STATUS_EVENT, (event) => handler(event.payload));
 }
 
-/** Consecutive cells of one row with the same highlight. Mirrors `grid::Run`. */
-export type GridRun = {
-  col: number;
-  hl: number;
-  /** One entry per cell; the right half of a double-width char is "". */
-  cells: string[];
-};
-
-/** Full content of one row. Mirrors `grid::RowUpdate`. */
-export type GridRow = { row: number; runs: GridRun[] };
-
 /** An RGB color as 0xRRGGBB. */
 export type Rgb = number;
-
-/** Mirrors `style::DefaultColors`. */
-export type DefaultColors = {
-  foreground: Rgb | null;
-  background: Rgb | null;
-  special: Rgb | null;
-};
-
-export type Underline = "line" | "curl" | "double" | "dotted" | "dashed";
-
-/** Mirrors `style::HlAttrs` (absent fields are unset / false). */
-export type HlAttrs = {
-  foreground?: Rgb;
-  background?: Rgb;
-  special?: Rgb;
-  reverse?: boolean;
-  bold?: boolean;
-  italic?: boolean;
-  strikethrough?: boolean;
-  underline?: Underline;
-};
-
-export type CursorShape = "block" | "horizontal" | "vertical";
-
-/** Mirrors `grid::Cursor`. */
-export type GridCursor = {
-  row: number;
-  col: number;
-  shape: CursorShape;
-  /** Size of horizontal/vertical cursors in percent of the cell. */
-  cellPercentage: number;
-  /** Highlight id for the cursor; 0 inverts the cell. */
-  attrId: number;
-  visible: boolean;
-  /** Blink timing of the current mode; null: the cursor does not blink. */
-  blink: CursorBlink | null;
-};
-
-/** `guicursor` blink timing in milliseconds. Mirrors `style::CursorBlink`. */
-export type CursorBlink = { wait: number; on: number; off: number };
-
-/** One update of the editor grid. Mirrors `grid::Frame`. */
-export type GridFrame = {
-  width: number;
-  height: number;
-  /** Resized or snapshot: rows not included are blank. */
-  reset: boolean;
-  rows: GridRow[];
-  cursor: GridCursor;
-  /** Present when the default colors changed. */
-  defaultColors: DefaultColors | null;
-  /** Added or changed highlight definitions. */
-  highlights: { id: number; attrs: HlAttrs }[];
-  /** Present when `guifont` / `linespace` changed. */
-  font: FontSettings | null;
-};
-
-/** Mirrors `style::FontSettings`. */
-export type FontSettings = {
-  /** Families in preference order; empty means the app default. */
-  families: string[];
-  /** Size in points, if set in `guifont`. */
-  size: number | null;
-  /** Extra pixels between lines. */
-  linespace: number;
-};
-
-/** A mouse event for `nvim_input_mouse`. Mirrors `editor::MouseInput`. */
-export type MouseInput = {
-  button: "left" | "right" | "middle" | "wheel";
-  action: "press" | "drag" | "release" | "up" | "down" | "left" | "right";
-  /** Modifier letters, e.g. "CS" for Ctrl+Shift. */
-  modifier: string;
-  row: number;
-  col: number;
-};
 
 /** Attaches the grid renderer: receives a snapshot first, then every frame. */
 export function attachEditor(onFrame: (frame: GridFrame) => void): Promise<void> {
@@ -167,9 +162,6 @@ export function sendEditorInput(keys: string): Promise<void> {
 export function resizeEditor(width: number, height: number): Promise<void> {
   return invoke<void>("editor_resize", { width, height });
 }
-
-/** Where pasted text comes from: the clipboard, or (Linux) the primary selection. */
-export type PasteSource = "clipboard" | "primary";
 
 /** Pastes the clipboard or primary selection into Neovim (bracketed paste). */
 export function pasteIntoEditor(source: PasteSource): Promise<void> {
@@ -192,167 +184,6 @@ export function restartEditor(): Promise<void> {
 }
 
 // ---- Connections -------------------------------------------------------------
-
-/** Mirrors `connections::ConnectionStatus`. */
-export type ConnectionStatus =
-  { state: "disconnected" } | { state: "connected" } | { state: "failed"; message: string };
-
-/** Mirrors `connections::ConnectionSummary`. */
-export type ConnectionSummary = {
-  id: string;
-  label: string;
-  engine: "postgres" | "mysql" | "sqlite" | null;
-  configError: string | null;
-  status: ConnectionStatus;
-};
-
-export type RelationKind = "table" | "view";
-
-/** A tree node whose children can be requested. Mirrors `connections::NodeRef`. */
-export type NodeRef =
-  | { kind: "connection"; connectionId: string }
-  | { kind: "sqlFolder"; connectionId: string }
-  | { kind: "database"; connectionId: string; database: string }
-  | { kind: "schema"; connectionId: string; schema: string }
-  | { kind: "group"; connectionId: string; schema: string; relationKind: RelationKind }
-  | {
-      kind: "relation";
-      connectionId: string;
-      schema: string;
-      relation: string;
-      /** Tables get a Constraints folder. */
-      relationKind: RelationKind;
-      indexable: boolean;
-    }
-  | { kind: "folder"; connectionId: string; schema: string; relation: string; folder: FolderKind };
-
-/** Mirrors `connections::FolderKind`: a folder under a relation. */
-export type FolderKind = "columns" | "indexes" | "constraints";
-
-/** Mirrors `driver::ConstraintKind`. */
-export type ConstraintKind = "primaryKey" | "foreignKey" | "unique" | "check" | "exclusion";
-
-/** Mirrors `driver::Constraint` (NOT NULL is shown on columns, not here). */
-export type ConstraintInfo = {
-  /** Null where the engine reports none (SQLite, except named checks). */
-  name: string | null;
-  constraintKind: ConstraintKind;
-  /** Constrained columns; empty for checks. */
-  columns: string[];
-  references: ForeignKeyTarget | null;
-  /** Check: the parenthesized condition; exclusion: `USING <method> (...)`. */
-  definition: string | null;
-};
-
-/** Mirrors `driver::ForeignKeyTarget`. */
-export type ForeignKeyTarget = {
-  /** Null when it is the constrained table's own schema. */
-  schema: string | null;
-  table: string;
-  /** Empty when implicit (SQLite: the primary key). */
-  columns: string[];
-  /** Lower case; null for the default (no action). */
-  onDelete: string | null;
-  onUpdate: string | null;
-};
-
-/** Mirrors `driver::Index`. */
-export type IndexInfo = {
-  name: string;
-  /** Key columns; expressions as text (PostgreSQL) or `<expression>` (SQLite). */
-  columns: string[];
-  unique: boolean;
-  primaryKey: boolean;
-  /** Backs a constraint (or is a SQLite automatic index). */
-  constraint: boolean;
-  /** Access method (`btree`, `gin`, ...); null on SQLite. */
-  method: string | null;
-  partial: boolean;
-  predicate: string | null;
-};
-
-/** A child node in the tree. Mirrors `connections::TreeNode`. */
-export type TreeNode =
-  | { kind: "sqlFolder"; connectionId: string; count: number }
-  | { kind: "sqlFile"; connectionId: string; name: string; path: string }
-  /** A database of a PostgreSQL server; only the active one expands (to its schemas). */
-  | { kind: "database"; connectionId: string; name: string; active: boolean }
-  | { kind: "schema"; connectionId: string; name: string; isDefault: boolean }
-  | {
-      kind: "group";
-      connectionId: string;
-      schema: string;
-      relationKind: RelationKind;
-      count: number;
-    }
-  | {
-      kind: "relation";
-      connectionId: string;
-      schema: string;
-      name: string;
-      relationKind: RelationKind;
-      /** Tables and materialized views: has an Indexes folder. */
-      indexable: boolean;
-    }
-  | { kind: "folder"; connectionId: string; schema: string; relation: string; folder: FolderKind }
-  | {
-      kind: "column";
-      name: string;
-      dataType: string;
-      nullable: boolean;
-      primaryKey: boolean;
-      /** Part of a foreign key. */
-      foreignKey: boolean;
-    }
-  | ({ kind: "index" } & IndexInfo)
-  | ({ kind: "constraint" } & ConstraintInfo)
-  | { kind: "message"; text: string; error: boolean };
-
-export type SslMode = "disable" | "prefer" | "require";
-
-/** Mirrors `config::PasswordSource`. */
-export type PasswordSource =
-  { kind: "keyring" } | { kind: "none" } | { kind: "prompt" } | { kind: "env"; var: string };
-
-/** Mirrors `config::Engine`. */
-export type EngineConfig =
-  | {
-      engine: "postgres";
-      host: string;
-      port: number;
-      database: string;
-      user: string;
-      sslMode: SslMode;
-      password: PasswordSource;
-    }
-  | {
-      engine: "mysql";
-      host: string;
-      port: number;
-      /** The default database; a MySQL connection sees all databases it may. */
-      database: string | null;
-      user: string;
-      sslMode: SslMode;
-      password: PasswordSource;
-    }
-  | { engine: "sqlite"; path: string };
-
-/** Mirrors `config::ConnectionConfig`. */
-export type ConnectionConfig = { name: string | null; engine: EngineConfig };
-
-/** Mirrors `connections::ConnectionDetails`. */
-export type ConnectionDetails = {
-  id: string;
-  config: ConnectionConfig;
-  hasStoredPassword: boolean;
-};
-
-/** Mirrors `connections::PasswordChange`. */
-export type PasswordChange =
-  | { action: "keep" }
-  | { action: "set"; value: string }
-  | { action: "clear" }
-  | { action: "remember"; value: string };
 
 export const CONNECTIONS_CHANGED_EVENT = "connections-changed";
 
@@ -409,23 +240,6 @@ export function onConnectionsChanged(handler: () => void): Promise<UnlistenFn> {
 
 // ---- Password prompts -----------------------------------------------------------
 
-/** Mirrors `passwords::PasswordRequest`. */
-export type PasswordRequest = {
-  requestId: number;
-  connectionId: string;
-  label: string;
-  /** Who connects where, e.g. `me@db.example.com:5432/app`. */
-  target: string;
-  /** The previous password was rejected. */
-  wrong: boolean;
-  /** Whether "Save in keychain" is offered, and whether it starts ticked. */
-  canSave: boolean;
-  save: boolean;
-};
-
-/** Mirrors `connections::PasswordAnswer`. */
-export type PasswordAnswer = { password: string; save: boolean };
-
 export const PASSWORD_REQUEST_EVENT = "password-request";
 
 export function onPasswordRequest(
@@ -445,9 +259,6 @@ export function answerPassword(requestId: number, answer: PasswordAnswer | null)
 }
 
 // ---- Files & active buffer ------------------------------------------------------
-
-/** Mirrors `editor::ActiveBuffer`. */
-export type ActiveBuffer = { path: string | null; connectionId: string | null };
 
 export const ACTIVE_BUFFER_EVENT = "editor-active-buffer";
 
@@ -491,67 +302,8 @@ export function deleteSqlFile(id: string, name: string): Promise<void> {
 
 // ---- Query results --------------------------------------------------------------
 
-/** Mirrors `driver::ColumnKind`. */
-export type ColumnKind = "number" | "bool" | "text" | "json" | "binary" | "temporal";
-
-/** Mirrors `driver::ResultColumn`. */
-export type ResultColumn = { name: string; dataType: string; kind: ColumnKind };
-
 /** A cell as the database formats it; `null` is SQL NULL. */
 export type Cell = string | null;
-
-/**
- * Mirrors `driver::Page`. `rowsDropped`: rows a data-modifying statement
- * returned beyond the kept ones (it ran to completion; they were not kept).
- */
-export type Page = { rows: Cell[][]; more: boolean; rowsDropped?: number };
-
-/** Mirrors `driver::Outcome`. */
-export type Outcome =
-  | { type: "rows"; columns: ResultColumn[]; page: Page }
-  | { type: "done"; command: string; rowsAffected: number | null };
-
-/** Mirrors `execution::StatementResult`. */
-export type StatementResult =
-  | { type: "ok"; outcome: Outcome; resultId: number | null }
-  | { type: "error"; message: string }
-  | { type: "cancelled" };
-
-/** Mirrors `execution::RunStatus`. */
-export type RunStatus = "completed" | "failed" | "cancelled";
-
-/** Mirrors `execution::QueryEvent`. */
-export type QueryEvent =
-  | {
-      type: "runStarted";
-      runId: number;
-      path: string | null;
-      connectionId: string;
-      statements: string[];
-      /** Per statement: it only reads, so sorting and export may run it again. */
-      readOnly: boolean[];
-    }
-  | { type: "statementStarted"; runId: number; index: number }
-  | {
-      type: "statementFinished";
-      runId: number;
-      index: number;
-      elapsedMs: number;
-      result: StatementResult;
-    }
-  | { type: "runFinished"; runId: number; status: RunStatus }
-  | { type: "runRejected"; path: string | null; connectionId: string; message: string }
-  | { type: "resultClosed"; connectionId: string; resultId: number; message: string }
-  | { type: "editsApplied"; runId: number; index: number; message: string }
-  | {
-      type: "editsFailed";
-      runId: number;
-      index: number;
-      /** The loaded row that conflicted or failed, if one did. */
-      row: number | null;
-      message: string;
-    }
-  | { type: "editsAborted"; runId: number; index: number };
 
 export const QUERY_EVENT = "query-event";
 
@@ -563,9 +315,6 @@ export function onQueryEvent(handler: (event: QueryEvent) => void): Promise<Unli
 export function fetchResultPage(connectionId: string, resultId: number): Promise<Page> {
   return invoke<Page>("result_fetch", { connectionId, resultId });
 }
-
-/** Mirrors `execution::SingleResult`. */
-export type SingleResult = { outcome: Outcome; resultId: number | null; elapsedMs: number };
 
 /**
  * Re-runs statement `index` of run `runId` sorted by a column (0-based);
@@ -579,25 +328,6 @@ export function sortResult(
 ): Promise<SingleResult> {
   return invoke<SingleResult>("result_sort", { runId, index, column, descending });
 }
-
-/** Mirrors `editing::Editability`. */
-export type Editability =
-  | {
-      type: "editable";
-      /** The table rows are written back to, e.g. `public.users`. */
-      table: string;
-      /** Per column: why it cannot be edited (`null`: it can). */
-      locked: (string | null)[];
-    }
-  | { type: "readOnly"; reason: string };
-
-/** Mirrors `editing::RowEdit`: new values for cells of one loaded row. */
-export type RowEdit = {
-  row: number;
-  /** The row as loaded. */
-  original: Cell[];
-  changes: { column: number; value: Cell }[];
-};
 
 /** Whether the result of statement `index` of run `runId` can be edited. */
 export function resultEditability(runId: number, index: number): Promise<Editability> {
@@ -616,12 +346,6 @@ export function previewEdits(runId: number, index: number, edits: RowEdit[]): Pr
 export function abortEdits(runId: number, index: number): Promise<void> {
   return invoke<void>("result_abort_edits", { runId, index });
 }
-
-/** Mirrors `export::Format`. */
-export type ExportFormat = "csv" | "tsv" | "json";
-
-/** Mirrors `result_settings::ResultSettings`. */
-export type ResultSettings = { copyFormat: ExportFormat; header: boolean };
 
 export function getResultSettings(): Promise<ResultSettings> {
   return invoke<ResultSettings>("result_settings");
@@ -651,9 +375,6 @@ export function copyRows(
 export function copyText(text: string): Promise<void> {
   return invoke<void>("copy_text", { text });
 }
-
-/** Mirrors `export::ExportSummary`. */
-export type ExportSummary = { rows: number; elapsedMs: number; path: string };
 
 /**
  * Asks where to save, then exports the result of statement `index` of run `runId`
@@ -686,31 +407,6 @@ export function cancelQuery(connectionId: string): Promise<void> {
 }
 
 // ---- Sessions & transactions -----------------------------------------------------
-
-/**
- * Mirrors `driver::TransactionState`, as the database reports it. `lost`: the
- * connection was lost with the transaction open (the server rolled it back);
- * nothing runs until it is rolled back here too.
- */
-export type TransactionState = "idle" | "active" | "failed" | "lost";
-
-/**
- * Mirrors `execution::SessionState`: what the connection header shows about a
- * connection's session.
- */
-export type SessionState = {
-  connectionId: string;
-  /** The connection's name (its id when it has none). */
-  label: string;
-  /** The database the session uses (PostgreSQL; switched to in the tree or configured); null for SQLite. */
-  database: string | null;
-  /** Off: a run opens a transaction first, which stays open until commit/rollback. */
-  autoCommit: boolean;
-  transaction: TransactionState;
-};
-
-/** Mirrors `execution::TransactionEnd`. */
-export type TransactionEnd = "commit" | "rollback";
 
 export const SESSION_STATE_EVENT = "session-state";
 /** Sent when the app is asked to quit while transactions are open. */
@@ -753,27 +449,10 @@ export function refreshCatalog(connectionId: string): Promise<void> {
   return invoke<void>("catalog_refresh", { connectionId });
 }
 
-/** Mirrors `search::CatalogOutline`: what the tree's search looks through in a connection. */
-export type CatalogOutline = {
-  /** The active database (PostgreSQL), the tree level above the schemas. */
-  database: string | null;
-  schemas: { name: string; relations: { name: string; kind: RelationKind }[] }[];
-};
-
 /** A connected connection's schemas, tables and views; null when it is not connected. */
 export function catalogOutline(connectionId: string): Promise<CatalogOutline | null> {
   return invoke<CatalogOutline | null>("catalog_outline", { connectionId });
 }
-
-/** Mirrors `execution::RevealTarget`: a table or view to show in the tree. */
-export type RevealTarget = {
-  connectionId: string;
-  /** The connection's active database (PostgreSQL), the tree level above the schemas. */
-  database: string | null;
-  schema: string;
-  relation: string;
-  kind: RelationKind;
-};
 
 export const TREE_REVEAL_EVENT = "tree-reveal";
 
@@ -782,9 +461,6 @@ export function onTreeReveal(handler: (target: RevealTarget) => void): Promise<U
 }
 
 // ---- Theme ----------------------------------------------------------------------
-
-/** Mirrors `theme::Theme`: CSS colors per token; `scheme` is null until Neovim reported. */
-export type Theme = { scheme: "light" | "dark" | null; tokens: Record<string, string> };
 
 export const THEME_EVENT = "theme";
 

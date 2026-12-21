@@ -7,8 +7,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "bindings": "cargo run --quiet --locked -p querymoon --features ts --example bindings -- ui/src/generated/bindings.ts",
+    "typecheck": "pnpm bindings && tsc --noEmit",
+    "build": "pnpm typecheck && vite build",
     "test": "vitest run",
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
