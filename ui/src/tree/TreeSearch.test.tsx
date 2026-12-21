@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogOutline, ConnectionSummary, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
@@ -199,6 +200,19 @@ async function settle() {
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 }
 
+/** Types `query` as soon as the connections are there; shows the selected key. */
+function TypesOnLoad({ backend, query }: { backend: TreeBackend; query: string }) {
+  const tree = useConnectionTree(backend);
+  const { setQuery } = useTreeSearch(tree, backend);
+  const { connections } = tree;
+  useLayoutEffect(() => {
+    if (connections.length > 0) {
+      setQuery(query);
+    }
+  }, [connections, setQuery, query]);
+  return <output>{tree.selected ?? "none"}</output>;
+}
+
 describe("useTreeSearch", () => {
   it("reloads what it searches when connections change, without jumping", async () => {
     const fake = setup([summary("local")]);
@@ -231,6 +245,15 @@ describe("useTreeSearch", () => {
     await waitFor(() => expect(fake.outlined).toEqual(["local", "local"]));
     await settle();
     expect(selected()).toBe("other");
+  });
+
+  it("jumps after typing even while effects of an earlier render are pending", async () => {
+    // Typing right after the connection list arrived, before that render's
+    // effects ran (#177): React flushes them before rendering the new query.
+    // A layout effect's update reproduces that order deterministically.
+    const fake = fakeTreeBackend([summary("orders", connected), summary("dorm")]);
+    render(<TypesOnLoad backend={fake.backend} query="or" />);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("c:orders"));
   });
 
   it("does not find what was loaded for a connection that is no longer connected", async () => {
