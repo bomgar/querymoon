@@ -44,3 +44,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0032 | [Editing result cells: value-based edits, reviewed in Neovim](0032-inline-data-editing.md) | Accepted |
 | 0033 | [Run state of statements in the sign column](0033-run-state-signs.md) | Accepted |
 | 0034 | [Renaming, duplicating and deleting SQL files from the tree](0034-sql-file-actions.md) | Accepted |
+| 0035 | [TypeScript types generated from the Rust types (ts-rs, not committed)](0035-typescript-types-from-rust.md) | Accepted |

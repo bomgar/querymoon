@@ -16,6 +16,7 @@ pub const WORKING_DIR_ENV: &str = "QUERYMOON_WORKING_DIR";
 
 /// Where the working directory setting came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum WorkingDirSource {
     Default,
@@ -25,6 +26,7 @@ pub enum WorkingDirSource {
 
 /// The resolved workspace, as sent to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
     /// Working directory for display (`~` abbreviated).

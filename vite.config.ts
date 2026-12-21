@@ -33,6 +33,8 @@ export default defineConfig({
         "src/test/**",
         // Entry point: only mounts <App /> into the DOM.
         "src/main.tsx",
+        // Type declarations generated from the Rust types (`just bindings`); no code.
+        "src/generated/**",
       ],
       thresholds: { lines: 70 },
     },

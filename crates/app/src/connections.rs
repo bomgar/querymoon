@@ -20,6 +20,7 @@ pub const CLOSED_WHILE_CONNECTING: &str = "the connection was closed while conne
 
 /// Whether a connection's metadata session is open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "state", content = "message")]
 pub enum ConnectionStatus {
     Disconnected,
@@ -29,12 +30,15 @@ pub enum ConnectionStatus {
 
 /// A top-level tree entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionSummary {
     pub id: String,
     /// Display name (`name` from the config, else the id).
     pub label: String,
-    /// `postgres` / `sqlite`, or `None` if the config is invalid.
+    /// `postgres` / `mysql` / `sqlite` (the `engine` tag of [`Engine`]), or
+    /// `None` if the config is invalid.
+    #[cfg_attr(feature = "ts", ts(type = r#""postgres" | "mysql" | "sqlite" | null"#))]
     pub engine: Option<String>,
     /// Why the config cannot be used, if it cannot.
     pub config_error: Option<String>,
@@ -43,6 +47,7 @@ pub struct ConnectionSummary {
 
 /// Identifies a tree node whose children are requested.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum NodeRef {
     #[serde(rename_all = "camelCase")]
@@ -88,6 +93,7 @@ pub enum NodeRef {
 
 /// A folder under a relation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum FolderKind {
     Columns,
@@ -97,6 +103,7 @@ pub enum FolderKind {
 
 /// A child node in the tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum TreeNode {
     #[serde(rename_all = "camelCase")]
@@ -168,6 +175,7 @@ pub enum TreeNode {
 
 /// How the stored password changes when saving a connection.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "action", content = "value")]
 pub enum PasswordChange {
     Keep,
@@ -180,6 +188,7 @@ pub enum PasswordChange {
 
 /// A connection as edited in the dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionDetails {
     pub id: String,
@@ -262,6 +271,7 @@ struct SwitchedDatabase {
 
 /// The answer of the password dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordAnswer {
     pub password: String,

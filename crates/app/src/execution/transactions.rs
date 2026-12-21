@@ -16,6 +16,7 @@ use std::time::Instant;
 /// What the connection header shows about a connection's session. Grows with
 /// what the header needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionState {
     pub connection_id: String,
@@ -42,6 +43,7 @@ pub type SessionSink = Arc<dyn Fn(SessionState) + Send + Sync>;
 
 /// How to end a transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum TransactionEnd {
     Commit,

@@ -4,6 +4,7 @@ use serde::Serialize;
 
 /// How a column's values should be shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ColumnKind {
     Number,
@@ -16,6 +17,7 @@ pub enum ColumnKind {
 
 /// A column of a result set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ResultColumn {
     pub name: String,
@@ -131,6 +133,7 @@ impl CellValues {
 
 /// A page of rows; `more` says whether further rows can be fetched.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     pub rows: Vec<Vec<Cell>>,
@@ -139,6 +142,7 @@ pub struct Page {
     /// dropped. Only data-modifying statements have them (they always run to
     /// completion, see [`MAX_MODIFYING_ROWS`]).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub rows_dropped: Option<u64>,
 }
 
@@ -156,6 +160,7 @@ impl Page {
 
 /// What executing one statement produced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",

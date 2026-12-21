@@ -90,6 +90,7 @@ pub const NOT_READ_ONLY: &str =
 
 /// The result of running one statement on its own (e.g. re-sorted).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SingleResult {
     pub outcome: Outcome,
@@ -100,6 +101,7 @@ pub struct SingleResult {
 
 /// How a run ended, for the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum RunStatus {
     Completed,
@@ -109,6 +111,7 @@ pub enum RunStatus {
 
 /// What happened to one statement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -129,6 +132,7 @@ pub enum StatementResult {
 /// Events for the result panel. Results belong to the buffer (`path`) they were
 /// run from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -376,6 +380,7 @@ pub struct Execution {
 
 /// A table or view to show in the connection tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RevealTarget {
     pub connection_id: String,

@@ -28,7 +28,14 @@ result panel").
 | `crates/nvim` (`querymoon-nvim`) | Find and version-check Neovim, spawn it, UI session (nvim-rs), redraw parsing and grid model; the embedded Lua plugin in `runtime/` |
 | `crates/lsp` (`querymoon-lsp`) | In-process language server (tower-lsp-server): documents, connection binding, `querymoon.run`/`querymoon.cancel`/commit/rollback/apply or abort edits, diagnostics, SQL analysis, completion/hover/definition; the app implements its `Executor` trait |
 | `crates/db` (`querymoon-db`) | `connection.toml` schema, working-directory store, keychain secrets, drivers (PostgreSQL, MySQL / MariaDB, SQLite), statement splitter, paged execution (result columns know their table column), checks, schema catalog, CSV/TSV/JSON Lines writers |
-| `ui/` | React frontend: editor canvas, connection tree and dialogs, result panel, theme as CSS variables. `ui/src/backend.ts` is the only place that calls Tauri commands |
+| `ui/` | React frontend: editor canvas, connection tree and dialogs, result panel, theme as CSS variables. `ui/src/backend.ts` is the only place that calls Tauri commands; the types it exchanges are generated from the Rust types (below) |
+
+The types that Tauri commands, channels and events exchange with the webview
+are not written twice: the Rust types derive `ts_rs::TS` (cargo feature `ts`)
+and `just bindings` writes them to `ui/src/generated/bindings.ts` (gitignored).
+`pnpm typecheck` / `pnpm build` regenerate the file first, so a changed Rust type
+that the frontend does not match fails `tsc`.
+See [ADR 0035](decisions/0035-typescript-types-from-rust.md).
 
 ## Startup
 

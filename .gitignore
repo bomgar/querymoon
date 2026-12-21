@@ -7,3 +7,5 @@ node_modules/
 .DS_Store
 /testdata/demo/*.sqlite
 /testdata/demo/.demo.sqlite.*
+# TypeScript bindings generated from the Rust types (`just bindings`)
+/ui/src/generated

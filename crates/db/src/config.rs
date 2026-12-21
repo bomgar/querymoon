@@ -76,6 +76,7 @@ impl From<ConnectionId> for String {
 /// TLS usage for PostgreSQL and MySQL, with libpq's meaning (no certificate
 /// verification).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum SslMode {
     Disable,
@@ -96,6 +97,7 @@ impl SslMode {
 
 /// Where a connection's password comes from. Never the TOML itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "kind", content = "var")]
 pub enum PasswordSource {
     /// The OS keychain / secret service.
@@ -110,6 +112,7 @@ pub enum PasswordSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PostgresConfig {
     pub host: String,
@@ -127,6 +130,7 @@ pub struct PostgresConfig {
 /// A MySQL or MariaDB server. Its databases are the schema level: one
 /// connection sees every database the user may access.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MysqlConfig {
     pub host: String,
@@ -140,6 +144,7 @@ pub struct MysqlConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SqliteConfig {
     /// Database file: absolute, `~/…`, or relative to the connection directory.
@@ -148,6 +153,7 @@ pub struct SqliteConfig {
 
 /// Engine-specific settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", tag = "engine")]
 pub enum Engine {
     Postgres(PostgresConfig),
@@ -187,6 +193,7 @@ impl Engine {
 
 /// A validated `connection.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionConfig {
     /// Display name; the id is shown when absent.

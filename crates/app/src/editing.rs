@@ -42,6 +42,7 @@ pub struct EditTarget {
 
 /// What the result panel learns about editing a result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -74,6 +75,7 @@ impl Editability {
 
 /// One edited row, as the webview sends it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RowEdit {
     /// Its position in the loaded rows (to point at it when it conflicts).
@@ -85,6 +87,7 @@ pub struct RowEdit {
 
 /// A new value for a cell.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CellChange {
     /// The result column.
