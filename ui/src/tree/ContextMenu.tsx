@@ -8,11 +8,12 @@ export type MenuItem = {
   danger?: boolean;
   /** Shown but not choosable (e.g. "no SQL files"). */
   disabled?: boolean;
-  /** A line above it, setting it apart from the items before. */
-  separated?: boolean;
   /** Items of a submenu, loaded when it opens (on hover or click). */
   submenu?: () => Promise<MenuItem[]>;
 };
+
+/** Items that belong together; a menu draws a line between its groups. */
+export type MenuGroup = MenuItem[];
 
 /** A submenu's state: which item opened it, where, and its items. */
 type Open = {
@@ -27,7 +28,8 @@ type Open = {
 /**
  * A small context menu at a screen position; closes on outside click or Escape
  * and gives focus back to where it was (so a dialog opened from it returns
- * focus there too). Items may open a submenu to their right.
+ * focus there too). Its items come in groups, separated by a line (empty
+ * groups are left out). Items may open a submenu to their right.
  *
  * Outside clicks are seen as `pointerdown` in the capture phase: the editor
  * cancels its `pointerdown`, which suppresses the `mousedown` that would follow,
@@ -36,14 +38,16 @@ type Open = {
 export function ContextMenu({
   x,
   y,
-  items,
+  groups,
   onClose,
 }: {
   x: number;
   y: number;
-  items: MenuItem[];
+  groups: MenuGroup[];
   onClose: () => void;
 }) {
+  const shown = groups.filter((group) => group.length > 0);
+  const items = shown.flat();
   const ref = useRef<HTMLDivElement>(null);
   const submenuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Open | null>(null);
@@ -143,16 +147,12 @@ export function ContextMenu({
 
   return (
     <div ref={ref} className="context-menu" role="menu" style={{ left: x, top: y }}>
-      {items.map((item) =>
-        item.separated ? (
-          <Fragment key={item.label}>
-            <hr className="context-menu-separator" />
-            {button(item, null)}
-          </Fragment>
-        ) : (
-          button(item, null)
-        ),
-      )}
+      {shown.map((group, i) => (
+        <Fragment key={group[0]?.label}>
+          {i > 0 && <hr className="context-menu-separator" />}
+          {group.map((item) => button(item, null))}
+        </Fragment>
+      ))}
       {open && (
         <div
           ref={submenuRef}

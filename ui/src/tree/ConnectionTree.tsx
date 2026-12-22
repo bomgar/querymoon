@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import type { ActiveBuffer, DdlObject } from "../backend";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { ContextMenu, type MenuGroup, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
 import { ddlTargetOf, type Row } from "./model";
 import { scrollParent, subtreeScroll } from "./scroll";
@@ -264,7 +264,7 @@ export function ConnectionTree({
   };
 
   /** Show, copy, save or append the DDL of a database object (none for other rows). */
-  const ddlItems = (row: Row): MenuItem[] => {
+  const ddlMenu = (row: Row): MenuGroup[] => {
     const parent = rows.find((r) => r.key === row.parentKey);
     const target = ddlTargetOf(
       row,
@@ -275,7 +275,7 @@ export function ConnectionTree({
       return [];
     }
     const { connectionId: id, object } = target;
-    return [
+    const ddl: MenuItem[] = [
       { label: "Show DDL", onSelect: () => actions.onShowDdl(id, object) },
       { label: "Copy DDL", onSelect: () => actions.onCopyDdl(id, object) },
       { label: "Save DDL to new SQL file…", onSelect: () => actions.onNewDdlFile(id, object) },
@@ -291,16 +291,13 @@ export function ConnectionTree({
                 })),
           ),
       },
-      {
-        label: "Refresh connection",
-        onSelect: () => tree.refreshConnection(id),
-        separated: true,
-      },
     ];
+    return [ddl, [{ label: "Refresh connection", onSelect: () => tree.refreshConnection(id) }]];
   };
 
-  const menuItems = (row: Row): MenuItem[] => {
-    const ddl = ddlItems(row);
+  /** The context menu of a row, in groups (none for rows without one). */
+  const menuGroups = (row: Row): MenuGroup[] => {
+    const ddl = ddlMenu(row);
     if (ddl.length > 0) {
       return ddl;
     }
@@ -309,27 +306,31 @@ export function ConnectionTree({
       return [];
     }
     if (row.item.type !== "connection") {
-      const refresh = { label: "Refresh connection", onSelect: () => tree.refreshConnection(id) };
+      const refresh = [{ label: "Refresh connection", onSelect: () => tree.refreshConnection(id) }];
       const file = sqlFileNodeOf(row);
       if (file) {
         return [
-          { label: "Open", onSelect: () => actions.onOpenFile(file.path) },
-          { label: "Rename…", onSelect: () => actions.onRenameFile(id, file.name) },
-          { label: "Duplicate…", onSelect: () => actions.onDuplicateFile(id, file.name) },
+          [
+            { label: "Open", onSelect: () => actions.onOpenFile(file.path) },
+            { label: "Rename…", onSelect: () => actions.onRenameFile(id, file.name) },
+            { label: "Duplicate…", onSelect: () => actions.onDuplicateFile(id, file.name) },
+          ],
           refresh,
-          { label: "Delete…", onSelect: () => actions.onDeleteFile(id, file.name), danger: true },
+          [{ label: "Delete…", onSelect: () => actions.onDeleteFile(id, file.name), danger: true }],
         ];
       }
       if (row.item.node.kind === "sqlFolder") {
-        return [{ label: "New SQL file…", onSelect: () => actions.onNewFile(id) }, refresh];
+        return [[{ label: "New SQL file…", onSelect: () => actions.onNewFile(id) }], refresh];
       }
       const database = databaseOf(row);
       if (database && !database.active) {
         return [
-          {
-            label: "Switch to database",
-            onSelect: () => void tree.switchDatabase(id, database.name),
-          },
+          [
+            {
+              label: "Switch to database",
+              onSelect: () => void tree.switchDatabase(id, database.name),
+            },
+          ],
           refresh,
         ];
       }
@@ -339,40 +340,45 @@ export function ConnectionTree({
       const level = kind === "mysql" ? "database" : "schema";
       if (schema && (kind === "postgres" || kind === "mysql")) {
         return [
-          schema.isDefault
-            ? {
-                label: `Clear default ${level}`,
-                onSelect: () => actions.onSetDefaultSchema(id, null),
-              }
-            : {
-                label: `Use as default ${level}`,
-                onSelect: () => actions.onSetDefaultSchema(id, schema.name),
-              },
+          [
+            schema.isDefault
+              ? {
+                  label: `Clear default ${level}`,
+                  onSelect: () => actions.onSetDefaultSchema(id, null),
+                }
+              : {
+                  label: `Use as default ${level}`,
+                  onSelect: () => actions.onSetDefaultSchema(id, schema.name),
+                },
+          ],
           refresh,
         ];
       }
       return [refresh];
     }
     const { status, configError } = row.item.connection;
-    const items: MenuItem[] = [];
-    if (!configError) {
-      items.push(
-        status.state === "connected"
-          ? { label: "Disconnect", onSelect: () => tree.disconnect(id) }
-          : { label: "Connect", onSelect: () => expand(row) },
-        { label: "Refresh", onSelect: () => tree.refreshConnection(id) },
-        { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
-      );
-    }
-    items.push(
-      { label: "Edit…", onSelect: () => actions.onEdit(id) },
-      { label: "Delete…", onSelect: () => actions.onDelete(id), danger: true },
-    );
-    return items;
+    const usable: MenuGroup[] = configError
+      ? []
+      : [
+          [
+            status.state === "connected"
+              ? { label: "Disconnect", onSelect: () => tree.disconnect(id) }
+              : { label: "Connect", onSelect: () => expand(row) },
+            { label: "Refresh", onSelect: () => tree.refreshConnection(id) },
+          ],
+          [{ label: "New SQL file…", onSelect: () => actions.onNewFile(id) }],
+        ];
+    return [
+      ...usable,
+      [
+        { label: "Edit…", onSelect: () => actions.onEdit(id) },
+        { label: "Delete…", onSelect: () => actions.onDelete(id), danger: true },
+      ],
+    ];
   };
 
   const openMenu = (row: Row, x: number, y: number) => {
-    if (menuItems(row).length > 0) {
+    if (menuGroups(row).some((group) => group.length > 0)) {
       tree.select(row.key);
       setMenu({ x, y, row });
     }
@@ -606,7 +612,7 @@ export function ConnectionTree({
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={menuItems(menu.row)}
+          groups={menuGroups(menu.row)}
           onClose={() => setMenu(null)}
         />
       )}

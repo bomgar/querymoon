@@ -16,7 +16,7 @@ function renderMenu() {
           event.stopPropagation();
         }}
       />
-      <ContextMenu x={0} y={0} items={[{ label: "Open", onSelect }]} onClose={onClose} />
+      <ContextMenu x={0} y={0} groups={[[{ label: "Open", onSelect }]]} onClose={onClose} />
     </>,
   );
   return { onClose, onSelect, unmount: view.unmount };
@@ -58,9 +58,11 @@ describe("ContextMenu submenus", () => {
       <ContextMenu
         x={0}
         y={0}
-        items={[
-          { label: "Other", onSelect: other },
-          { label: "Append to", submenu: load },
+        groups={[
+          [
+            { label: "Other", onSelect: other },
+            { label: "Append to", submenu: load },
+          ],
         ]}
         onClose={onClose}
       />,
@@ -120,21 +122,30 @@ describe("ContextMenu submenus", () => {
   });
 });
 
-describe("ContextMenu separators", () => {
-  it("draws a line above a separated item", () => {
+describe("ContextMenu groups", () => {
+  it("draws a line between groups, leaving out empty ones", () => {
     render(
       <ContextMenu
         x={0}
         y={0}
-        items={[
-          { label: "Show", onSelect: vi.fn() },
-          { label: "Refresh", onSelect: vi.fn(), separated: true },
+        groups={[
+          [
+            { label: "Show", onSelect: vi.fn() },
+            { label: "Copy", onSelect: vi.fn() },
+          ],
+          [],
+          [{ label: "Refresh", onSelect: vi.fn() }],
         ]}
         onClose={vi.fn()}
       />,
     );
-    const separator = screen.getByRole("separator");
-    expect(separator.nextElementSibling).toBe(screen.getByRole("menuitem", { name: "Refresh" }));
-    expect(separator.previousElementSibling).toBe(screen.getByRole("menuitem", { name: "Show" }));
+    const separators = screen.getAllByRole("separator");
+    expect(separators).toHaveLength(1);
+    expect(separators[0]?.previousElementSibling).toBe(
+      screen.getByRole("menuitem", { name: "Copy" }),
+    );
+    expect(separators[0]?.nextElementSibling).toBe(
+      screen.getByRole("menuitem", { name: "Refresh" }),
+    );
   });
 });
