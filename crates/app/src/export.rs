@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
+use tempfile::NamedTempFile;
 
 /// What to export where.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,13 +50,6 @@ pub struct Exports {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The file written while exporting; renamed to the target when complete.
-fn partial(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".partial");
-    path.with_file_name(name)
 }
 
 /// Makes a session refuse to change data.
@@ -128,37 +122,30 @@ impl Exports {
                 canceller: None,
             },
         );
-        let target = partial(&request.path);
-        let result = self.run(id, request, &target, &cancelled, progress).await;
+        let started = Instant::now();
+        let result = self.run(id, request, &cancelled, progress).await;
         lock(&self.running).remove(&id);
-        match result {
-            Ok(summary) => {
-                std::fs::rename(&target, &request.path).map_err(|e| {
-                    let _ = std::fs::remove_file(&target);
-                    format!("cannot write {}: {e}", request.path.display())
-                })?;
-                Ok(summary)
-            }
-            Err(err) => {
-                let _ = std::fs::remove_file(&target);
-                if cancelled.load(Ordering::SeqCst) {
-                    Err("Export cancelled".to_owned())
-                } else {
-                    Err(err)
-                }
-            }
+        // Cancellation can arrive while the final page is being written.
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Export cancelled".to_owned());
         }
+        let (file, rows) = result?;
+        file.persist(&request.path)
+            .map_err(|e| format!("cannot write {}: {}", request.path.display(), e.error))?;
+        Ok(ExportSummary {
+            rows,
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            path: request.path.display().to_string(),
+        })
     }
 
     async fn run(
         &self,
         id: u64,
         request: &ExportRequest,
-        target: &Path,
         cancelled: &AtomicBool,
         progress: impl Fn(u64) + Send,
-    ) -> Result<ExportSummary, String> {
-        let started = Instant::now();
+    ) -> Result<(NamedTempFile, u64), String> {
         let session = self.sessions.separate(&request.connection).await?;
         let outcome = async {
             session.prepare_execution().await.map_err(|e| e.0)?;
@@ -181,11 +168,13 @@ impl Exports {
             else {
                 return Err("The statement returns no rows to export".to_owned());
             };
-            let file = std::fs::File::create(target)
+            // Each export owns its staging file, even for the same destination.
+            let target = &request.path;
+            let file = NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))
                 .map_err(|e| format!("cannot create {}: {e}", target.display()))?;
             let write_err = |e: std::io::Error| format!("cannot write {}: {e}", target.display());
             let mut writer = RowWriter::new(
-                BufWriter::new(file),
+                BufWriter::new(&file),
                 request.format,
                 &columns,
                 request.header,
@@ -206,16 +195,11 @@ impl Exports {
                 more = next.more;
             }
             writer.finish().map_err(write_err)?;
-            Ok(rows)
+            Ok((file, rows))
         }
         .await;
         session.close().await;
-        let rows = outcome?;
-        Ok(ExportSummary {
-            rows,
-            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            path: request.path.display().to_string(),
-        })
+        outcome
     }
 }
 
@@ -225,6 +209,7 @@ mod tests {
     use querymoon_db::driver::{ConnectTarget, Session};
     use querymoon_lsp::execute::BoxFuture;
     use std::time::Duration;
+    use tokio::sync::Notify;
 
     struct SqliteSessions(PathBuf);
 
@@ -279,9 +264,24 @@ mod tests {
         }
     }
 
+    fn seed_files(dir: &Path) {
+        std::fs::write(dir.join("out.csv"), "previous").unwrap();
+        std::fs::write(dir.join("out.csv.partial"), "unrelated").unwrap();
+    }
+
+    fn assert_no_side_effects(dir: &Path) {
+        assert_eq!(
+            std::fs::read_to_string(dir.join("out.csv.partial")).unwrap(),
+            "unrelated"
+        );
+        // SQLite database, destination and sentinel only.
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 3);
+    }
+
     #[tokio::test]
     async fn streams_all_rows_into_the_file() {
         let (dir, exports) = setup();
+        seed_files(dir.path());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&seen);
         let req = request(
@@ -304,7 +304,7 @@ mod tests {
             &text[..60]
         );
         assert!(text.ends_with("25000,row 25000\r\n"));
-        assert!(!partial(&req.path).exists());
+        assert_no_side_effects(dir.path());
         assert_eq!(summary.path, req.path.display().to_string());
     }
 
@@ -346,8 +346,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failures_leave_no_file() {
+    async fn failures_preserve_existing_files() {
         let (dir, exports) = setup();
+        seed_files(dir.path());
         for (connection, sql, expected) in [
             ("db", "select * frm n", "syntax error"),
             ("db", "pragma query_only = 1", "no rows"),
@@ -362,35 +363,39 @@ mod tests {
             let req = request(dir.path(), connection, sql, Format::Csv);
             let err = exports.export(1, &req, |_| {}).await.unwrap_err();
             assert!(err.contains(expected), "{err}");
-            assert!(!req.path.exists());
-            assert!(!partial(&req.path).exists());
+            assert_eq!(std::fs::read_to_string(&req.path).unwrap(), "previous");
+            assert_no_side_effects(dir.path());
         }
         let mut req = request(dir.path(), "db", "select 1", Format::Csv);
         req.path = dir.path().join("missing-dir/out.csv");
         let err = exports.export(1, &req, |_| {}).await.unwrap_err();
         assert!(err.contains("cannot create"), "{err}");
+        // Persist fails after all pages were written if the target is a directory.
+        req.path = dir.path().join("folder");
+        std::fs::create_dir(&req.path).unwrap();
+        let err = exports.export(1, &req, |_| {}).await.unwrap_err();
+        assert!(err.contains("cannot write"), "{err}");
+        std::fs::remove_dir(&req.path).unwrap();
+        assert_no_side_effects(dir.path());
     }
 
     #[tokio::test]
     async fn cancels_a_running_export() {
         let (dir, exports) = setup();
+        seed_files(dir.path());
         let endless =
             "with recursive s(v) as (select 1 union all select v + 1 from s) select v from s";
         let req = request(dir.path(), "db", endless, Format::Csv);
+        let started = Arc::new(Notify::new());
         let running = {
             let exports = Arc::clone(&exports);
             let req = req.clone();
-            tokio::spawn(async move { exports.export(7, &req, |_| {}).await })
+            let started = Arc::clone(&started);
+            tokio::spawn(async move { exports.export(7, &req, |_| started.notify_one()).await })
         };
-        // Cancel once it is past connecting.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !partial(&req.path).exists() {
-            assert!(
-                Instant::now() < deadline,
-                "the export did not start writing"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        tokio::time::timeout(Duration::from_secs(10), started.notified())
+            .await
+            .expect("the export did not start writing");
         exports.cancel(7).await;
         let err = tokio::time::timeout(Duration::from_secs(10), running)
             .await
@@ -398,9 +403,45 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(err, "Export cancelled");
-        assert!(!req.path.exists());
-        assert!(!partial(&req.path).exists());
+        assert_eq!(std::fs::read_to_string(&req.path).unwrap(), "previous");
+        assert_no_side_effects(dir.path());
         exports.cancel(99).await; // Unknown ids are ignored.
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn overlapping_exports_publish_only_complete_files() {
+        let (dir, exports) = setup();
+        let first = request(dir.path(), "db", "select 1 as a from n", Format::Csv);
+        let second = request(dir.path(), "db", "select 2 as b", Format::Csv);
+        let started = Arc::new(Notify::new());
+        let (resume, paused) = std::sync::mpsc::channel();
+        let paused = Mutex::new(paused);
+        let running = {
+            let exports = Arc::clone(&exports);
+            let started = Arc::clone(&started);
+            tokio::spawn(async move {
+                exports
+                    .export(1, &first, move |rows| {
+                        // Hold the first export between pages while the second finishes.
+                        if rows == MAX_PAGE_SIZE as u64 {
+                            started.notify_one();
+                            lock(&paused).recv_timeout(Duration::from_secs(10)).unwrap();
+                        }
+                    })
+                    .await
+            })
+        };
+        tokio::time::timeout(Duration::from_secs(10), started.notified())
+            .await
+            .unwrap();
+        exports.export(2, &second, |_| {}).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&second.path).unwrap(), "b\r\n2\r\n");
+        resume.send(()).unwrap();
+        running.await.unwrap().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&second.path).unwrap(),
+            format!("a\r\n{}", "1\r\n".repeat(25_001))
+        );
     }
 
     #[test]

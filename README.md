@@ -516,7 +516,8 @@ Running anywhere else (a buffer without a file, a file outside a connection's
 - **Export:** the toolbar's CSV / TSV / JSON buttons ask for a file, run the
   statement again (read-only, in the current sort order) and stream all rows into
   it (results of any size, values never cut; progress and Cancel in the toolbar).
-  JSON is JSON Lines: one compact object per row.
+  The file is replaced only after a successful export. The new file has
+  owner-only permissions by default. JSON Lines writes one compact object per row.
 - **Errors** are shown in the panel and as a diagnostic on the failing statement,
   at the position the database reports. It stays until you edit that statement or
   run again.

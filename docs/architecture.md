@@ -340,8 +340,9 @@ exported.
 - **Copy** formats the selection (the loaded rows, with the grid's clipped values)
   with the same Rust writers as export and puts it on the clipboard.
 - **Export** asks for a file (backend dialog), re-runs the statement with its
-  current sort on its own read-only session and streams pages into
-  `<file>.partial`, renamed when complete. The panel keeps exports by run and
+  current sort on its own read-only session and streams pages into a unique
+  temporary file beside the destination. The completed file is renamed into
+  place atomically. The panel keeps exports by run and
   statement (`useQueryResults`), so progress, Cancel and the outcome survive
   switching statements or buffers.
 
