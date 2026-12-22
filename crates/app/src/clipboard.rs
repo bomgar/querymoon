@@ -80,7 +80,8 @@ pub struct FileClipboard {
 struct Put {
     /// As the tree named it (a symlink stays one).
     path: PathBuf,
-    /// As the clipboard holds it (arboard resolves symlinks on macOS).
+    /// As the clipboard gives it back: on macOS with symlinks resolved, and
+    /// possibly with accented letters decomposed (`Ü` as `U` and a combining mark).
     held: PathBuf,
     cut: bool,
 }
@@ -137,7 +138,8 @@ impl FileClipboard {
             let _ = app;
             self.with(|c| c.set().file_list(&[path]))
                 .map_err(|e| e.to_string())?;
-            path.canonicalize().unwrap_or_else(|_| path.to_owned())
+            let read = self.with(|c| c.get().file_list()).unwrap_or_default();
+            held_as(read, path)
         };
         *last = Some(Put {
             path: path.to_owned(),
@@ -280,6 +282,19 @@ mod gtk_clipboard {
     }
 }
 
+/// How the clipboard spells `path`, just put there: the file read back from it.
+/// Checked to be the same file, as another app may have written in between; the
+/// resolved `path` if it is not there.
+#[cfg(any(test, not(target_os = "linux")))]
+fn held_as(read: Vec<PathBuf>, path: &Path) -> PathBuf {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |p: &Path| p.metadata().ok().map(|m| (m.dev(), m.ino()));
+    let own = id(path);
+    read.into_iter()
+        .find(|p| own.is_some() && id(p) == own)
+        .unwrap_or_else(|| path.canonicalize().unwrap_or_else(|_| path.to_owned()))
+}
+
 /// The clipboard's files with the tree's own named as the tree named it, and
 /// the cut file if the clipboard still holds it (something else copied since
 /// ends the cut).
@@ -384,6 +399,40 @@ mod tests {
                 cut: None,
             }
         );
+    }
+
+    #[test]
+    fn a_cut_file_with_an_umlaut_is_recognized_when_the_clipboard_decomposes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        let composed = dir.join("\u{dc}bersicht.sql");
+        let decomposed = dir.join("U\u{308}bersicht.sql");
+        let other = dir.join("other.sql");
+        std::fs::write(&composed, "").unwrap();
+        std::fs::write(&other, "").unwrap();
+        // One file under both spellings, as on macOS; elsewhere by a hard link.
+        if !decomposed.exists() {
+            std::fs::hard_link(&composed, &decomposed).unwrap();
+        }
+        let held = held_as(vec![decomposed.clone()], &composed);
+        assert_eq!(held, decomposed);
+        let put = Put {
+            path: composed.clone(),
+            held,
+            cut: true,
+        };
+        assert_eq!(
+            own_files(vec![decomposed], Some(&put)),
+            ClipboardFiles {
+                files: vec![composed.clone()],
+                cut: Some(composed.clone()),
+            }
+        );
+        // Written by another app in between, or nothing read: the path itself.
+        assert_eq!(held_as(vec![other], &composed), composed);
+        assert_eq!(held_as(Vec::new(), &composed), composed);
+        let gone = dir.join("gone.sql");
+        assert_eq!(held_as(vec![dir.join("gone-too.sql")], &gone), gone);
     }
 
     #[test]

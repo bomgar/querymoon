@@ -44,9 +44,10 @@ tree of files (#198).
 - **Cut** is remembered by the app, since the clipboard has no portable "cut". The
   file counts as cut while the clipboard still holds it (copying anything else ends
   it). The backend decides whether a paste moves, when it pastes, not from what
-  the frontend sends. On macOS arboard puts a symlink on the clipboard resolved,
-  so the app maps the resolved path back to the file it put there (a symlinked
-  file keeps its name and stays cut). Pasting a cut file moves it (rename, or copy and delete across file
+  the frontend sends. On macOS the clipboard gives a path back changed: symlinks
+  resolved (arboard) and accented letters decomposed (`Ü` as `U` and a combining
+  mark). So the app reads the path back after writing it and maps that spelling
+  to the file it put there (which keeps its name and stays cut). Pasting a cut file moves it (rename, or copy and delete across file
   systems). Its buffer follows like a rename (0034), and its connection changes
   with its directory. Pasting it into its own connection does nothing. After the
   move the clipboard is cleared if it still names the old place (with arboard,
