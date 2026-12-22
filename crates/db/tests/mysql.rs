@@ -278,10 +278,15 @@ async fn reads_routines_sequences_and_triggers() {
             session.execute(sql, 10).await.unwrap();
         }
         if server.mariadb {
-            session
-                .execute("create sequence tickets", 10)
-                .await
-                .unwrap();
+            // An Oracle-mode package is neither a function nor a procedure.
+            for sql in [
+                "create sequence tickets",
+                "set sql_mode = 'ORACLE'",
+                "create package pkg as function f return int; end",
+                "set sql_mode = default",
+            ] {
+                session.execute(sql, 10).await.unwrap();
+            }
         }
         assert_eq!(
             session.routines(&db).await.unwrap(),

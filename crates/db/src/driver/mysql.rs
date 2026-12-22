@@ -659,6 +659,7 @@ impl MySession {
                    on p.specific_schema = r.routine_schema \
                   and p.specific_name = r.specific_name and p.ordinal_position > 0 \
                  where r.routine_schema = {} \
+                   and r.routine_type in ('FUNCTION', 'PROCEDURE') \
                  order by r.routine_name, r.routine_type, p.ordinal_position",
                 literal(schema)
             ))
