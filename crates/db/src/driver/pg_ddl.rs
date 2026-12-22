@@ -3,6 +3,11 @@
 //! sequences) from the catalog in the form `pg_dump` writes. Identifiers are
 //! quoted by the server (`format('%I')`, `quote_ident`).
 //!
+//! The server prints names qualified relative to the `search_path`: the
+//! queries run with an empty one (as `pg_dump` does), so every name is
+//! qualified whatever the connection's default schema. That changes the
+//! session, so the DDL is read on a session of its own.
+//!
 //! Not included: owners, grants, tablespaces, statistics settings.
 
 use super::ddl::{DdlObject, not_found, terminated};
@@ -110,11 +115,24 @@ const RELATION: &str = "select c.oid, c.relkind::text, format('%I.%I', n.nspname
      where n.nspname = $1 and c.relname = $2 and c.relkind in ('r', 'p', 'f', 'v', 'm')";
 
 /// `CONSTRAINT ...` lines of a table (`$1` = oid), defined on it (not
-/// inherited), in the order primary key, unique, check, exclusion, foreign keys.
+/// inherited), in the order primary key, unique, check, exclusion. Foreign
+/// keys and constraints marked `NOT VALID` come later ([`ADDED_LATER`]).
 const TABLE_CONSTRAINTS: &str = "select format('CONSTRAINT %I ', con.conname) \
      || pg_catalog.pg_get_constraintdef(con.oid, true) \
      from pg_catalog.pg_constraint con \
+     where con.conrelid = $1 and con.contype in ('p', 'u', 'c', 'x') and con.conislocal \
+       and con.convalidated \
+     order by position(con.contype::text in 'pucx'), con.conname";
+
+/// `ALTER TABLE ... ADD CONSTRAINT` of a table's foreign keys and of its
+/// constraints marked `NOT VALID` (`$1` = oid, `$2` = the quoted table), after
+/// its indexes, as `pg_dump` adds them: a foreign key may need a unique index
+/// of the table, and in `CREATE TABLE` a `NOT VALID` constraint is validated.
+const ADDED_LATER: &str = "select format('ALTER TABLE %s ADD CONSTRAINT %I ', $2::text, con.conname) \
+     || pg_catalog.pg_get_constraintdef(con.oid, true) || ';' \
+     from pg_catalog.pg_constraint con \
      where con.conrelid = $1 and con.contype in ('p', 'u', 'c', 'x', 'f') and con.conislocal \
+       and (con.contype = 'f' or not con.convalidated) \
      order by position(con.contype::text in 'pucxf'), con.conname";
 
 /// `CREATE INDEX` of a relation's indexes (`$1` = oid) that no constraint
@@ -124,7 +142,8 @@ const INDEXES: &str = "select pg_catalog.pg_get_indexdef(i.indexrelid) || ';' \
      join pg_catalog.pg_class ic on ic.oid = i.indexrelid \
      where i.indrelid = $1 \
        and not exists (select 1 from pg_catalog.pg_constraint con \
-                       where con.conindid = i.indexrelid and con.conrelid = i.indrelid) \
+                       where con.conindid = i.indexrelid and con.conrelid = i.indrelid \
+                         and con.contype in ('p', 'u', 'x')) \
        and not ic.relispartition \
      order by ic.relname";
 
@@ -161,12 +180,18 @@ const POLICIES: &str = "select format('CREATE POLICY %I ON %s AS %s FOR %s TO %s
      order by p.policyname";
 
 impl PgSession {
-    /// The DDL of `object`, as statements.
+    /// The DDL of `object`, as statements. Clears the session's
+    /// `search_path` (see the module): use a session of its own.
     ///
     /// # Errors
     ///
     /// The object is gone, has no DDL here (aggregates), or a query failed.
     pub async fn ddl(&self, object: &DdlObject) -> Result<Vec<String>, DbError> {
+        self.strings(
+            "select pg_catalog.set_config('search_path', '', false)",
+            &[],
+        )
+        .await?;
         let statements = match object {
             DdlObject::Relation { schema, name } => self.relation_ddl(schema, name).await?,
             DdlObject::Routine {
@@ -271,6 +296,8 @@ impl PgSession {
         };
         let indexes = self.strings(INDEXES, &[&oid]).await?;
         statements.extend(indexes.iter().map(|i| i.get::<_, String>(0)));
+        let later = self.strings(ADDED_LATER, &[&oid, &quoted]).await?;
+        statements.extend(later.iter().map(|c| c.get::<_, String>(0)));
         for trigger in self.strings(TRIGGERS, &[&oid, &quoted]).await? {
             statements.push(trigger.get(0));
             let state = trigger_state(
@@ -476,6 +503,7 @@ impl PgSession {
                  join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
                  left join pg_catalog.pg_constraint con \
                    on con.conindid = i.indexrelid and con.conrelid = c.oid \
+                  and con.contype in ('p', 'u', 'x') \
                  where n.nspname = $1 and c.relname = $2 and ic.relname = $3",
                 &[&schema, &relation, &name],
             )

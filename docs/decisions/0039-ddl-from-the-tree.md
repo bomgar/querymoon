@@ -49,12 +49,19 @@ tables or sequences.
     `PARTITION OF … FOR VALUES`, `INHERITS`, `PARTITION BY`, storage options,
     foreign tables with server and options, unlogged tables; then the
     sequences owned by its columns (before the table, so `serial` defaults
-    work), indexes (`pg_get_indexdef`), triggers (`pg_get_triggerdef`, with
+    work), indexes (`pg_get_indexdef`), then foreign keys and `NOT VALID`
+    constraints as `ALTER TABLE … ADD CONSTRAINT` (a foreign key may need a
+    unique index of the table; in `CREATE TABLE` a `NOT VALID` constraint
+    would be validated), triggers (`pg_get_triggerdef`, with
     `DISABLE` / `ENABLE REPLICA | ALWAYS`), row-level security and policies,
     and comments. Views and materialized views from `pg_get_viewdef`,
     routines from `pg_get_functiondef`, sequences from `pg_sequence` (with
     `OWNED BY`). An index a constraint created is shown as that constraint.
-    Identifiers are quoted by the server (`format('%I')`). Not included:
+    Identifiers are quoted by the server (`format('%I')`). The server
+    qualifies names relative to the `search_path`, so the DDL is read with an
+    empty one, as `pg_dump` does, on a session of its own (the shared
+    metadata session keeps the connection's default schema): every name is
+    qualified. Not included:
     owners, grants, tablespaces, statistics settings, aggregates (refused with
     a message).
   - Rejected: running `pg_dump --schema-only` — it must be installed, match

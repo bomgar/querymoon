@@ -1860,9 +1860,18 @@ async fn shows_ddl_that_recreates_the_objects() {
          create table derived (b int) inherits (base);
          alter table parent enable row level security;
          create policy own on parent for select to public using (id > 1);
-         create unlogged table scratch (x int);"
+         create unlogged table scratch (x int);
+         create table emp (id int primary key, boss int references emp (id), code int);
+         alter table emp add constraint positive check (id > 0) not valid;
+         create unique index emp_code on emp (code);
+         alter table emp add constraint emp_code_ref foreign key (boss) references emp (code);"
     );
     run_script(&session, &setup).await;
+    // Names come out qualified also when their schema is the default one.
+    session
+        .set_default_schema(Some(schema.clone()))
+        .await
+        .unwrap();
     let relation = |name: &str| DdlObject::Relation {
         schema: schema.clone(),
         name: name.into(),
@@ -1918,6 +1927,12 @@ async fn shows_ddl_that_recreates_the_objects() {
             relation: "child".into(),
             name: "child_touch".into(),
         },
+        relation("emp"),
+        DdlObject::Index {
+            schema: schema.clone(),
+            relation: "emp".into(),
+            name: "emp_pkey".into(),
+        },
     ];
     let ddl_of = |objects: &[DdlObject]| {
         let session = &session;
@@ -1951,7 +1966,19 @@ async fn shows_ddl_that_recreates_the_objects() {
          COMMENT ON TABLE parent IS 'the parent''s table';\n\n\
          COMMENT ON COLUMN parent.\"Code\" IS 'a code';\n"
     );
+    assert!(
+        before[1].contains(&format!("REFERENCES {schema}.parent(id)")),
+        "{}",
+        before[1]
+    );
     let child = unqualified(&before[1]);
+    assert!(
+        child.contains(
+            "ALTER TABLE child ADD CONSTRAINT child_parent_id_fkey FOREIGN KEY (parent_id) \
+             REFERENCES parent(id) ON DELETE CASCADE;\n"
+        ),
+        "{child}"
+    );
     assert!(
         child.starts_with("CREATE SEQUENCE child_id_seq\n"),
         "{child}"
@@ -1976,6 +2003,22 @@ async fn shows_ddl_that_recreates_the_objects() {
         "ALTER TABLE parent ADD CONSTRAINT parent_pkey PRIMARY KEY (id);\n"
     );
     assert!(unqualified(&before[9]).ends_with("COMMENT ON FUNCTION touch() IS 'touches';\n"));
+    // Foreign keys (one needs a unique index of the table) and NOT VALID
+    // constraints follow the indexes; an index is its own constraint only.
+    let emp = unqualified(&before[17]);
+    assert!(
+        emp.ends_with(
+            "CREATE UNIQUE INDEX emp_code ON emp USING btree (code);\n\n\
+             ALTER TABLE emp ADD CONSTRAINT positive CHECK (id > 0) NOT VALID;\n\n\
+             ALTER TABLE emp ADD CONSTRAINT emp_boss_fkey FOREIGN KEY (boss) REFERENCES emp(id);\n\n\
+             ALTER TABLE emp ADD CONSTRAINT emp_code_ref FOREIGN KEY (boss) REFERENCES emp(code);\n"
+        ),
+        "{emp}"
+    );
+    assert_eq!(
+        unqualified(&before[18]),
+        "ALTER TABLE emp ADD CONSTRAINT emp_pkey PRIMARY KEY (id);\n"
+    );
     let aggregate = session
         .ddl(&DdlObject::Routine {
             schema: "pg_catalog".into(),
@@ -1994,7 +2037,7 @@ async fn shows_ddl_that_recreates_the_objects() {
 
     // Running the DDL again (functions first, as the tables' triggers use
     // them) recreates the objects as they were.
-    let replay = [9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    let replay = [9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 17];
     run_script(
         &session,
         &format!("drop schema {schema} cascade; create schema {schema}"),

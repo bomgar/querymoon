@@ -8,8 +8,9 @@ use querymoon_db::driver::{DdlObject, ddl_text};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-/// The DDL of `object` on connection `id`, as statements (on its metadata
-/// session, connecting if needed).
+/// The DDL of `object` on connection `id`, as statements. Read on a session
+/// of its own: PostgreSQL's needs an empty `search_path`, which the shared
+/// metadata session must keep.
 ///
 /// # Errors
 ///
@@ -19,8 +20,11 @@ pub async fn statements(
     id: &str,
     object: &DdlObject,
 ) -> Result<Vec<String>, String> {
-    let session = connections.session(id).await?;
-    session.ddl(object).await.map_err(|e| e.0)
+    let id = querymoon_db::config::ConnectionId::new(id)?;
+    let session = connections.connect_separate(&id).await?;
+    let statements = session.ddl(object).await.map_err(|e| e.0);
+    session.close().await;
+    statements
 }
 
 /// The title of the window that shows the DDL.

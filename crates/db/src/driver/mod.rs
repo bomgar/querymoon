@@ -494,7 +494,10 @@ impl Session {
         Ok(constraints)
     }
 
-    /// The DDL of an object, as statements (decision record 0039).
+    /// The DDL of an object, as statements (decision record 0039). On
+    /// PostgreSQL this clears the session's `search_path`, so names come out
+    /// qualified: call it on a session of its own
+    /// (not the shared metadata session).
     ///
     /// # Errors
     ///
