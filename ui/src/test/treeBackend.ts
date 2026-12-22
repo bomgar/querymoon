@@ -33,7 +33,7 @@ export function defaultChildren(ref: NodeRef): TreeNode[] {
     case "database":
       return [{ kind: "schema", connectionId, name: "public", isDefault: false }];
     case "schema":
-      return [{ kind: "group", connectionId, schema: ref.schema, relationKind: "table", count: 1 }];
+      return [{ kind: "group", connectionId, schema: ref.schema, group: "table", count: 1 }];
     case "group":
       return [
         {
@@ -43,6 +43,7 @@ export function defaultChildren(ref: NodeRef): TreeNode[] {
           name: "users",
           relationKind: "table",
           indexable: true,
+          materialized: false,
         },
       ];
     case "relation": {
@@ -53,11 +54,26 @@ export function defaultChildren(ref: NodeRef): TreeNode[] {
           ? [{ kind: "folder" as const, ...folder, folder: "indexes" as const }]
           : []),
         ...(ref.relationKind === "table"
-          ? [{ kind: "folder" as const, ...folder, folder: "constraints" as const }]
+          ? [
+              { kind: "folder" as const, ...folder, folder: "constraints" as const },
+              { kind: "folder" as const, ...folder, folder: "triggers" as const },
+            ]
           : []),
       ];
     }
     case "folder":
+      if (ref.folder === "triggers") {
+        return [
+          {
+            kind: "trigger",
+            name: "users_stamp",
+            timing: "before",
+            events: ["insert", "update"],
+            statement: false,
+            enabled: true,
+          },
+        ];
+      }
       if (ref.folder === "constraints") {
         return [
           {

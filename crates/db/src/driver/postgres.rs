@@ -5,7 +5,7 @@ use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity, com
 use super::watch::TransactionWatch;
 use super::{
     Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
-    RelationKind, TransactionState,
+    RelationKind, Routine, RoutineKind, Sequence, TransactionState, Trigger,
 };
 use crate::config::{PostgresConfig, SslMode};
 use std::fmt::Write as _;
@@ -743,7 +743,81 @@ impl PgSession {
                         RelationKind::Table
                     },
                     indexable: matches!(kind.as_str(), "r" | "p" | "m"),
+                    materialized: kind == "m",
                 }
+            })
+            .collect())
+    }
+
+    pub async fn routines(&self, schema: &str) -> Result<Vec<Routine>, DbError> {
+        let rows = self
+            .strings(
+                "select p.proname::text, p.prokind = 'p', \
+                 pg_catalog.pg_get_function_identity_arguments(p.oid), \
+                 pg_catalog.pg_get_function_result(p.oid) \
+                 from pg_catalog.pg_proc p \
+                 join pg_catalog.pg_namespace n on n.oid = p.pronamespace \
+                 where n.nspname = $1 \
+                 order by p.proname, 3",
+                &[&schema],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                let procedure: bool = r.get(1);
+                Routine {
+                    name: r.get(0),
+                    kind: if procedure {
+                        RoutineKind::Procedure
+                    } else {
+                        RoutineKind::Function
+                    },
+                    arguments: r.get(2),
+                    result: if procedure { None } else { r.get(3) },
+                }
+            })
+            .collect())
+    }
+
+    pub async fn sequences(&self, schema: &str) -> Result<Vec<Sequence>, DbError> {
+        let rows = self
+            .strings(
+                "select c.relname::text, pg_catalog.format_type(s.seqtypid, null) \
+                 from pg_catalog.pg_sequence s \
+                 join pg_catalog.pg_class c on c.oid = s.seqrelid \
+                 join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
+                 where n.nspname = $1 \
+                 order by c.relname",
+                &[&schema],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| Sequence {
+                name: r.get(0),
+                data_type: Some(r.get(1)),
+            })
+            .collect())
+    }
+
+    pub async fn triggers(&self, schema: &str, relation: &str) -> Result<Vec<Trigger>, DbError> {
+        let rows = self
+            .strings(
+                "select t.tgname::text, t.tgtype::int, t.tgenabled::text \
+                 from pg_catalog.pg_trigger t \
+                 join pg_catalog.pg_class c on c.oid = t.tgrelid \
+                 join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
+                 where n.nspname = $1 and c.relname = $2 and not t.tgisinternal \
+                 order by t.tgname",
+                &[&schema, &relation],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                let enabled: String = r.get(2);
+                trigger(r.get(0), r.get(1), enabled != "D")
             })
             .collect())
     }
@@ -897,6 +971,38 @@ impl PgSession {
     }
 }
 
+/// A trigger from its `pg_trigger.tgtype` bits.
+fn trigger(name: String, tgtype: i32, enabled: bool) -> Trigger {
+    const ROW: i32 = 1;
+    const BEFORE: i32 = 1 << 1;
+    const INSTEAD: i32 = 1 << 6;
+    let timing = if tgtype & INSTEAD != 0 {
+        "instead of"
+    } else if tgtype & BEFORE != 0 {
+        "before"
+    } else {
+        "after"
+    };
+    let events = [
+        (1 << 2, "insert"),
+        (1 << 4, "update"),
+        (1 << 3, "delete"),
+        (1 << 5, "truncate"),
+    ];
+    Trigger {
+        name,
+        timing: timing.to_owned(),
+        events: super::trigger_events(
+            events
+                .iter()
+                .filter(|(bit, _)| tgtype & bit != 0)
+                .map(|(_, event)| *event),
+        ),
+        statement: tgtype & ROW == 0,
+        enabled,
+    }
+}
+
 /// A referential action from `pg_constraint` (`a` = no action, the default).
 fn action(code: &str) -> Option<String> {
     let action = match code {
@@ -913,6 +1019,37 @@ fn action(code: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::config::PasswordSource;
+
+    #[test]
+    fn decodes_trigger_types() {
+        // after insert or update, for each row
+        assert_eq!(
+            trigger("t".into(), 1 | 4 | 16, true),
+            Trigger {
+                name: "t".into(),
+                timing: "after".into(),
+                events: vec!["insert".into(), "update".into()],
+                statement: false,
+                enabled: true,
+            }
+        );
+        let before = trigger("b".into(), 2 | 8 | 32, false);
+        assert_eq!(
+            (
+                before.timing.as_str(),
+                before.events,
+                before.statement,
+                before.enabled
+            ),
+            (
+                "before",
+                vec!["delete".into(), "truncate".into()],
+                true,
+                false
+            )
+        );
+        assert_eq!(trigger("i".into(), 1 | 64 | 4, true).timing, "instead of");
+    }
 
     #[test]
     fn maps_referential_actions() {

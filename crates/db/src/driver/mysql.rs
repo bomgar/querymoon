@@ -6,7 +6,7 @@ use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
 use super::watch::TransactionWatch;
 use super::{
     Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
-    RelationKind, TransactionState, referential_action,
+    RelationKind, Routine, RoutineKind, Sequence, TransactionState, Trigger, referential_action,
 };
 use crate::config::{MysqlConfig, SslMode};
 use mysql_async::prelude::Queryable;
@@ -621,7 +621,7 @@ impl MySession {
         Ok(self
             .rows(&format!(
                 "select table_name, table_type from information_schema.tables \
-                 where table_schema = {} order by table_name",
+                 where table_schema = {} and table_type <> 'SEQUENCE' order by table_name",
                 literal(schema)
             ))
             .await?
@@ -638,9 +638,89 @@ impl MySession {
                         RelationKind::Table
                     },
                     indexable: !view,
+                    materialized: false,
                 }
             })
             .collect())
+    }
+
+    pub async fn routines(&self, schema: &str) -> Result<Vec<Routine>, DbError> {
+        // A procedure's parameters show their mode (`IN`, `OUT`, `INOUT`); a
+        // function's are all `IN` (MySQL says so, MariaDB does not), and its
+        // result is the parameter at position 0.
+        let rows = self
+            .rows(&format!(
+                "select r.routine_name, r.routine_type, \
+                 coalesce((select group_concat(concat_ws(' ', \
+                                    if(r.routine_type = 'PROCEDURE', p.parameter_mode, null), \
+                                                         p.parameter_name, p.dtd_identifier) \
+                                  order by p.ordinal_position separator ', ') \
+                           from information_schema.parameters p \
+                           where p.specific_schema = r.routine_schema \
+                             and p.specific_name = r.specific_name \
+                             and p.ordinal_position > 0), ''), \
+                 r.dtd_identifier \
+                 from information_schema.routines r \
+                 where r.routine_schema = {} \
+                 order by r.routine_name",
+                literal(schema)
+            ))
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let mut r = row.into_iter();
+                let name = r.next().flatten().unwrap_or_default();
+                let procedure = r.next().flatten().as_deref() == Some("PROCEDURE");
+                let arguments = r.next().flatten().unwrap_or_default();
+                let result = r.next().flatten();
+                Routine {
+                    name,
+                    kind: if procedure {
+                        RoutineKind::Procedure
+                    } else {
+                        RoutineKind::Function
+                    },
+                    arguments,
+                    result: if procedure { None } else { result },
+                }
+            })
+            .collect())
+    }
+
+    /// MariaDB's sequences (MySQL has none).
+    pub async fn sequences(&self, schema: &str) -> Result<Vec<Sequence>, DbError> {
+        if !self.mariadb {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .rows(&format!(
+                "select table_name from information_schema.tables \
+                 where table_schema = {} and table_type = 'SEQUENCE' order by table_name",
+                literal(schema)
+            ))
+            .await?
+            .into_iter()
+            .filter_map(|r| r.into_iter().next().flatten())
+            .map(|name| Sequence {
+                name,
+                data_type: None,
+            })
+            .collect())
+    }
+
+    pub async fn triggers(&self, schema: &str, relation: &str) -> Result<Vec<Trigger>, DbError> {
+        let rows = self
+            .rows(&format!(
+                "select trigger_name, action_timing, event_manipulation \
+                 from information_schema.triggers \
+                 where event_object_schema = {} and event_object_table = {} \
+                 order by trigger_name",
+                literal(schema),
+                literal(relation)
+            ))
+            .await?;
+        Ok(triggers_from_rows(rows))
     }
 
     pub async fn columns(&self, schema: &str, relation: &str) -> Result<Vec<Column>, DbError> {
@@ -1163,6 +1243,31 @@ fn action(rule: &str) -> Option<String> {
 /// Constraints from one row per (constraint, column): name, type, column,
 /// referenced schema (null when the same), table and column, delete and update
 /// rule, check clause.
+/// Triggers from rows of name, timing and event: one row per event (a MariaDB
+/// trigger may have several), the rows of one trigger next to each other.
+fn triggers_from_rows(rows: Vec<Vec<Option<String>>>) -> Vec<Trigger> {
+    let mut grouped: Vec<(String, String, Vec<String>)> = Vec::new();
+    for row in rows {
+        let mut r = row.into_iter().map(Option::unwrap_or_default);
+        let mut next = || r.next().unwrap_or_default();
+        let (name, timing, event) = (next(), next(), next());
+        match grouped.last_mut() {
+            Some((last, _, events)) if *last == name => events.push(event),
+            _ => grouped.push((name, timing, vec![event])),
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|(name, timing, events)| Trigger {
+            name,
+            timing: timing.to_ascii_lowercase(),
+            events: super::trigger_events(events.iter().map(String::as_str)),
+            statement: false,
+            enabled: true,
+        })
+        .collect()
+}
+
 fn constraints_from_rows(rows: Vec<Vec<Option<String>>>) -> Vec<Constraint> {
     let mut constraints: Vec<Constraint> = Vec::new();
     for row in rows {
@@ -1219,6 +1324,34 @@ mod tests {
 
     fn row(cells: &[Option<&str>]) -> Vec<Option<String>> {
         cells.iter().map(|c| c.map(str::to_owned)).collect()
+    }
+
+    #[test]
+    fn groups_trigger_rows() {
+        let triggers = triggers_from_rows(vec![
+            row(&[Some("audit"), Some("AFTER"), Some("UPDATE")]),
+            row(&[Some("audit"), Some("AFTER"), Some("INSERT")]),
+            row(&[Some("stamp"), Some("BEFORE"), Some("INSERT")]),
+        ]);
+        assert_eq!(
+            triggers,
+            vec![
+                Trigger {
+                    name: "audit".into(),
+                    timing: "after".into(),
+                    events: vec!["insert".into(), "update".into()],
+                    statement: false,
+                    enabled: true,
+                },
+                Trigger {
+                    name: "stamp".into(),
+                    timing: "before".into(),
+                    events: vec!["insert".into()],
+                    statement: false,
+                    enabled: true,
+                },
+            ]
+        );
     }
 
     #[test]

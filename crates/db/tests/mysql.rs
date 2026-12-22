@@ -8,7 +8,8 @@ use querymoon_db::config::{MysqlConfig, PasswordSource, SslMode};
 use querymoon_db::driver::{
     CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, ForeignKeyTarget,
     Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation,
-    RelationKind, ResultColumn, Session, Severity, TransactionState, test_connection,
+    RelationKind, ResultColumn, Routine, RoutineKind, Sequence, Session, Severity,
+    TransactionState, Trigger, test_connection,
 };
 use querymoon_db::split::Dialect;
 use std::time::{Duration, Instant};
@@ -157,11 +158,13 @@ async fn reads_metadata() {
                     name: "active".into(),
                     kind: RelationKind::View,
                     indexable: false,
+                    materialized: false,
                 },
                 Relation {
                     name: "users".into(),
                     kind: RelationKind::Table,
                     indexable: true,
+                    materialized: false,
                 },
             ]
         );
@@ -255,6 +258,85 @@ async fn reads_indexes() {
         ]);
         assert_eq!(session.indexes(&db, "users").await.unwrap(), expected);
         assert_eq!(session.indexes(&db, "active").await.unwrap(), vec![]);
+        server.drop_database(session, &db).await;
+    }
+}
+
+#[tokio::test]
+async fn reads_routines_sequences_and_triggers() {
+    for server in servers() {
+        let (session, db) = server.with_database("qm_obj").await;
+        for sql in [
+            "create table users (id int primary key, name varchar(10))",
+            "create function greet(who varchar(10)) returns varchar(20) deterministic no sql \
+             return concat('hi ', who)",
+            "create procedure reset(in keep varchar(5), out done varchar(5)) begin set done = keep; end",
+            "create trigger users_stamp before insert on users \
+             for each row set new.name = lower(new.name)",
+            "create trigger users_check after update on users for each row begin end",
+        ] {
+            session.execute(sql, 10).await.unwrap();
+        }
+        if server.mariadb {
+            session
+                .execute("create sequence tickets", 10)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            session.routines(&db).await.unwrap(),
+            vec![
+                Routine {
+                    name: "greet".into(),
+                    kind: RoutineKind::Function,
+                    arguments: "who varchar(10)".into(),
+                    result: Some("varchar(20)".into()),
+                },
+                Routine {
+                    name: "reset".into(),
+                    kind: RoutineKind::Procedure,
+                    arguments: "IN keep varchar(5), OUT done varchar(5)".into(),
+                    result: None,
+                },
+            ],
+            "mariadb: {}",
+            server.mariadb
+        );
+        let sequences = session.sequences(&db).await.unwrap();
+        if server.mariadb {
+            assert_eq!(
+                sequences,
+                vec![Sequence {
+                    name: "tickets".into(),
+                    data_type: None,
+                }]
+            );
+        } else {
+            assert_eq!(sequences, vec![]);
+        }
+        // A MariaDB sequence is not a table.
+        let relations = session.relations(&db).await.unwrap();
+        assert_eq!(
+            relations
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["users"]
+        );
+        let trigger = |name: &str, timing: &str, event: &str| Trigger {
+            name: name.into(),
+            timing: timing.into(),
+            events: vec![event.into()],
+            statement: false,
+            enabled: true,
+        };
+        assert_eq!(
+            session.triggers(&db, "users").await.unwrap(),
+            vec![
+                trigger("users_check", "after", "update"),
+                trigger("users_stamp", "before", "insert"),
+            ]
+        );
         server.drop_database(session, &db).await;
     }
 }
