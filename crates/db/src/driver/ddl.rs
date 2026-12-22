@@ -1,4 +1,4 @@
-//! The DDL of one database object, as statements (decision record 0039):
+//! The DDL of one database object, as statements (decision record 0040):
 //! taken from the engine where it keeps or prints it (SQLite's schema table,
 //! MySQL's `SHOW CREATE`), put together from the catalog on PostgreSQL.
 

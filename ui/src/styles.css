@@ -483,6 +483,8 @@ body,
 }
 
 .context-menu-item {
+  display: flex;
+  gap: 24px;
   padding: 4px 12px;
   border: 0;
   background: none;
@@ -516,13 +518,13 @@ body,
   border-top: 1px solid var(--color-border);
 }
 
-.context-menu-item.has-submenu {
-  display: flex;
-  gap: 16px;
-  justify-content: space-between;
+.context-menu-shortcut {
+  margin-left: auto;
+  color: var(--color-muted);
 }
 
 .context-menu-item.has-submenu::after {
+  margin-left: auto;
   content: "▸";
 }
 

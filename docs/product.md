@@ -73,6 +73,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   the tree: shown read-only in a floating window in Neovim, copied, saved to a
   new SQL file, or appended to one of the connection's SQL files (into its
   buffer when it is open, as one change to undo).
+- OS shortcuts in the tree: copy, cut and paste SQL files through the system
+  clipboard (between connections and with file managers; a taken name is asked
+  for), F2 renames, Delete deletes, copy a database object's name.
 - Search above the tree (`/`, Ctrl+F): fuzzy, finds connections and, in connected
   connections, SQL files, schemas, tables and views (also not yet loaded ones from
   the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).

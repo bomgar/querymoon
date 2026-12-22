@@ -406,6 +406,119 @@ pub fn sql_file_duplicate(
     crate::sql_files::duplicate(&dir, &name, &new_name).map(|p| p.display().to_string())
 }
 
+/// Runs a blocking clipboard call on a blocking thread: the clipboard's owner
+/// is asked (on Wayland without a timeout), which must not hold up a runtime
+/// worker.
+async fn clipboard_call<T: Send + 'static>(
+    clipboard: &Arc<crate::clipboard::FileClipboard>,
+    f: impl FnOnce(&crate::clipboard::FileClipboard) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let clipboard = Arc::clone(clipboard);
+    tauri::async_runtime::spawn_blocking(move || f(&clipboard))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Puts a SQL file of a connection on the system clipboard as a file; `cut`:
+/// pasting it moves it.
+///
+/// # Errors
+///
+/// Missing connection or file, or the clipboard cannot be written.
+#[tauri::command]
+pub async fn sql_file_copy(
+    app: tauri::AppHandle,
+    connections: tauri::State<'_, Arc<Connections>>,
+    clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
+    id: String,
+    name: String,
+    cut: bool,
+) -> Result<(), String> {
+    let path = crate::sql_files::existing(&connections.sql_dir(&id)?, &name)?;
+    clipboard_call(&clipboard, move |c| c.put(&app, &path, cut)).await
+}
+
+/// What pasting the clipboard's files into a connection does.
+///
+/// # Errors
+///
+/// Missing connection, or the clipboard cannot be read.
+#[tauri::command]
+pub async fn sql_files_paste_plan(
+    connections: tauri::State<'_, Arc<Connections>>,
+    clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
+    id: String,
+) -> Result<crate::sql_files::PastePlan, String> {
+    let dir = connections.sql_dir(&id)?;
+    clipboard_call(&clipboard, move |c| {
+        let held = c.files()?;
+        Ok(crate::sql_files::paste_plan(
+            &held.files,
+            held.cut.as_deref(),
+            &dir,
+        ))
+    })
+    .await
+}
+
+/// Pastes a file (from [`sql_files_paste_plan`]) into a connection as `new_name`.
+/// It is moved (its buffer follows) if it is the file cut in the tree and the
+/// clipboard still holds it, else copied. Returns the new path.
+///
+/// # Errors
+///
+/// Missing connection, not a SQL file, invalid or taken name, the clipboard
+/// cannot be read, or I/O errors.
+#[tauri::command]
+pub async fn sql_file_paste(
+    connections: tauri::State<'_, Arc<Connections>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
+    id: String,
+    source: String,
+    new_name: String,
+) -> Result<String, String> {
+    let dir = connections.sql_dir(&id)?;
+    let source = std::path::PathBuf::from(source);
+    let (cut, (old, new)) = clipboard_call(&clipboard, move |c| {
+        let cut = c.files()?.cut.as_ref() == Some(&source);
+        let paths = crate::sql_files::paste(&source, &dir, &new_name, cut)?;
+        if cut {
+            c.moved(&source);
+        }
+        Ok((cut, paths))
+    })
+    .await?;
+    if cut && let Err(err) = editor.file_renamed(&old, &new).await {
+        tracing::warn!(
+            "the editor could not follow the move of {}: {err}",
+            old.display()
+        );
+    }
+    Ok(new.display().to_string())
+}
+
+/// Copies the name of a database object to the clipboard, quoted as the
+/// connection's dialect needs it.
+///
+/// # Errors
+///
+/// Missing connection, or the clipboard is not available.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes arguments by value.
+pub fn tree_copy_name(
+    app: tauri::AppHandle,
+    connections: tauri::State<'_, Arc<Connections>>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    use crate::execution::Sessions;
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let dialect = connections.dialect(&ConnectionId::new(&id)?)?;
+    let text = querymoon_lsp::intelligence::quote_if_needed(&name, dialect);
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
 /// Whether a SQL file of a connection is open with unsaved changes.
 ///
 /// # Errors

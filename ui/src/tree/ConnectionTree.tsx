@@ -1,10 +1,12 @@
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import type { ActiveBuffer, DdlObject } from "../backend";
+import { isMac as onMac } from "../platform";
 import { ContextMenu, type MenuGroup, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
 import { ddlTargetOf, type Row } from "./model";
 import { scrollParent, subtreeScroll } from "./scroll";
 import { matchedRows, typeAhead } from "./search";
+import { shortcutLabel, type TreeShortcut, treeShortcut } from "./shortcuts";
 import { TreeSearchBox } from "./TreeSearchBox";
 import type { ConnectionTreeState } from "./useConnectionTree";
 import type { TreeSearchState } from "./useTreeSearch";
@@ -22,6 +24,12 @@ export type ConnectionActions = {
   onRenameFile: (connectionId: string, name: string) => void;
   onDuplicateFile: (connectionId: string, name: string) => void;
   onDeleteFile: (connectionId: string, name: string) => void;
+  /** Puts a SQL file on the clipboard; `cut`: pasting moves it. */
+  onCopyFile: (connectionId: string, name: string, cut: boolean) => void;
+  /** Pastes the clipboard's files into a connection's SQL files. */
+  onPasteFiles: (connectionId: string) => void;
+  /** Copies the name of a database object. */
+  onCopyName: (connectionId: string, name: string) => void;
   /** Makes a schema the connection's default (`null` clears it). */
   onSetDefaultSchema: (connectionId: string, schema: string | null) => void;
   /** The DDL of a database object: shown in Neovim, copied, saved, appended. */
@@ -53,12 +61,49 @@ function sqlFileOf(row: Row): string | null {
   return sqlFileNodeOf(row)?.path ?? null;
 }
 
-function connectionIdOf(row: Row): string | null {
+/** The name of a database object's row, to copy (none for folders and messages). */
+function objectNameOf(row: Row): string | null {
+  if (row.item.type !== "node") {
+    return null;
+  }
+  const node = row.item.node;
+  switch (node.kind) {
+    case "database":
+    case "schema":
+    case "relation":
+    case "routine":
+    case "sequence":
+    case "column":
+    case "index":
+    case "trigger":
+      return node.name;
+    case "constraint":
+      return node.name ?? null;
+    default:
+      return null;
+  }
+}
+
+/** The connection a row pastes files into: the connection, its SQL files and their folder. */
+function pasteTargetOf(row: Row): string | null {
+  if (row.item.type === "connection") {
+    return row.item.connection.configError ? null : row.item.connection.id;
+  }
+  const node = row.item.node;
+  return node.kind === "sqlFolder" || node.kind === "sqlFile" ? node.connectionId : null;
+}
+
+/** The connection a row belongs to (columns, indexes, … by their parents). */
+function connectionIdOf(row: Row, rows: Row[]): string | null {
   if (row.item.type === "connection") {
     return row.item.connection.id;
   }
   const node = row.item.node;
-  return "connectionId" in node ? node.connectionId : null;
+  if ("connectionId" in node) {
+    return node.connectionId;
+  }
+  const parent = rows.find((r) => r.key === row.parentKey);
+  return parent ? connectionIdOf(parent, rows) : null;
 }
 
 function rowDomId(key: string): string {
@@ -131,6 +176,7 @@ export function ConnectionTree({
   actions,
   active,
   search,
+  isMac = onMac,
 }: {
   tree: ConnectionTreeState;
   actions: ConnectionActions;
@@ -138,6 +184,8 @@ export function ConnectionTree({
   active?: ActiveBuffer;
   /** The search box above the tree (none without). */
   search?: TreeSearchState;
+  /** Cmd instead of Ctrl in shortcuts. */
+  isMac?: boolean;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -255,6 +303,38 @@ export function ConnectionTree({
   const current = index >= 0 ? rows[index] : undefined;
   const highlights = search ? matchedRows(rows, search.matches) : undefined;
 
+  /** What a shortcut does on a row (null: nothing there). */
+  const shortcutAction = (row: Row, shortcut: TreeShortcut): (() => void) | null => {
+    const id = connectionIdOf(row, rows);
+    if (!id) {
+      return null;
+    }
+    const file = sqlFileNodeOf(row);
+    const target = pasteTargetOf(row);
+    const name = objectNameOf(row);
+    switch (shortcut) {
+      case "copy":
+        if (file) {
+          return () => actions.onCopyFile(id, file.name, false);
+        }
+        return name === null ? null : () => actions.onCopyName(id, name);
+      case "cut":
+        return file ? () => actions.onCopyFile(id, file.name, true) : null;
+      case "paste":
+        return target === null ? null : () => actions.onPasteFiles(target);
+      case "rename":
+        return file ? () => actions.onRenameFile(id, file.name) : null;
+      case "delete":
+        return file ? () => actions.onDeleteFile(id, file.name) : null;
+    }
+  };
+
+  /** A context menu entry for a shortcut that applies to the row. */
+  const shortcutItem = (row: Row, shortcut: TreeShortcut) => ({
+    onSelect: () => shortcutAction(row, shortcut)?.(),
+    shortcut: shortcutLabel(shortcut, isMac),
+  });
+
   /** The engine tag of a connection (`postgres`, ...), if known. */
   const engineOf = (id: string | null): string | null => {
     const connection = rows.find(
@@ -263,19 +343,15 @@ export function ConnectionTree({
     return connection?.item.type === "connection" ? connection.item.connection.engine : null;
   };
 
-  /** Show, copy, save or append the DDL of a database object (none for other rows). */
-  const ddlMenu = (row: Row): MenuGroup[] => {
+  /** Show, copy, save or append the DDL of a database object (empty for other rows). */
+  const ddlItems = (row: Row, id: string): MenuItem[] => {
     const parent = rows.find((r) => r.key === row.parentKey);
-    const target = ddlTargetOf(
-      row,
-      parent,
-      engineOf(connectionIdOf(row) ?? parent?.ref?.connectionId ?? null),
-    );
+    const target = ddlTargetOf(row, parent, engineOf(id));
     if (!target) {
       return [];
     }
-    const { connectionId: id, object } = target;
-    const ddl: MenuItem[] = [
+    const { object } = target;
+    return [
       { label: "Show DDL", onSelect: () => actions.onShowDdl(id, object) },
       { label: "Copy DDL", onSelect: () => actions.onCopyDdl(id, object) },
       { label: "Save DDL to new SQL file…", onSelect: () => actions.onNewDdlFile(id, object) },
@@ -292,17 +368,12 @@ export function ConnectionTree({
           ),
       },
     ];
-    return [ddl, [{ label: "Refresh connection", onSelect: () => tree.refreshConnection(id) }]];
   };
 
   /** The context menu of a row, in groups (none for rows without one). */
   const menuGroups = (row: Row): MenuGroup[] => {
-    const ddl = ddlMenu(row);
-    if (ddl.length > 0) {
-      return ddl;
-    }
-    const id = connectionIdOf(row);
-    if (!id) {
+    const id = connectionIdOf(row, rows);
+    if (!id || (row.item.type === "node" && row.item.node.kind === "message")) {
       return [];
     }
     if (row.item.type !== "connection") {
@@ -310,18 +381,31 @@ export function ConnectionTree({
       const file = sqlFileNodeOf(row);
       if (file) {
         return [
+          [{ label: "Open", onSelect: () => actions.onOpenFile(file.path) }],
           [
-            { label: "Open", onSelect: () => actions.onOpenFile(file.path) },
-            { label: "Rename…", onSelect: () => actions.onRenameFile(id, file.name) },
+            { ...shortcutItem(row, "cut"), label: "Cut" },
+            { ...shortcutItem(row, "copy"), label: "Copy" },
+            { ...shortcutItem(row, "paste"), label: "Paste" },
+          ],
+          [
+            { ...shortcutItem(row, "rename"), label: "Rename…" },
             { label: "Duplicate…", onSelect: () => actions.onDuplicateFile(id, file.name) },
           ],
           refresh,
-          [{ label: "Delete…", onSelect: () => actions.onDeleteFile(id, file.name), danger: true }],
+          [{ ...shortcutItem(row, "delete"), label: "Delete…", danger: true }],
         ];
       }
       if (row.item.node.kind === "sqlFolder") {
-        return [[{ label: "New SQL file…", onSelect: () => actions.onNewFile(id) }], refresh];
+        return [
+          [
+            { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
+            { ...shortcutItem(row, "paste"), label: "Paste" },
+          ],
+          refresh,
+        ];
       }
+      const copyName =
+        objectNameOf(row) === null ? [] : [{ ...shortcutItem(row, "copy"), label: "Copy name" }];
       const database = databaseOf(row);
       if (database && !database.active) {
         return [
@@ -331,6 +415,7 @@ export function ConnectionTree({
               onSelect: () => void tree.switchDatabase(id, database.name),
             },
           ],
+          copyName,
           refresh,
         ];
       }
@@ -351,10 +436,11 @@ export function ConnectionTree({
                   onSelect: () => actions.onSetDefaultSchema(id, schema.name),
                 },
           ],
+          copyName,
           refresh,
         ];
       }
-      return [refresh];
+      return [ddlItems(row, id), copyName, refresh];
     }
     const { status, configError } = row.item.connection;
     const usable: MenuGroup[] = configError
@@ -366,7 +452,10 @@ export function ConnectionTree({
               : { label: "Connect", onSelect: () => expand(row) },
             { label: "Refresh", onSelect: () => tree.refreshConnection(id) },
           ],
-          [{ label: "New SQL file…", onSelect: () => actions.onNewFile(id) }],
+          [
+            { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
+            { ...shortcutItem(row, "paste"), label: "Paste" },
+          ],
         ];
     return [
       ...usable,
@@ -392,7 +481,7 @@ export function ConnectionTree({
     }
     const file = sqlFileOf(row);
     const database = databaseOf(row);
-    const id = connectionIdOf(row);
+    const id = connectionIdOf(row, rows);
     if (file) {
       actions.onOpenFile(file);
     } else if (database && id) {
@@ -447,10 +536,22 @@ export function ConnectionTree({
           return;
         }
         break;
-      default:
-        if (!onTyped(event)) {
+      default: {
+        const shortcut = treeShortcut(event, isMac);
+        if (shortcut && event.repeat) {
+          // A held key does it once (one paste, one dialog).
+          break;
+        }
+        if (shortcut) {
+          const action = current && shortcutAction(current, shortcut);
+          if (!action) {
+            return;
+          }
+          action();
+        } else if (!onTyped(event)) {
           return;
         }
+      }
     }
     event.preventDefault();
   };

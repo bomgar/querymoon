@@ -30,6 +30,9 @@ function Harness({ backend }: { backend: TreeBackend }) {
         onNewDdlFile: vi.fn(),
         onAppendDdl: vi.fn(),
         sqlFiles: vi.fn(() => Promise.resolve([])),
+        onCopyFile: vi.fn(),
+        onPasteFiles: vi.fn(),
+        onCopyName: vi.fn(),
       }}
     />
   );

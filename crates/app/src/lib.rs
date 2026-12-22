@@ -95,6 +95,7 @@ pub fn run() {
         .manage(Arc::clone(&editor))
         .manage(icon_fonts)
         .manage(Arc::clone(&connections))
+        .manage(Arc::new(clipboard::FileClipboard::default()))
         .manage(documents)
         .manage(execution)
         .manage(Arc::clone(&theme))
@@ -103,13 +104,10 @@ pub fn run() {
         )))
         .manage(loaded.config.editor.clone())
         .manage(tree_state)
-        .manage(Arc::new(result_settings::ResultSettingsStore::load(
-            loaded.dirs.state.join("state.toml"),
-            result_settings::ResultSettings {
-                copy_format: loaded.config.results.copy_format,
-                header: loaded.config.results.header,
-            },
-        )))
+        .manage(result_settings_store(
+            &loaded.dirs.state,
+            &loaded.config.results,
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(handlers())
@@ -140,6 +138,20 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building querymoon")
         .run(move |handle, event| on_run_event(handle, &event, &closer, runtime_path.as_deref()));
+}
+
+/// The result panel's copy settings: `[results]` defaults, remembered in `state.toml`.
+fn result_settings_store(
+    state_dir: &std::path::Path,
+    results: &config::ResultsConfig,
+) -> Arc<result_settings::ResultSettingsStore> {
+    Arc::new(result_settings::ResultSettingsStore::load(
+        state_dir.join("state.toml"),
+        result_settings::ResultSettings {
+            copy_format: results.copy_format,
+            header: results.header,
+        },
+    ))
 }
 
 /// The close guard, the editor that saves before closing, and the execution
@@ -276,6 +288,10 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::connection_new_sql_file,
         commands::sql_file_rename,
         commands::sql_file_duplicate,
+        commands::sql_file_copy,
+        commands::sql_files_paste_plan,
+        commands::sql_file_paste,
+        commands::tree_copy_name,
         commands::sql_file_modified,
         commands::sql_file_delete,
         commands::ddl_show,

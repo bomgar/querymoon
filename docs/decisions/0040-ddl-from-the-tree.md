@@ -1,4 +1,4 @@
-# 0039. The DDL of tree objects: shown in Neovim, copied, saved or appended
+# 0040. The DDL of tree objects: shown in Neovim, copied, saved or appended
 
 - Status: Accepted
 - Date: 2026-12-22

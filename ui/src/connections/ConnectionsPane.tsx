@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   type ActiveBuffer,
   appendDdl,
   copyDdl,
+  copyObjectName,
+  copySqlFile,
   type DdlObject,
   deleteConnection,
   deleteSqlFile,
@@ -10,10 +12,14 @@ import {
   newDdlFile,
   newSqlFile,
   openFile,
+  type PasteFile,
+  type PastePlan,
+  pasteSqlFile,
   renameSqlFile,
   setDefaultSchema,
   showDdl,
   sqlFileModified,
+  sqlFilesPastePlan,
 } from "../backend";
 import { focusEditor } from "../editor/focus";
 import { describeError } from "../errorForwarding";
@@ -30,6 +36,7 @@ import {
   defaultConnectionBackend,
 } from "./ConnectionDialog";
 import { NewSqlFileDialog } from "./NewSqlFileDialog";
+import { type PasteOne, pasteFreeFiles } from "./paste";
 import { SqlFileNameDialog, stem } from "./SqlFileNameDialog";
 
 type Dialog =
@@ -39,6 +46,8 @@ type Dialog =
   | { kind: "newFile"; id: string }
   | { kind: "renameFile" | "duplicateFile" | "deleteFile"; id: string; name: string }
   | { kind: "ddlFile"; id: string; object: DdlObject }
+  /** Pasted files whose names are taken, named one after another. */
+  | { kind: "pasteFiles"; id: string; queue: PasteFile[] }
   | null;
 
 export type FileBackend = {
@@ -48,6 +57,10 @@ export type FileBackend = {
   duplicate: (id: string, name: string, newName: string) => Promise<string>;
   isModified: (id: string, name: string) => Promise<boolean>;
   remove: (id: string, name: string) => Promise<void>;
+  /** Puts a file on the system clipboard; `cut`: pasting moves it. */
+  copy: (id: string, name: string, cut: boolean) => Promise<void>;
+  pastePlan: (id: string) => Promise<PastePlan>;
+  paste: PasteOne;
 };
 
 const defaultFileBackend: FileBackend = {
@@ -57,9 +70,12 @@ const defaultFileBackend: FileBackend = {
   duplicate: duplicateSqlFile,
   isModified: sqlFileModified,
   remove: deleteSqlFile,
+  copy: copySqlFile,
+  pastePlan: sqlFilesPastePlan,
+  paste: pasteSqlFile,
 };
 
-/** The DDL of a tree object (decision record 0039). */
+/** The DDL of a tree object (decision record 0040). */
 export type DdlBackend = {
   show: (id: string, object: DdlObject) => Promise<void>;
   copy: (id: string, object: DdlObject) => Promise<void>;
@@ -87,6 +103,7 @@ export function ConnectionsPane({
   ddlBackend = defaultDdlBackend,
   remove = deleteConnection,
   changeDefaultSchema = setDefaultSchema,
+  copyName = copyObjectName,
   active,
 }: {
   treeBackend?: TreeBackend;
@@ -95,6 +112,8 @@ export function ConnectionsPane({
   ddlBackend?: DdlBackend;
   remove?: (id: string) => Promise<void>;
   changeDefaultSchema?: (id: string, schema: string | null) => Promise<void>;
+  /** Copies a database object's name (quoted as its connection needs). */
+  copyName?: (id: string, name: string) => Promise<void>;
   active?: ActiveBuffer;
 }) {
   const plainTree = useConnectionTree(treeBackend);
@@ -141,6 +160,42 @@ export function ConnectionsPane({
   const done = () => {
     setDialog(null);
     tree.reload();
+  };
+  const failed = (err: unknown) => setError(describeError(err));
+  // One paste at a time: a second one would plan with files the first is
+  // still pasting (false clashes, a cut file already moved).
+  const pasting = useRef(false);
+  const pasteFiles = async (id: string) => {
+    if (pasting.current) {
+      return;
+    }
+    pasting.current = true;
+    setError(null);
+    try {
+      const plan = await fileBackend.pastePlan(id);
+      const { toName, problems } = await pasteFreeFiles(id, plan, fileBackend.paste);
+      setError(problems.length > 0 ? problems.join("\n") : null);
+      if (toName.length > 0) {
+        setDialog({ kind: "pasteFiles", id, queue: toName });
+      }
+      if (plan.files.length > toName.length) {
+        tree.reload();
+      }
+    } catch (err) {
+      failed(err);
+    } finally {
+      pasting.current = false;
+    }
+  };
+  /** The next file to name after one was pasted or skipped. */
+  const nextPaste = (id: string, queue: PasteFile[]) => {
+    const rest = queue.slice(1);
+    if (rest.length > 0) {
+      setDialog({ kind: "pasteFiles", id, queue: rest });
+      tree.reload();
+    } else {
+      done();
+    }
   };
   const open = (path: string) => {
     setError(null);
@@ -192,6 +247,15 @@ export function ConnectionsPane({
           onRenameFile: (id, name) => setDialog({ kind: "renameFile", id, name }),
           onDuplicateFile: (id, name) => setDialog({ kind: "duplicateFile", id, name }),
           onDeleteFile: (id, name) => setDialog({ kind: "deleteFile", id, name }),
+          onCopyFile: (id, name, cut) => {
+            setError(null);
+            fileBackend.copy(id, name, cut).catch(failed);
+          },
+          onPasteFiles: (id) => void pasteFiles(id),
+          onCopyName: (id, name) => {
+            setError(null);
+            copyName(id, name).catch(failed);
+          },
           onSetDefaultSchema: (id, schema) => {
             setError(null);
             changeDefaultSchema(id, schema).then(
@@ -281,6 +345,17 @@ export function ConnectionsPane({
           }}
         />
       )}
+      {dialog?.kind === "pasteFiles" && dialog.queue[0] && (
+        <PasteNameDialog
+          key={dialog.queue[0].source}
+          file={dialog.queue[0]}
+          paste={(name) => {
+            const file = dialog.queue[0] as PasteFile;
+            return fileBackend.paste(dialog.id, file.source, name);
+          }}
+          onNext={() => nextPaste(dialog.id, dialog.queue)}
+        />
+      )}
       {dialog?.kind === "deleteFile" && (
         <ConfirmDeleteSqlFile
           connectionId={dialog.id}
@@ -292,5 +367,29 @@ export function ConnectionsPane({
         />
       )}
     </Pane>
+  );
+}
+
+/** Asks for another name for a pasted file whose name is taken; Cancel skips it. */
+function PasteNameDialog({
+  file,
+  paste,
+  onNext,
+}: {
+  file: PasteFile;
+  paste: (name: string) => Promise<string>;
+  onNext: () => void;
+}) {
+  const verb = file.cut ? "Move" : "Paste";
+  return (
+    <SqlFileNameDialog
+      title={`${verb} ${file.name}`}
+      hint={`${file.name} already exists here. Cancel skips this file.`}
+      initial={file.suggestion}
+      action={verb}
+      submit={paste}
+      onClose={onNext}
+      onDone={onNext}
+    />
   );
 }

@@ -421,7 +421,7 @@ function M.preview_edits(id, title, lines)
   })
 end
 
--- SQL to read (decision record 0039, the DDL of a tree object): shown like the
+-- SQL to read (decision record 0040, the DDL of a tree object): shown like the
 -- edit preview, but nothing waits for an answer; `q` or <Esc> closes it.
 
 --- Shows `lines` of SQL, read-only, in a floating window titled `title`. One

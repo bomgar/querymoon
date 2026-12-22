@@ -3358,6 +3358,7 @@ version = "0.4.0"
 dependencies = [
  "arboard",
  "fontdb",
+ "gtk",
  "notify-debouncer-full",
  "querymoon-db",
  "querymoon-lsp",

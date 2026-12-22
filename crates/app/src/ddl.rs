@@ -1,4 +1,4 @@
-//! The DDL of a tree object (decision record 0039): shown in Neovim, copied,
+//! The DDL of a tree object (decision record 0040): shown in Neovim, copied,
 //! written to a new SQL file of its connection or appended to one. Appending
 //! goes into the file's buffer when Neovim has it loaded, else into the file.
 

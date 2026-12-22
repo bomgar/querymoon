@@ -136,6 +136,16 @@ unsaved changes, and its querymoon client is detached and attached again, since
 Neovim's LSP client keeps the URI it attached with; a deleted file's buffer is
 wiped. The language server sees close and open (ADR 0034).
 
+Copy and cut put a SQL file on the system clipboard as a file (`clipboard.rs`,
+`FileClipboard`, which remembers the cut file). On Linux it writes with GTK on
+the main thread, offering GNOME's copied-files format, a URI list and text, and
+on macOS with arboard; it reads with arboard.
+Paste is two steps: `sql_files_paste_plan` reads the clipboard's files and says
+which are SQL files and which names are taken in the target `sql/`. Then
+`sql_file_paste` copies or moves one file, with the name the user chose for a
+taken one (`sql_files::paste`). A move makes the buffer follow like a rename
+(ADR 0039).
+
 A connection session has **two database connections**: a *metadata* connection
 (tree, live checks, catalog) and an *execution* connection (runs). Metadata work
 never waits behind a running query or an open result. Exports use a third,
@@ -170,7 +180,7 @@ checks (and their `CONSTRAINT` names) are found by a small tokenizer over the
 table's `CREATE TABLE` SQL. Columns carry `foreign_key` from the same sources. "Reveal in tree" (go to definition) expands
 down to the relation and selects it; its folders stay closed.
 
-**DDL of tree objects** (ADR 0039): the menu names the object as a
+**DDL of tree objects** (ADR 0040): the menu names the object as a
 `DdlObject` (`ddlTargetOf` in `ui/src/tree/model.ts`: leaves take schema and
 relation from their parent row). `Session::ddl` returns statements per engine
 (`driver/ddl.rs`; `pg_ddl.rs` builds PostgreSQL's from the catalog,

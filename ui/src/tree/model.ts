@@ -330,7 +330,7 @@ export function flatten(
 }
 
 /**
- * The object whose DDL a row shows (decision record 0039), with its
+ * The object whose DDL a row shows (decision record 0040), with its
  * connection: tables, views, routines, sequences, indexes, named constraints,
  * triggers. Leaves take their schema (and relation) from their parent row.
  * SQLite keeps constraints, and the indexes it makes for them, in the

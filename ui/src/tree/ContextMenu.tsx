@@ -6,6 +6,8 @@ export type MenuItem = {
   label: string;
   onSelect?: () => void;
   danger?: boolean;
+  /** The entry's keyboard shortcut, shown next to its label. */
+  shortcut?: string;
   /** Shown but not choosable (e.g. "no SQL files"). */
   disabled?: boolean;
   /** Items of a submenu, loaded when it opens (on hover or click). */
@@ -142,6 +144,11 @@ export function ContextMenu({
       }}
     >
       {item.label}
+      {item.shortcut && (
+        <span className="context-menu-shortcut" aria-hidden="true">
+          {item.shortcut}
+        </span>
+      )}
     </button>
   );
 
