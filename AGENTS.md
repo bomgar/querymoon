@@ -178,6 +178,12 @@ not on the allowlist in `about.toml`. Extending the allowlist is a reviewed chan
   your own conclusions, so its review is unbiased. It posts its findings as inline
   PR comments. Check each comment against the code. Fix the ones that are correct.
   Reply to the ones that are wrong, explaining why, and reject them.
+- **When to review again.** One full review per PR. A fresh reviewer always finds
+  something, so further rounds need a reason: review again only when a fix is
+  substantial (a new mechanism, a new dependency, a rework), and then only that
+  change (name its commits), not the whole PR. Small, contained fixes need no new
+  round. Stop when a round finds no correctness bugs; nits and rejected comments
+  don't count.
 - **Clean up after a merge.** Once a PR is merged, remove its worktree
   (`git worktree remove .claude/worktrees/<name>`) and delete its local branch
   (`git branch -D <branch>`; squash merges need `-D`). The remote branch is deleted
