@@ -278,12 +278,12 @@ describe("ConnectionTree", () => {
     );
     render(<Harness backend={fake.backend} actions={actions()} />);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /a/ }));
-    await waitFor(() => expect(items()).toHaveLength(3));
-    const [, folder, message] = screen.getAllByRole("treeitem") as [
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-    ];
+    const message = await screen.findByRole("alert");
+    expect(message).toHaveTextContent("cannot connect");
+    const folder = screen.getByRole("treeitem", { name: /SQL files/ });
+    expect(folder).toHaveAttribute("aria-setsize", "1");
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "End" });
+    expect(folder).toHaveAttribute("aria-selected", "true");
     expect(message).toHaveClass("tree-error");
     fireEvent.contextMenu(message);
     expect(screen.queryByRole("menu")).toBeNull();
@@ -293,7 +293,7 @@ describe("ConnectionTree", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Refresh connection" }));
     // The tree reloads once the catalog refresh is done.
     await waitFor(() => expect(fake.calls.filter((c) => c.kind === "connection")).toHaveLength(2));
-    await waitFor(() => expect(items()).toHaveLength(3));
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot connect");
     expect(fake.refreshed).toEqual(["a"]);
     fireEvent.keyDown(screen.getByRole("tree"), { key: "F10" });
     expect(screen.queryByRole("menu")).toBeNull();

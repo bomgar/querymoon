@@ -401,20 +401,23 @@ type DisplayRow =
   | { key: string; level: number; row: null; error?: string };
 
 /** Status rows take space but never participate in selection or sibling counts. */
-export function displayRows(rows: Row[], children: ReadonlyMap<string, ChildState>) {
+export function displayRows(flat: Row[], children: ReadonlyMap<string, ChildState>) {
   const entries: DisplayRow[] = [];
+  const rows: Row[] = [];
   const indices = new Map<string, number>();
   const sizes = new Map<string | null, number>();
-  const positions = new Map<string | null, number>();
-  for (const { parentKey } of rows) {
-    sizes.set(parentKey, (sizes.get(parentKey) ?? 0) + 1);
-  }
-  for (const row of rows) {
-    const { key, level, parentKey } = row;
-    const position = (positions.get(parentKey) ?? 0) + 1;
-    positions.set(parentKey, position);
+  for (const row of flat) {
+    const { item, key, level, parentKey } = row;
+    // A failed connection can still return SQL files alongside an error message.
+    if (item.type === "node" && item.node.kind === "message" && item.node.error) {
+      entries.push({ key, level, row: null, error: row.label });
+      continue;
+    }
+    rows.push(row);
+    const position = (sizes.get(parentKey) ?? 0) + 1;
+    sizes.set(parentKey, position);
     indices.set(key, entries.length);
-    entries.push({ key, level, row, position, size: sizes.get(parentKey) ?? 1 });
+    entries.push({ key, level, row, position, size: position });
     if (row.expanded) {
       const state = children.get(key);
       if (state?.status !== "loaded") {
@@ -427,5 +430,8 @@ export function displayRows(rows: Row[], children: ReadonlyMap<string, ChildStat
       }
     }
   }
-  return { entries, indices };
+  for (const entry of entries) {
+    if (entry.row) entry.size = sizes.get(entry.row.parentKey) ?? entry.position;
+  }
+  return { rows, entries, indices };
 }

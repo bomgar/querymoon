@@ -193,8 +193,8 @@ export function ConnectionTree({
   const searchRef = useRef<HTMLInputElement>(null);
   const expanding = useRef<string | null>(null);
   const typed = useRef({ text: "", at: 0 });
-  const { rows, children, selected } = tree;
-  const { entries, indices } = useMemo(() => displayRows(rows, children), [rows, children]);
+  const { rows: flat, children, selected } = tree;
+  const { rows, entries, indices } = useMemo(() => displayRows(flat, children), [flat, children]);
   const virtual = useVirtualRows(
     treeRef,
     entries.length,
@@ -639,11 +639,6 @@ export function ConnectionTree({
             }
             const { row } = entry;
             const isMessage = row.item.type === "node" && row.item.node.kind === "message";
-            const isError =
-              isMessage &&
-              row.item.type === "node" &&
-              row.item.node.kind === "message" &&
-              row.item.node.error;
             const file = sqlFileOf(row);
             const isActiveFile = file !== null && file === active?.path;
             const isActiveConnection =
@@ -665,7 +660,6 @@ export function ConnectionTree({
                   "tree-row",
                   row.key === tree.selected ? "tree-row--selected" : "",
                   isMessage ? "tree-row--message" : "",
-                  isError ? "tree-error" : "",
                   isActiveFile ? "tree-row--active" : "",
                   isActiveConnection ? "tree-row--active-connection" : "",
                   schemaOf(row)?.isDefault ? "tree-row--default-schema" : "",
@@ -691,7 +685,7 @@ export function ConnectionTree({
                 </span>
                 <StatusMark row={row} />
                 <RowIcon item={row.item} />
-                <span className="tree-label" title={isError ? row.label : undefined}>
+                <span className="tree-label">
                   <Highlighted text={row.label} positions={highlights?.get(row.key)} />
                 </span>
                 {row.detail && (
