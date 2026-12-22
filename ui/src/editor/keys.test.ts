@@ -50,12 +50,16 @@ describe("toNvimKey", () => {
     }
     const hideOthers = key("˙", { code: "KeyH", metaKey: true, altKey: true });
     expect(toNvimKey(hideOthers, true)).toBeNull();
+    const fullScreen = key("f", { code: "KeyF", metaKey: true, ctrlKey: true });
+    expect(toNvimKey(fullScreen, true)).toBeNull();
   });
 
   it("sends other Cmd keys and plain letters to Neovim on macOS", () => {
     expect(toNvimKey(key("s", { metaKey: true }), true)).toBe("<D-s>");
     expect(toNvimKey(key("w", { metaKey: true }), true)).toBe("<D-w>");
     expect(toNvimKey(key("q", { metaKey: true, ctrlKey: true }), true)).toBe("<C-D-q>");
+    expect(toNvimKey(key("f", { code: "KeyF", metaKey: true }), true)).toBe("<D-f>");
+    expect(toNvimKey(key("f", { code: "KeyF", ctrlKey: true }), true)).toBe("<C-f>");
     expect(toNvimKey(key("q"), true)).toBe("q");
     expect(toNvimKey(key("q", { ctrlKey: true }), true)).toBe("<C-q>");
   });
@@ -66,6 +70,8 @@ describe("toNvimKey", () => {
     }
     const altH = key("h", { code: "KeyH", metaKey: true, altKey: true });
     expect(toNvimKey(altH)).toBe("<M-D-h>");
+    const ctrlF = key("f", { code: "KeyF", metaKey: true, ctrlKey: true });
+    expect(toNvimKey(ctrlF)).toBe("<C-D-f>");
   });
 
   it("ignores modifiers alone, composition and unknown named keys", () => {

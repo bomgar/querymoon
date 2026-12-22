@@ -50,16 +50,20 @@ function namedKey(key: string): string | undefined {
 
 /**
  * Whether a key event is a macOS app shortcut that belongs to the app menu: Cmd+Q
- * (quit), Cmd+H (hide), Cmd+Option+H (hide others), Cmd+M (minimize). The webview
- * only passes a shortcut on to the menu if the page does not handle it. Always
- * false on other platforms.
+ * (quit), Cmd+H (hide), Cmd+Option+H (hide others), Cmd+M (minimize), Ctrl+Cmd+F
+ * (full screen). The webview only passes a shortcut on to the menu if the page does
+ * not handle it. Always false on other platforms.
  */
 function isMacMenuShortcut(e: KeyLike, isMac: boolean): boolean {
-  if (!isMac || !e.metaKey || e.ctrlKey || e.shiftKey) {
+  if (!isMac || !e.metaKey || e.shiftKey) {
     return false;
   }
+  // Ctrl and Option can change the character (e.g. to `˙`), so compare the
+  // physical key.
+  if (e.ctrlKey) {
+    return !e.altKey && e.code === "KeyF";
+  }
   if (e.altKey) {
-    // Option changes the character (e.g. to `˙`), so compare the physical key.
     return e.code === "KeyH";
   }
   return ["q", "h", "m"].includes(e.key.toLowerCase());
