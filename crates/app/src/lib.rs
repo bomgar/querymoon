@@ -87,11 +87,7 @@ pub fn run() {
     );
     let window_closer = closer.clone();
 
-    let builder = tauri::Builder::default();
-    // Linux has no default menu (bar); keep it that way.
-    #[cfg(target_os = "macos")]
-    let builder = builder.menu(app_menu);
-    builder
+    builder_with_menu()
         .manage(workspace)
         .manage(Arc::clone(&editor))
         .manage(icon_fonts)
@@ -113,7 +109,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(handlers())
-        .on_menu_event(|handle, event| on_menu_event(handle, &event))
         .on_window_event(move |window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && !request_close(window.app_handle(), &window_closer)
@@ -178,6 +173,15 @@ fn on_run_event(
         }
         _ => {}
     }
+}
+
+/// The Tauri builder with the app menu and its events (macOS). Linux has no
+/// default menu (bar); keep it that way.
+fn builder_with_menu() -> tauri::Builder<tauri::Wry> {
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu);
+    builder.on_menu_event(|handle, event| on_menu_event(handle, &event))
 }
 
 /// Menu id of our own Quit item.
