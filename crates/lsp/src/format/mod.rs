@@ -115,10 +115,18 @@ fn fingerprint<'a>(tokens: &[Token], source: &'a str) -> Vec<(Kind, &'a str)> {
         .collect()
 }
 
-/// Whether `formatted` has exactly `tokens` (from `source`), comments included.
-fn unchanged(tokens: &[Token], source: &str, formatted: &str, dialect: Dialect) -> bool {
-    fingerprint(&tokenize_layout(formatted, dialect), formatted) == fingerprint(tokens, source)
+/// Whether `formatted` has exactly the tokens of `source` (comments included),
+/// read with the rules of each of `readings`.
+fn unchanged(source: &str, formatted: &str, readings: &[Dialect]) -> bool {
+    readings.iter().all(|&d| {
+        fingerprint(&tokenize_layout(formatted, d), formatted)
+            == fingerprint(&tokenize_layout(source, d), source)
+    })
 }
+
+/// Every dialect: a text whose dialect is unknown must keep its tokens under
+/// each one's rules (strings with backslashes, `"`, backticks, `#` differ).
+const ALL_DIALECTS: &[Dialect] = &[Dialect::Postgres, Dialect::Mysql, Dialect::Sqlite];
 
 /// `tokens` joined with `seps` (the whitespace before each token).
 fn join(tokens: &[Token], source: &str, seps: &[String]) -> String {
@@ -153,11 +161,19 @@ pub fn has_statement(text: &str, dialect: Dialect, scope: &Scope) -> bool {
     selected(text, &split(text, dialect), scope).contains(&true)
 }
 
-/// The whitespace edits that format `scope` of `text`. Empty when nothing
-/// changes; `None` when the result would change more than whitespace (then
-/// nothing is changed, and a warning is logged).
+/// The whitespace edits that format `scope` of `text`, written in `dialect`
+/// (`None`: unknown, laid out as PostgreSQL but checked against every dialect).
+/// Empty when nothing changes; `None` when the result would change more than
+/// whitespace (then nothing is changed, and a warning is logged).
 #[must_use]
-pub fn format(text: &str, dialect: Dialect, indent: &Indent, scope: &Scope) -> Option<Vec<Edit>> {
+pub fn format(
+    text: &str,
+    dialect: Option<Dialect>,
+    indent: &Indent,
+    scope: &Scope,
+) -> Option<Vec<Edit>> {
+    let readings = dialect.as_ref().map_or(ALL_DIALECTS, std::slice::from_ref);
+    let dialect = dialect.unwrap_or(Dialect::Postgres);
     let tokens = tokenize_layout(text, dialect);
     if tokens.is_empty() {
         return Some(Vec::new());
@@ -184,7 +200,8 @@ pub fn format(text: &str, dialect: Dialect, indent: &Indent, scope: &Scope) -> O
         let own = &tokens[s.first..=s.last];
         if let Some(laid_out) = layout::statement(own, text, &indent.0, base) {
             let formatted = join(own, text, &laid_out);
-            if unchanged(own, text, &formatted, dialect) {
+            let original = &text[s.span.start..tokens[s.last].range.end];
+            if unchanged(original, &formatted, readings) {
                 for (k, sep) in laid_out.into_iter().enumerate().skip(1) {
                     seps[s.first + k] = Some(sep);
                 }
@@ -239,7 +256,7 @@ pub fn format(text: &str, dialect: Dialect, indent: &Indent, scope: &Scope) -> O
         .collect();
     let mut formatted = join(&tokens, text, &all);
     formatted.push_str(&all[tokens.len()]);
-    if !unchanged(&tokens, text, &formatted, dialect) {
+    if !unchanged(text, &formatted, readings) {
         tracing::warn!("formatting would change more than whitespace; nothing changed");
         return None;
     }

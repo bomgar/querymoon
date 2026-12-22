@@ -173,7 +173,9 @@ impl<'a> Layout<'a> {
                 let quantified = next_is(1, "ALL") || next_is(1, "DISTINCT");
                 Some((i + 1 + usize::from(quantified), Body::Plain))
             }
-            "WITH" => Some((i + 1 + usize::from(next_is(1, "RECURSIVE")), Body::List)),
+            // Only at the start of a query: not `timestamp with time zone`,
+            // `with ordinality`, `with rollup`, `with ties`.
+            "WITH" if i == lo => Some((i + 1 + usize::from(next_is(1, "RECURSIVE")), Body::List)),
             "INSERT" | "REPLACE" => {
                 // INSERT [OR ...|IGNORE|...] INTO; REPLACE only with INTO (not the function).
                 let into =

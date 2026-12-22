@@ -53,6 +53,12 @@ fn ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
 }
 
+/// Part of a name when laying out: like the databases (and the statement
+/// splitter), any non-ASCII character, Unicode spaces such as U+00A0 included.
+fn layout_ident_char(c: char) -> bool {
+    ident_char(c) || !c.is_ascii()
+}
+
 /// The end (char index) and name of a quoted identifier opening at `i`;
 /// doubled quotes escape, except in `[...]`.
 fn quoted_name(chars: &[(usize, char)], i: usize) -> (usize, String) {
@@ -196,6 +202,9 @@ pub fn tokenize_layout(sql: &str, dialect: Dialect) -> Vec<Token> {
     scan(sql, dialect, true)
 }
 
+/// A test on one character.
+type CharClass = fn(char) -> bool;
+
 fn scan(sql: &str, dialect: Dialect, layout: bool) -> Vec<Token> {
     let mysql = dialect == Dialect::Mysql;
     let postgres = dialect == Dialect::Postgres;
@@ -203,6 +212,13 @@ fn scan(sql: &str, dialect: Dialect, layout: bool) -> Vec<Token> {
     let mut tokens = Vec::new();
     let chars: Vec<(usize, char)> = sql.char_indices().collect();
     let end_of = |i: usize| chars.get(i).map_or(sql.len(), |&(at, _)| at);
+    // Laying out must not split what the database reads as one name, so only
+    // ASCII whitespace separates there.
+    let (is_space, is_ident): (CharClass, CharClass) = if layout {
+        (|c: char| c.is_ascii_whitespace(), layout_ident_char)
+    } else {
+        (char::is_whitespace, ident_char)
+    };
     let mut i = 0;
     while i < chars.len() {
         let (start, c) = chars[i];
@@ -214,7 +230,7 @@ fn scan(sql: &str, dialect: Dialect, layout: bool) -> Vec<Token> {
                 text,
             });
         };
-        if c.is_whitespace() {
+        if is_space(c) {
             i += 1;
         } else if let Some((j, kind)) = comment_at(&chars, i, dialect, layout) {
             if layout {
@@ -270,9 +286,9 @@ fn scan(sql: &str, dialect: Dialect, layout: bool) -> Vec<Token> {
                 sql[start..end_of(j)].to_owned(),
             );
             i = j;
-        } else if ident_char(c) {
+        } else if is_ident(c) {
             let mut j = i + 1;
-            while j < chars.len() && ident_char(chars[j].1) {
+            while j < chars.len() && is_ident(chars[j].1) {
                 j += 1;
             }
             push(&mut tokens, Kind::Word, j, sql[start..end_of(j)].to_owned());
@@ -472,6 +488,9 @@ mod tests {
         );
         assert_eq!(layout("/* a /* b */ c", Dialect::Sqlite)[1].1, "c");
         assert_eq!(layout("/* open", Dialect::Sqlite)[0].1, "/* open");
+        // Only ASCII whitespace separates: U+00A0 is part of the name.
+        assert_eq!(layout("a\u{a0}b c", Dialect::Sqlite)[0].1, "a\u{a0}b");
+        assert_eq!(tokenize("a\u{a0}b", Dialect::Sqlite).len(), 2);
         // Analysis never sees comments, nor reads dollar quotes.
         assert_eq!(tokenize("$$ a $$", Dialect::Postgres)[1].text, "a");
     }

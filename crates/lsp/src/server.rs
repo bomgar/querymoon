@@ -45,9 +45,6 @@ pub const SERVER_NAME: &str = "querymoon";
 /// buffer's indentation settings, which code action requests do not carry.
 pub const FORMAT_COMMAND: &str = "querymoon.format";
 
-/// Formatting dialect of a document that belongs to no connection.
-const UNBOUND_DIALECT: querymoon_db::split::Dialect = querymoon_db::split::Dialect::Postgres;
-
 /// Message for running SQL in a file that belongs to no connection.
 pub const NOT_BOUND: &str = "This file belongs to no connection, so there is nothing to run it \
     on. SQL runs in files under connections/<id>/sql/ in the working directory: open one from \
@@ -171,13 +168,16 @@ impl Shared {
         Some((document.text, connection, dialect, offset))
     }
 
-    /// A document's dialect: its connection's, or a default for formatting.
-    fn dialect_of(&self, document: &crate::documents::Document) -> querymoon_db::split::Dialect {
+    /// A document's dialect: its connection's; `None` without one (formatting
+    /// then checks its result against every dialect).
+    fn dialect_of(
+        &self,
+        document: &crate::documents::Document,
+    ) -> Option<querymoon_db::split::Dialect> {
         document
             .connection
             .as_ref()
             .and_then(|c| self.context.executor.dialect(c).ok())
-            .unwrap_or(UNBOUND_DIALECT)
     }
 
     /// Formatting edits for a document, or `None` when it is not open or the
@@ -899,6 +899,7 @@ impl LanguageServer for Backend {
         let text = &document.text;
         let offsets = offset_of(text, range.start, encoding)..offset_of(text, range.end, encoding);
         let dialect = self.shared.dialect_of(&document);
+        let dialect = dialect.unwrap_or(querymoon_db::split::Dialect::Postgres);
         if format::has_statement(text, dialect, &Scope::Range(offsets)) {
             actions.push(format_action(
                 if cursor {

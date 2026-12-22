@@ -15,7 +15,8 @@ SQLite `[names]`), comments, and code it does not fully understand.
 
 - **Our own formatter** (`crates/lsp/src/format/`) on the analysis lexer, which
   gains a layout mode: comments are tokens, PostgreSQL dollar-quoted strings are
-  one literal and block comments nest. Rejected: the `sqlformat` crate (barely
+  one literal, block comments nest, and only ASCII whitespace separates tokens
+  (like the databases, U+00A0 and other non-ASCII characters belong to names). Rejected: the `sqlformat` crate (barely
   dialect-aware, few options) and `sqruff` (heavy; a linter too).
 - **Only whitespace changes.** Keyword case, identifiers, literals, comments and
   token order stay as written. Every result is checked: tokenized again, its
@@ -26,7 +27,8 @@ SQLite `[names]`), comments, and code it does not fully understand.
   joins, `GROUP BY`, `ORDER BY`, `LIMIT`, set operations, `VALUES`, `SET`,
   `RETURNING`, `ON CONFLICT`, ...) start lines; lists with several items get one
   item per line, indented; top-level `AND` / `OR` in conditions start indented
-  lines (not the `AND` of `BETWEEN`); subqueries and `CASE` get indented lines of
+  lines (not the `AND` of `BETWEEN`); `WITH` is a clause only at the start of a
+  query (not `with time zone`, `with ordinality`, `with rollup`); subqueries and `CASE` get indented lines of
   their own. Other parentheses stay on their line. Long lines stay long.
 - **Laid out:** statements starting with `SELECT`, `WITH`, `INSERT`, `REPLACE`,
   `UPDATE`, `DELETE`, `VALUES`. Others (DDL, routines) keep their inner layout;
@@ -47,7 +49,11 @@ SQLite `[names]`), comments, and code it does not fully understand.
   Neovim plugin: code action requests carry no indentation settings, so it sends
   `rangeFormatting` with the buffer's. They are offered in every SQL file (also
   without a connection) when a statement is touched.
-- Files outside a connection are formatted as PostgreSQL.
+- **Files outside a connection** are laid out as PostgreSQL, but the result must
+  keep its tokens under the rules of every dialect (a MySQL `'a\'  b'` is one
+  string there, not in PostgreSQL); a statement that is read differently keeps its
+  layout. A file of a connection is checked with its dialect only (MySQL's
+  `NO_BACKSLASH_ESCAPES` is not known, as for splitting statements).
 - **`gq` keeps Neovim's default:** when the server attaches, Neovim sets
   `formatexpr` to `vim.lsp.formatexpr()` (unless the user set one), so
   `gq{motion}` formats SQL; `gw` still wraps text (e.g. comments) as before.

@@ -1,7 +1,7 @@
 use super::*;
 
 fn with(sql: &str, dialect: Dialect, scope: &Scope) -> String {
-    let edits = format(sql, dialect, &Indent::new(4, true), scope).expect("formats");
+    let edits = format(sql, Some(dialect), &Indent::new(4, true), scope).expect("formats");
     apply(sql, &edits)
 }
 
@@ -222,7 +222,7 @@ fn dialects_quote_and_comment_differently() {
 fn tabs_and_indent_width() {
     let tabs = format(
         "select a, b from t",
-        Dialect::Postgres,
+        Some(Dialect::Postgres),
         &Indent::new(4, false),
         &Scope::Document,
     )
@@ -233,7 +233,7 @@ fn tabs_and_indent_width() {
     );
     let two = format(
         "select a, b from t",
-        Dialect::Postgres,
+        Some(Dialect::Postgres),
         &Indent::new(2, true),
         &Scope::Document,
     )
@@ -271,7 +271,7 @@ fn edits_replace_whitespace_only() {
     let sql = "select a,b from t";
     let edits = format(
         sql,
-        Dialect::Postgres,
+        Some(Dialect::Postgres),
         &Indent::new(4, true),
         &Scope::Document,
     )
@@ -301,7 +301,7 @@ fn edits_replace_whitespace_only() {
     assert_eq!(
         format(
             "select a\nfrom t\n",
-            Dialect::Postgres,
+            Some(Dialect::Postgres),
             &Indent::new(4, true),
             &Scope::Document
         ),
@@ -313,16 +313,11 @@ fn edits_replace_whitespace_only() {
 #[test]
 fn checks_that_only_whitespace_changed() {
     let sql = "select 1 - -1";
-    let tokens = tokenize_layout(sql, Dialect::Postgres);
-    assert!(unchanged(
-        &tokens,
-        sql,
-        "select\n1 -  -1",
-        Dialect::Postgres
-    ));
+    let pg = &[Dialect::Postgres];
+    assert!(unchanged(sql, "select\n1 -  -1", pg));
     // Joining `-` and `-` makes a comment.
-    assert!(!unchanged(&tokens, sql, "select 1 --1", Dialect::Postgres));
-    assert!(!unchanged(&tokens, sql, "select 1 - -2", Dialect::Postgres));
+    assert!(!unchanged(sql, "select 1 --1", pg));
+    assert!(!unchanged(sql, "select 1 - -2", pg));
     // Spaces kept where there were some: `-` and `-` never join.
     assert_eq!(fmt("select 1 -\n-1 from t"), "select 1 - -1\nfrom t");
     // A line comment always ends its line.
@@ -366,10 +361,7 @@ fn odd_input_formats_safely_and_stably() {
     for dialect in [Dialect::Postgres, Dialect::Mysql, Dialect::Sqlite] {
         for sql in odd {
             let once = with(sql, dialect, &Scope::Document);
-            assert!(
-                unchanged(&tokenize_layout(sql, dialect), sql, &once, dialect),
-                "{dialect:?}: {sql}"
-            );
+            assert!(unchanged(sql, &once, &[dialect]), "{dialect:?}: {sql}");
             assert_eq!(
                 with(&once, dialect, &Scope::Document),
                 once,
@@ -377,4 +369,48 @@ fn odd_input_formats_safely_and_stably() {
             );
         }
     }
+}
+
+#[test]
+fn with_starts_a_clause_only_at_the_start_of_a_query() {
+    check(
+        "select a::timestamp with time zone, b from t",
+        "select\n    a::timestamp with time zone,\n    b\nfrom t",
+    );
+    check(
+        "select * from unnest(x) with ordinality as u(v, n)",
+        "select *\nfrom unnest(x) with ordinality as u(v, n)",
+    );
+    check(
+        "select a, count(*) from t group by a with rollup",
+        "select\n    a,\n    count(*)\nfrom t\ngroup by a with rollup",
+    );
+}
+
+#[test]
+fn unicode_spaces_belong_to_names() {
+    let sql = "select a\u{a0}b, c from t";
+    let formatted = with(sql, Dialect::Sqlite, &Scope::Document);
+    assert_eq!(formatted, "select\n    a\u{a0}b,\n    c\nfrom t");
+}
+
+#[test]
+fn unknown_dialects_keep_every_reading() {
+    let unknown = |sql: &str| {
+        let edits = format(sql, None, &Indent::new(4, true), &Scope::Document).expect("formats");
+        apply(sql, &edits)
+    };
+    // MySQL reads one string, PostgreSQL ends it at `\'`: left as it is.
+    let mysql = "select 'a\\'  b', c from t;";
+    assert_eq!(unknown(mysql), mysql);
+    // Readable the same everywhere: laid out.
+    assert_eq!(
+        unknown("select a, b from t"),
+        "select\n    a,\n    b\nfrom t"
+    );
+    // One ambiguous statement keeps its layout, the others are laid out.
+    assert_eq!(
+        unknown("select a, b from t;\nselect \"x  y\", `p  q` from t;"),
+        "select\n    a,\n    b\nfrom t;\nselect \"x  y\", `p  q` from t;"
+    );
 }
