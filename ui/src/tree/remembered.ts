@@ -1,5 +1,5 @@
 import type { TreeNode, TreeState } from "../backend";
-import { type ChildState, childKey, isWithin } from "./model";
+import { type ChildState, childKey, isWithin, type Row } from "./model";
 
 /**
  * Remembered tree state not applied yet, by connection id: startup never
@@ -68,13 +68,19 @@ export function keepConnections(pending: Pending, ids: readonly string[]): Pendi
 /**
  * Is `key` (somewhere under `parent`) still there, now that `parent`'s
  * children are `nodes`? Only the level directly under `parent` is checked:
- * deeper levels are checked when their own children load.
+ * deeper levels are checked when their own children load. Children with an
+ * error (e.g. a failed connect: SQL files and the error) are incomplete, so
+ * nothing counts as gone then.
  */
 export function stillThere(key: string, parent: string, nodes: readonly TreeNode[]): boolean {
-  if (!isWithin(key, parent) || key === parent) {
+  if (!isWithin(key, parent) || key === parent || nodes.some(isError)) {
     return true;
   }
   return nodes.some((node, index) => isWithin(key, childKey(parent, node, index)));
+}
+
+function isError(node: TreeNode): boolean {
+  return node.kind === "message" && node.error;
 }
 
 /** `keys` without those under `parent` that are gone; the same set if none is. */
@@ -99,6 +105,19 @@ export function withoutGoneLoaded(
     }
   }
   return kept;
+}
+
+/**
+ * Has everything expanded and visible finished loading? Then a row that is not
+ * there will not appear by itself.
+ */
+export function settled(rows: readonly Row[], children: ReadonlyMap<string, ChildState>): boolean {
+  return rows.every(
+    (row) =>
+      !row.expanded ||
+      row.ref === null ||
+      (children.get(row.key)?.status ?? "loading") !== "loading",
+  );
 }
 
 /** What to save: what is expanded or selected now, plus what still waits (keys sorted). */

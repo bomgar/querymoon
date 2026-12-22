@@ -23,6 +23,7 @@ import {
   keepConnections,
   type Pending,
   pendingFrom,
+  settled,
   stillThere,
   takePending,
   toSave,
@@ -227,7 +228,12 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
       const restored = withoutGoneLoaded(new Set(open), children);
       setExpanded((current) => new Set([...current, ...restored]));
     }
-    if (select !== null && selected === null) {
+    // A selection below a node that is gone is not restored.
+    if (
+      select !== null &&
+      selected === null &&
+      withoutGoneLoaded(new Set([select]), children).size > 0
+    ) {
       setSelected(select);
       setRevealing(select);
     }
@@ -267,6 +273,15 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
     },
     [backend],
   );
+
+  // A revealed row that is not there once everything loaded (e.g. a restored
+  // selection below a collapsed node) is not waited for: it would jump there
+  // whenever it appears later.
+  useEffect(() => {
+    if (revealing !== null && settled(rows, children) && !rows.some((r) => r.key === revealing)) {
+      setRevealing(null);
+    }
+  }, [revealing, rows, children]);
 
   /** Selects a row; a remembered selection still waiting is then dropped. */
   const select = useCallback((key: string | null) => {

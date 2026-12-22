@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { TreeNode } from "../backend";
+import { summary } from "../test/treeBackend";
+import { type ChildState, flatten } from "./model";
 import {
   connectionOf,
   keepConnections,
   pendingFrom,
+  settled,
   stillThere,
   takePending,
   toSave,
@@ -67,6 +70,39 @@ describe("remembered tree state", () => {
     expect([...withoutGone(keys, "c:pg", nodes)]).toEqual(["c:pg", "c:pg/s:a"]);
     const unchanged = new Set(["c:pg", "c:pg/s:a"]);
     expect(withoutGone(unchanged, "c:pg", nodes)).toBe(unchanged);
+  });
+
+  it("drops nothing below children that carry an error (incomplete)", () => {
+    const failed: TreeNode[] = [
+      { kind: "sqlFolder", connectionId: "pg", count: 0 },
+      { kind: "message", text: "connection refused", error: true },
+    ];
+    expect(stillThere("c:pg/s:a", "c:pg", failed)).toBe(true);
+    const empty: TreeNode[] = [{ kind: "message", text: "no schemas", error: false }];
+    expect(stillThere("c:pg/s:a", "c:pg", empty)).toBe(false);
+  });
+
+  it("is settled once every expanded visible row has its children", () => {
+    const rows = flatten(
+      [summary("pg")],
+      new Set(["c:pg", "c:pg/s:a"]),
+      new Map([["c:pg", { status: "loaded", nodes: [schema("a")] }]]),
+    );
+    expect(settled(rows, new Map([["c:pg", { status: "loaded", nodes: [schema("a")] }]]))).toBe(
+      false,
+    );
+    expect(
+      settled(
+        rows,
+        new Map<string, ChildState>([
+          ["c:pg", { status: "loaded", nodes: [schema("a")] }],
+          ["c:pg/s:a", { status: "error", message: "no" }],
+        ]),
+      ),
+    ).toBe(true);
+    expect(settled(rows, new Map<string, ChildState>([["c:pg", { status: "loading" }]]))).toBe(
+      false,
+    );
   });
 
   it("checks against every loaded node, not loading or failed ones", () => {
