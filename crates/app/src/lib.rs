@@ -23,6 +23,7 @@ pub mod runtime_dir;
 pub mod search;
 pub mod sql_files;
 pub mod theme;
+pub mod tree_state;
 pub mod watcher;
 pub mod workspace;
 
@@ -63,6 +64,7 @@ pub fn run() {
     let runtime = create_runtime_dir(var);
     let runtime_path = runtime.as_ref().map(|dir| dir.path().to_path_buf());
     let documents = querymoon_lsp::Documents::new(&workspace.working_dir_path);
+    let tree_state = tree_state::TreeStateStore::new(&workspace.working_dir_path);
     let icon_fonts = Arc::new(fonts::IconFonts::default());
     let launch_input = launch_input(
         &loaded.config,
@@ -99,6 +101,7 @@ pub fn run() {
             Arc::clone(&connections) as Arc<dyn execution::Sessions>
         )))
         .manage(loaded.config.editor.clone())
+        .manage(tree_state)
         .manage(Arc::new(result_settings::ResultSettingsStore::load(
             loaded.dirs.state.join("state.toml"),
             result_settings::ResultSettings {
@@ -295,6 +298,8 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::result_abort_edits,
         commands::result_settings,
         commands::result_settings_set,
+        commands::tree_state,
+        commands::tree_state_save,
         commands::copy_rows,
         commands::copy_text,
         commands::pick_sqlite_file,

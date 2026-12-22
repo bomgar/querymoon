@@ -68,6 +68,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   connections, SQL files, schemas, tables and views (also not yet loaded ones from
   the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).
   Never connects. Type-ahead in the tree jumps to rows by their first letters.
+- The tree remembers its expanded and selected nodes per working directory across
+  restarts; under a connection they come back once it is connected (startup never
+  connects).
 - Default schema per PostgreSQL connection, default database per MySQL connection,
   chosen in the tree.
 - PostgreSQL: the server's databases are a tree level above the schemas; the
