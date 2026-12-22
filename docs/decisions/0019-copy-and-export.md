@@ -21,7 +21,7 @@ can be larger than what is loaded.
 - Copy format and header are remembered app-wide (`state.toml`), defaults from
   `config.toml` `[results]`.
 - **Export re-runs the statement on its own session and streams pages** into
-  `<file>.partial`, renamed when complete (failures and cancel leave nothing).
+  a temporary file, renamed when complete (failures and cancel leave nothing).
   Progress and Cancel in the toolbar.
 - **Clipboard and save dialog run in the backend** (Tauri plugins): the frontend
   never names a file to write and needs no plugin permissions.
@@ -48,3 +48,11 @@ plugin cannot read the Linux primary selection (middle-click paste). Its
 `wayland-data-control` feature is on: without it the primary selection is read
 through XWayland, which is stale while a Wayland window has focus; compositors
 without the protocol fall back to X11. Writing (copying rows) stays with the plugin.
+
+2026-12-22 (#214): **each export owns a unique temporary file** in the
+destination directory (`tempfile::NamedTempFile`). The fixed `<file>.partial`
+path could belong to another export or an unrelated file. Only a successful
+export replaces the destination. If several exports target the same path,
+the last successful rename wins. Tree state saves (ADR 0036) use the same
+approach. Both keep the temporary file’s default owner-only permissions
+when published, including when replacing an existing file.

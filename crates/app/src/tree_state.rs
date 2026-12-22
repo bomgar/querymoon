@@ -4,7 +4,9 @@
 //! control even though the working directory is under it.
 
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
 
 /// Keys of the tree nodes to restore (as the frontend names them).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,9 +59,11 @@ impl TreeStateStore {
         let text = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
         // Write then rename, so a crash never leaves a half-written file.
         let path = self.dir.join(FILE);
-        let partial = self.dir.join(format!("{FILE}.partial"));
-        std::fs::write(&partial, text).map_err(|e| failed(&partial, e))?;
-        std::fs::rename(&partial, &path).map_err(|e| failed(&path, e))
+        let mut file = NamedTempFile::new_in(&self.dir).map_err(|e| failed(&path, e))?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| failed(&path, e))?;
+        file.persist(&path).map_err(|e| failed(&path, e.error))?;
+        Ok(())
     }
 }
 
@@ -97,12 +101,17 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_gitignore_is_kept() {
+    fn existing_files_are_kept() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join(".querymoon");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join(".gitignore"), "tree.json\n").unwrap();
-        TreeStateStore::new(dir.path()).save(&state()).unwrap();
+        let partial = folder.join("tree.json.partial");
+        std::fs::write(&partial, "unrelated").unwrap();
+        let store = TreeStateStore::new(dir.path());
+        store.save(&state()).unwrap();
+        assert_eq!(store.load(), state());
+        assert_eq!(std::fs::read_to_string(partial).unwrap(), "unrelated");
         assert_eq!(
             std::fs::read_to_string(folder.join(".gitignore")).unwrap(),
             "tree.json\n"
