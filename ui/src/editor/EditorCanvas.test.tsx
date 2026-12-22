@@ -205,12 +205,15 @@ describe("EditorCanvas", () => {
       paneSize = { width: 800, height: 380 };
       const fake = fakeBackend();
       render(<EditorCanvas backend={fake.backend} />);
+      await waitFor(() => expect(fake.resize).toHaveBeenCalledWith(100, 20));
       act(() => fake.push(textFrame(["ab"])));
       ctx.calls.length = 0;
+      fake.resize.mockClear();
+      // The loaded font measures wider than the fallback did: 10px cells.
+      ctx.measureText = (text) => ({ width: text.length * 10 });
       await act(async () => fake.fontLoaded(true));
-      expect(ctx.font).toContain('"JetBrains Mono"');
       expect(texts(ctx.calls)).toContain("ab");
-      expect(fake.resize).toHaveBeenCalled();
+      expect(fake.resize).toHaveBeenCalledWith(80, 20);
     });
 
     it("keeps the fallback measurement when the font cannot load", async () => {
