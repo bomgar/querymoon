@@ -395,3 +395,37 @@ export function ddlTargetOf(
       return null;
   }
 }
+
+type DisplayRow =
+  | { key: string; level: number; row: Row; position: number; size: number }
+  | { key: string; level: number; row: null; error?: string };
+
+/** Status rows take space but never participate in selection or sibling counts. */
+export function displayRows(rows: Row[], children: ReadonlyMap<string, ChildState>) {
+  const entries: DisplayRow[] = [];
+  const indices = new Map<string, number>();
+  const sizes = new Map<string | null, number>();
+  const positions = new Map<string | null, number>();
+  for (const { parentKey } of rows) {
+    sizes.set(parentKey, (sizes.get(parentKey) ?? 0) + 1);
+  }
+  for (const row of rows) {
+    const { key, level, parentKey } = row;
+    const position = (positions.get(parentKey) ?? 0) + 1;
+    positions.set(parentKey, position);
+    indices.set(key, entries.length);
+    entries.push({ key, level, row, position, size: sizes.get(parentKey) ?? 1 });
+    if (row.expanded) {
+      const state = children.get(key);
+      if (state?.status !== "loaded") {
+        entries.push({
+          key: `status:${key}`,
+          level: level + 1,
+          row: null,
+          error: state?.status === "error" ? state.message : undefined,
+        });
+      }
+    }
+  }
+  return { entries, indices };
+}

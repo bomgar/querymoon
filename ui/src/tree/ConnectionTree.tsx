@@ -1,10 +1,11 @@
-import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ActiveBuffer, DdlObject } from "../backend";
 import { isMac as onMac } from "../platform";
+import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
 import { ContextMenu, type MenuGroup, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
-import { ddlTargetOf, type Row } from "./model";
-import { scrollParent, subtreeScroll } from "./scroll";
+import { ddlTargetOf, displayRows, type Row } from "./model";
+import { subtreeScroll } from "./scroll";
 import { matchedRows, typeAhead } from "./search";
 import { shortcutLabel, type TreeShortcut, treeShortcut } from "./shortcuts";
 import { TreeSearchBox } from "./TreeSearchBox";
@@ -190,28 +191,41 @@ export function ConnectionTree({
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const expanding = useRef<string | null>(null);
   const typed = useRef({ text: "", at: 0 });
-  const { rows } = tree;
+  const { rows, children, selected } = tree;
+  const { entries, indices } = useMemo(() => displayRows(rows, children), [rows, children]);
+  const virtual = useVirtualRows(
+    treeRef,
+    entries.length,
+    selected ? indices.get(selected) : undefined,
+  );
+  const index = useMemo(() => rows.findIndex((r) => r.key === selected), [rows, selected]);
+  const matches = search?.matches;
+  const highlights = useMemo(
+    () => (matches ? matchedRows(rows, matches) : undefined),
+    [rows, matches],
+  );
 
   // Scroll a revealed row into view once its parents have loaded.
   const { revealing, revealDone } = tree;
   useEffect(() => {
-    if (revealing && rows.some((r) => r.key === revealing)) {
-      document.getElementById(rowDomId(revealing))?.scrollIntoView?.({ block: "center" });
+    const target = revealing ? indices.get(revealing) : undefined;
+    if (target !== undefined) {
+      expanding.current = null;
+      virtual.scrollToIndex(target, { align: "center" });
       revealDone();
     }
-  }, [revealing, rows, revealDone]);
+  }, [revealing, indices, virtual, revealDone]);
 
   // Bring a node the user expanded into view with its subtree: the "Loading…"
   // row, its children, and what is restored below them later. Followed until
   // the user scrolls, clicks or types in the tree's scroll area.
-  const expanding = useRef<string | null>(null);
   const { loaded } = tree;
   const empty = rows.length === 0;
   useEffect(() => {
     // The tree (and its scroll area) is shown once there are connections.
-    const shown = loaded && !empty;
-    const container = shown && treeRef.current ? scrollParent(treeRef.current) : null;
+    const container = loaded && !empty ? treeRef.current : null;
     if (!container) {
       return;
     }
@@ -235,40 +249,26 @@ export function ConnectionTree({
     if (key === null) {
       return;
     }
-    const at = rows.findIndex((r) => r.key === key);
-    const expanded = rows[at];
-    if (!expanded?.expanded) {
+    const at = indices.get(key);
+    const container = treeRef.current;
+    if (at === undefined || !entries[at]?.row?.expanded || !container) {
       expanding.current = null;
       return;
     }
-    // The subtree's rows follow the node, one level deeper or more.
-    let lastKey = key;
-    for (const row of rows.slice(at + 1)) {
-      if (row.level <= expanded.level) {
-        break;
-      }
-      lastKey = row.key;
+    // A tall subtree only needs its first viewport to determine the scroll.
+    const { clientHeight, scrollTop } = container;
+    const top = at * ROW_HEIGHT;
+    const level = entries[at].level;
+    let end = at + 1;
+    while ((entries[end]?.level ?? 0) > level && (end - at) * ROW_HEIGHT < clientHeight) {
+      end++;
     }
-    const node = document.getElementById(rowDomId(key));
-    // The wrapper of the last row also holds its "Loading…" / error row.
-    const end = document.getElementById(rowDomId(lastKey))?.parentElement;
-    const container = treeRef.current && scrollParent(treeRef.current);
-    if (!node || !end || !container) {
-      return;
-    }
-    const box = container.getBoundingClientRect();
-    // The search box stays on top of the tree's scrolled rows.
-    const header = searchRef.current?.closest(".tree-search")?.getBoundingClientRect();
-    const view = { top: Math.max(box.top, header?.bottom ?? box.top), bottom: box.bottom };
-    const subtree = {
-      top: node.getBoundingClientRect().top,
-      bottom: end.getBoundingClientRect().bottom,
-    };
-    const delta = subtreeScroll(view, subtree);
-    if (delta !== 0) {
-      container.scrollTop += delta;
-    }
-  }, [rows]);
+    const delta = subtreeScroll(
+      { top: scrollTop, bottom: scrollTop + clientHeight },
+      { top, bottom: end * ROW_HEIGHT },
+    );
+    if (delta !== 0) container.scrollTop += delta;
+  }, [entries, indices]);
 
   /** Expands a row and scrolls what it shows into view. */
   const expand = (row: Row) => {
@@ -299,9 +299,7 @@ export function ConnectionTree({
     );
   }
 
-  const index = rows.findIndex((r) => r.key === tree.selected);
   const current = index >= 0 ? rows[index] : undefined;
-  const highlights = search ? matchedRows(rows, search.matches) : undefined;
 
   /** What a shortcut does on a row (null: nothing there). */
   const shortcutAction = (row: Row, shortcut: TreeShortcut): (() => void) | null => {
@@ -519,7 +517,7 @@ export function ConnectionTree({
         if (current?.expanded) {
           tree.collapse(current);
         } else if (current?.parentKey) {
-          tree.select(current.parentKey);
+          move(rows.findIndex((row) => row.key === current.parentKey));
         }
         break;
       case "Enter":
@@ -596,34 +594,9 @@ export function ConnectionTree({
     const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
     if (row) {
       tree.select(row.key);
-      document.getElementById(rowDomId(row.key))?.scrollIntoView?.({ block: "nearest" });
+      const target = indices.get(row.key);
+      if (target !== undefined) virtual.scrollToIndex(target);
     }
-  };
-
-  const pseudoRow = (row: Row) => {
-    if (!row.expanded) {
-      return null;
-    }
-    const state = tree.children.get(row.key);
-    if (state?.status === "loading" || state === undefined) {
-      return (
-        <div className="tree-row tree-row--pseudo" style={{ paddingLeft: indent(row.level + 1) }}>
-          Loading…
-        </div>
-      );
-    }
-    if (state.status === "error") {
-      return (
-        <div
-          className="tree-row tree-row--pseudo tree-error"
-          role="alert"
-          style={{ paddingLeft: indent(row.level + 1) }}
-        >
-          {state.message}
-        </div>
-      );
-    }
-    return null;
   };
 
   return (
@@ -644,23 +617,46 @@ export function ConnectionTree({
         aria-activedescendant={current ? rowDomId(current.key) : undefined}
         onKeyDown={onKeyDown}
       >
-        {rows.map((row) => {
-          const isMessage = row.item.type === "node" && row.item.node.kind === "message";
-          const isError =
-            isMessage &&
-            row.item.type === "node" &&
-            row.item.node.kind === "message" &&
-            row.item.node.error;
-          const file = sqlFileOf(row);
-          const isActiveFile = file !== null && file === active?.path;
-          const isActiveConnection =
-            row.item.type === "connection" && row.item.connection.id === active?.connectionId;
-          return (
-            <div key={row.key} role="none">
-              {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard navigation is handled by the tree (aria-activedescendant) */}
+        <div role="none" style={{ height: virtual.getTotalSize(), position: "relative" }}>
+          {virtual.getVirtualItems().map(({ index, start }) => {
+            const entry = entries[index];
+            if (!entry) return null;
+            const style = { top: start, paddingLeft: indent(entry.level) };
+            if (!entry.row) {
+              const failed = entry.error !== undefined;
+              return (
+                <div
+                  key={entry.key}
+                  className={`tree-row tree-row--pseudo${failed ? " tree-error" : ""}`}
+                  role={failed ? "alert" : undefined}
+                  style={style}
+                >
+                  <span className="tree-label" title={entry.error}>
+                    {entry.error ?? "Loading…"}
+                  </span>
+                </div>
+              );
+            }
+            const { row } = entry;
+            const isMessage = row.item.type === "node" && row.item.node.kind === "message";
+            const isError =
+              isMessage &&
+              row.item.type === "node" &&
+              row.item.node.kind === "message" &&
+              row.item.node.error;
+            const file = sqlFileOf(row);
+            const isActiveFile = file !== null && file === active?.path;
+            const isActiveConnection =
+              row.item.type === "connection" && row.item.connection.id === active?.connectionId;
+            return (
+              /* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard navigation is handled by the tree */
               <div
+                key={row.key}
+                aria-posinset={entry.position}
+                aria-setsize={entry.size}
                 id={rowDomId(row.key)}
                 tabIndex={-1}
+                onFocus={() => treeRef.current?.focus({ preventScroll: true })}
                 role="treeitem"
                 aria-level={row.level}
                 aria-expanded={row.ref ? row.expanded : undefined}
@@ -675,7 +671,7 @@ export function ConnectionTree({
                   schemaOf(row)?.isDefault ? "tree-row--default-schema" : "",
                   databaseOf(row)?.active ? "tree-row--active-database" : "",
                 ].join(" ")}
-                style={{ paddingLeft: indent(row.level) }}
+                style={style}
                 onClick={() => tree.select(row.key)}
                 onDoubleClick={() => activate(row)}
                 onContextMenu={(event) => onContextMenu(event, row)}
@@ -695,7 +691,7 @@ export function ConnectionTree({
                 </span>
                 <StatusMark row={row} />
                 <RowIcon item={row.item} />
-                <span className="tree-label">
+                <span className="tree-label" title={isError ? row.label : undefined}>
                   <Highlighted text={row.label} positions={highlights?.get(row.key)} />
                 </span>
                 {row.detail && (
@@ -704,10 +700,9 @@ export function ConnectionTree({
                   </span>
                 )}
               </div>
-              {pseudoRow(row)}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
       {menu && (
         <ContextMenu

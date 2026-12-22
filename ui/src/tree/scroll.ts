@@ -12,14 +12,3 @@ export function subtreeScroll(view: Span, subtree: Span): number {
   delta = Math.min(delta, subtree.top - view.top);
   return delta;
 }
-
-/** The nearest ancestor of `element` that scrolls vertically. */
-export function scrollParent(element: HTMLElement): HTMLElement | null {
-  for (let node = element.parentElement; node; node = node.parentElement) {
-    const { overflowY } = getComputedStyle(node);
-    if (overflowY === "auto" || overflowY === "scroll") {
-      return node;
-    }
-  }
-  return null;
-}

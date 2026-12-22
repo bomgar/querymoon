@@ -76,6 +76,18 @@ afterEach(() => {
 });
 
 describe("tree search", () => {
+  it("centers a search match outside the rendered window", async () => {
+    setup(Array.from({ length: 1000 }, (_, i) => summary(i === 500 ? "target" : `db${i}`)));
+    const tree = await screen.findByRole("tree");
+    Object.defineProperty(tree, "scrollHeight", { value: 22000 });
+    expect(screen.queryByText("target")).toBeNull();
+    type("target");
+    await waitFor(() => expect(tree.scrollTop).toBe(500 * 22 + 11 - 200));
+    fireEvent.scroll(tree);
+    expect(selected()).toBe("target");
+    expect(screen.getByText("db501")).toBeInTheDocument();
+  });
+
   it("jumps to a table in a schema not expanded yet and marks the match", async () => {
     const fake = setup();
     await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));

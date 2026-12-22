@@ -15,7 +15,7 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   features. The UI does not bypass the language server for editor interactions,
   so the user's completion plugin, diagnostic setup and keymaps just work.
 - **Real UI where the editor is weak.** The connection tree and the result tables
-  are native app UI (virtualized tables, not text buffers).
+  are native app UI. Both virtualize rows to keep large lists responsive.
 - **One look.** The app's theme comes from the active Neovim colorscheme; single
   colors can be overridden.
 - **Plain files.** Connections and their SQL files live in one working directory

@@ -29,3 +29,14 @@ if (!("PointerEvent" in globalThis)) {
 afterEach(() => {
   cleanup();
 });
+
+// Give virtualized lists a viewport in jsdom, which has no layout or scrolling.
+Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+  configurable: true,
+  get() {
+    return this.matches(".tree, .grid") ? 400 : 0;
+  },
+});
+HTMLElement.prototype.scrollTo = function (options: ScrollToOptions | number = {}, y?: number) {
+  this.scrollTop = typeof options === "number" ? (y ?? 0) : (options.top ?? 0);
+};

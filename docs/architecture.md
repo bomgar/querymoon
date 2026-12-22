@@ -151,6 +151,12 @@ A connection session has **two database connections**: a *metadata* connection
 never waits behind a running query or an open result. Exports use a third,
 separate session.
 
+The connection tree and result grid share `ui/src/useVirtualRows.ts` (ADR 0041).
+TanStack Virtual tracks the vertical viewport and overscan. The tree maps keys
+to display indices after inserting loading and error rows. Keyboard navigation
+uses the original flattened nodes. The grid accounts for its sticky header and
+requests more rows based on the visible range.
+
 The tree loads children lazily, one level per expand (`Connections::children`):
 connection → (PostgreSQL: databases →) schemas (MySQL: its databases, ADR 0030) → groups
 (`GroupKind`: tables, views, functions, procedures, sequences; a schema lists only

@@ -50,3 +50,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0038 | [SQL formatting: whitespace only, line breaks by syntax](0038-sql-formatting.md) | Accepted |
 | 0039 | [OS shortcuts in the tree: SQL files on the system clipboard](0039-tree-clipboard-shortcuts.md) | Accepted |
 | 0040 | [The DDL of tree objects: shown in Neovim, copied, saved or appended](0040-ddl-from-the-tree.md) | Accepted |
+| 0041 | [TanStack Virtual for the connection tree and result grid](0041-virtual-rows.md) | Accepted |

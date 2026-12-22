@@ -9,26 +9,14 @@ import {
   MAX_RESIZE_WIDTH,
   MIN_RESIZE_WIDTH,
   moveColumn,
-  ROW_HEIGHT,
   resizedWidth,
   rowNumberWidth,
   SORT_INDICATOR_WIDTH,
-  scrollToRow,
   scrollToSpan,
   shouldFetchMore,
-  visibleRange,
 } from "./grid";
 
 describe("grid helpers", () => {
-  it("computes the visible rows with overscan", () => {
-    expect(visibleRange(0, 10 * ROW_HEIGHT, 1000)).toEqual({ start: 0, end: 21 });
-    expect(visibleRange(100 * ROW_HEIGHT, 10 * ROW_HEIGHT, 1000)).toEqual({ start: 90, end: 121 });
-    expect(visibleRange(0, 400, 5)).toEqual({ start: 0, end: 5 });
-    expect(visibleRange(-50, -1, 0)).toEqual({ start: 0, end: 0 });
-    // Scrolled past the end (rows were replaced by a shorter result).
-    expect(visibleRange(10_000 * ROW_HEIGHT, 100, 10)).toEqual({ start: 10, end: 10 });
-  });
-
   it("fetches more near the loaded end", () => {
     expect(shouldFetchMore(460, 500)).toBe(true);
     expect(shouldFetchMore(100, 500)).toBe(false);
@@ -64,13 +52,6 @@ describe("grid helpers", () => {
     expect(resizedWidth(100, 50)).toBe(150);
     expect(resizedWidth(100, -500)).toBe(MIN_RESIZE_WIDTH);
     expect(resizedWidth(100, 1e6)).toBe(MAX_RESIZE_WIDTH);
-  });
-
-  it("scrolls just enough to show a row below the header", () => {
-    const h = 10 * ROW_HEIGHT;
-    expect(scrollToRow(3, 0, h)).toBe(0);
-    expect(scrollToRow(20, 0, h)).toBe(12 * ROW_HEIGHT);
-    expect(scrollToRow(2, 5 * ROW_HEIGHT, h)).toBe(2 * ROW_HEIGHT);
   });
 
   it("formats values for the detail view", () => {
