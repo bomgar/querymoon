@@ -21,7 +21,10 @@ tables or sequences.
   object (`DdlObject`: schema, relation, name; a routine's identity arguments,
   which tell PostgreSQL overloads apart; a constraint's kind, which tells a
   MySQL unique key and foreign key of the same name apart); the backend reads
-  the DDL on the connection's metadata session.
+  the DDL on a session of its own (see PostgreSQL below), closed afterwards.
+  A routine's arguments are as the tree printed them, with the connection's
+  `search_path`: PostgreSQL finds the routine with that path before clearing
+  it.
 - **Show** opens a read-only floating window in Neovim, the same kind as the
   edit preview (ADR 0032: `filetype=sql`, its size and padding), with `q` or
   `<Esc>` to close; nothing waits for an answer, so it is opened through the
@@ -45,7 +48,7 @@ tables or sequences.
     `ALTER TABLE … ADD …`.
   - PostgreSQL: put together from the catalog in the form `pg_dump` writes:
     `CREATE TABLE` from the columns (type, collation, default, identity,
-    generated, `NOT NULL`) and `pg_get_constraintdef`, partitions as
+    generated, `NOT NULL`; an identity with its sequence's options) and `pg_get_constraintdef`, partitions as
     `PARTITION OF … FOR VALUES`, `INHERITS`, `PARTITION BY`, storage options,
     foreign tables with server and options, unlogged tables; then the
     sequences owned by its columns (before the table, so `serial` defaults

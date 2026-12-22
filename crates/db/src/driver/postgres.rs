@@ -190,7 +190,7 @@ impl PgSession {
         })
     }
 
-    fn schema(&self) -> Option<String> {
+    pub(super) fn schema(&self) -> Option<String> {
         self.default_schema
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

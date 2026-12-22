@@ -32,10 +32,12 @@ impl SqliteSession {
         let own =
             format!("select sql from {schema}.sqlite_schema where type in ({kinds}) and name = ?1");
         // A relation's indexes (in name order), then its triggers; the
-        // automatic indexes have no SQL.
+        // automatic indexes have no SQL. A trigger keeps the table's name as
+        // written in it, in any case.
         let parts = format!(
             "select sql from {schema}.sqlite_schema \
-             where type in ('index', 'trigger') and tbl_name = ?1 and sql is not null \
+             where type in ('index', 'trigger') and tbl_name = ?1 collate nocase \
+             and sql is not null \
              order by type, name"
         );
         let name = name.clone();
@@ -81,7 +83,7 @@ mod tests {
             "create table t (id integer primary key, name text unique, check (id > 0));
              create index t_by_name on t (name) where name is not null;
              create trigger t_b before delete on t begin select 1; end;
-             create trigger t_a after insert on t begin select 2; end;
+             create trigger t_a after insert on T begin select 2; end;
              create view v as select id from t;
              create table other (x);
              create index other_x on other (x);",
@@ -109,7 +111,7 @@ mod tests {
             [
                 "CREATE TABLE t (id integer primary key, name text unique, check (id > 0));",
                 "CREATE INDEX t_by_name on t (name) where name is not null;",
-                "CREATE TRIGGER t_a after insert on t begin select 2; end;",
+                "CREATE TRIGGER t_a after insert on T begin select 2; end;",
                 "CREATE TRIGGER t_b before delete on t begin select 1; end;",
             ]
         );
