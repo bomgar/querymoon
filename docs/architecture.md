@@ -41,6 +41,10 @@ The shared `ui/src/connections/Modal.tsx` uses Radix Dialog for keyboard navigat
 focus containment and stacked prompts. The app restores focus to the previous
 control when a prompt closes. See [ADR 0042](decisions/0042-radix-dialog.md).
 
+The tree and grid pass their target coordinates and action groups to
+`ui/src/tree/ContextMenu.tsx`. Radix Menu positions each level in a portal and
+handles keyboard navigation. See [ADR 0043](decisions/0043-context-menus.md).
+
 ## Startup
 
 1. Read `config.toml` once (missing → defaults, invalid → defaults plus a visible

@@ -147,7 +147,8 @@ describe("ConnectionTree", () => {
 
   it("jumps to unmounted rows and retains the active descendant on manual scroll", async () => {
     const fake = fakeTreeBackend(Array.from({ length: 1000 }, (_, i) => summary(`db${i}`)));
-    render(<Harness backend={fake.backend} actions={actions()} />);
+    const a = actions();
+    render(<Harness backend={fake.backend} actions={a} />);
     const tree = await screen.findByRole("tree");
     Object.defineProperty(tree, "scrollHeight", { value: 22000 });
     expect(screen.getAllByRole("treeitem").length).toBeLessThan(50);
@@ -166,6 +167,10 @@ describe("ConnectionTree", () => {
     fireEvent.scroll(tree);
     expect(document.getElementById(tree.getAttribute("aria-activedescendant") ?? "")).toBe(last);
     expect(screen.queryByText("db998")).toBeNull();
+    fireEvent.keyDown(tree, { key: "F10", shiftKey: true });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
+    expect(a.onEdit).toHaveBeenCalledWith("db999");
+    expect(tree).toHaveFocus();
     fireEvent.keyDown(tree, { key: "Home" });
     expect(tree.scrollTop).toBe(0);
   });
