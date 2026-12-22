@@ -141,7 +141,7 @@ Paste is two steps: `sql_files_paste_plan` reads the clipboard's files and says
 which are SQL files and which names are taken in the target `sql/`. Then
 `sql_file_paste` copies or moves one file, with the name the user chose for a
 taken one (`sql_files::paste`). A move makes the buffer follow like a rename
-(ADR 0036).
+(ADR 0037).
 
 A connection session has **two database connections**: a *metadata* connection
 (tree, live checks, catalog) and an *execution* connection (runs). Metadata work
@@ -336,6 +336,7 @@ The plugin reads Neovim highlight groups (`Normal`, `NormalFloat`, `Comment`,
 | Config (read once at startup) | `$XDG_CONFIG_HOME/querymoon/config.toml` |
 | Working directory (connections, SQL files) | `working_dir`, default `$XDG_DATA_HOME/querymoon`; `QUERYMOON_WORKING_DIR` overrides it for one run |
 | Remembered UI settings (copy format, header) | `$XDG_STATE_HOME/querymoon/state.toml` |
+| Remembered tree (expanded and selected nodes), per working directory | `<working-dir>/.querymoon/tree.json` (folder ignored by git) |
 | Runtime (LSP socket, Lua runtime) | `$XDG_RUNTIME_DIR/querymoon-<random>/` |
 | Secrets | OS keychain (service `querymoon`, account = connection directory), an env var, or memory only (`prompt`) |
 | Webview data | `$XDG_DATA_HOME/dev.querymoon.app` |

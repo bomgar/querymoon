@@ -59,6 +59,7 @@ import type {
   TransactionEnd,
   TransactionState,
   TreeNode,
+  TreeState,
   Underline,
   WorkingDirSource,
   WorkspaceInfo,
@@ -120,6 +121,7 @@ export type {
   TransactionEnd,
   TransactionState,
   TreeNode,
+  TreeState,
   Underline,
   WorkingDirSource,
   WorkspaceInfo,
@@ -386,6 +388,16 @@ export function setResultSettings(change: {
     copyFormat: change.copyFormat ?? null,
     header: change.header ?? null,
   });
+}
+
+/** The connection tree's remembered expanded and selected nodes. */
+export function getTreeState(): Promise<TreeState> {
+  return invoke<TreeState>("tree_state");
+}
+
+/** Remembers the connection tree's expanded and selected nodes. */
+export function saveTreeState(state: TreeState): Promise<void> {
+  return invoke<void>("tree_state_save", { state });
 }
 
 /** Copies rows to the clipboard in a format (formatted by the backend). */

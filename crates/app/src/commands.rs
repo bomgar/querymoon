@@ -858,6 +858,30 @@ pub fn result_settings_set(
     settings.update(copy_format, header)
 }
 
+/// The connection tree's remembered expanded and selected nodes.
+#[tauri::command]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn tree_state(
+    store: tauri::State<'_, crate::tree_state::TreeStateStore>,
+) -> crate::tree_state::TreeState {
+    store.load()
+}
+
+/// Remembers the connection tree's expanded and selected nodes.
+///
+/// # Errors
+///
+/// The state file cannot be written.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn tree_state_save(
+    store: tauri::State<'_, crate::tree_state::TreeStateStore>,
+    state: crate::tree_state::TreeState,
+) -> Result<(), String> {
+    store.save(&state)
+}
+
 /// Copies rows (or columns) to the clipboard in a format.
 ///
 /// # Errors

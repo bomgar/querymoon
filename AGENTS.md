@@ -78,6 +78,9 @@ under version control:
         └── sql/
 ```
 
+The app also keeps the tree's expanded/selected nodes in `<working-dir>/.querymoon/`
+(ignored by git via its own `.gitignore`).
+
 - A SQL file's connection is determined by where it lives: `<connection>/sql/`.
 - Passwords and other secrets are never written to TOML (OS keychain or env var
   references).
@@ -112,6 +115,7 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
   src/theme.rs      # theme tokens from Neovim highlight groups + [theme] overrides
   src/export.rs     # export to a file: re-run on a separate session, stream pages
   src/result_settings.rs # copy format/header: [results] defaults + state.toml
+  src/tree_state.rs # tree's expanded/selected nodes: <working-dir>/.querymoon/tree.json
 crates/db/          # querymoon-db: connection.toml schema, working-dir store, keychain secrets,
                     #   drivers (PostgreSQL via tokio-postgres, MySQL/MariaDB via mysql_async,
                     #   SQLite via rusqlite),
@@ -136,7 +140,7 @@ package.json        # frontend deps + scripts (pnpm); vite.config.ts, tsconfig.j
 ui/                 # React + TypeScript frontend (Vite root)
   src/backend.ts    # the only place that calls Tauri commands (typed wrappers); its types
                     #   come from src/generated/bindings.ts (generated from Rust, gitignored)
-  src/tree/         # connection tree (model, state hook, component)
+  src/tree/         # connection tree (model, state hook, component, remembered state)
   src/connections/  # connections pane, dialog, form helpers
   src/results/      # result panel: reducer over query events, virtualized grid
   src/session/      # connection header above the editor, transaction guard (ask before

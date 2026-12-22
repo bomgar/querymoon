@@ -1,4 +1,4 @@
-# 0036. OS shortcuts in the tree: SQL files on the system clipboard
+# 0037. OS shortcuts in the tree: SQL files on the system clipboard
 
 - Status: Accepted
 - Date: 2026-12-22
