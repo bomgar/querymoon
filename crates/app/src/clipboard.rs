@@ -124,6 +124,9 @@ impl FileClipboard {
     ///
     /// The clipboard cannot be written.
     pub fn put(&self, app: &tauri::AppHandle, path: &Path, cut: bool) -> Result<(), String> {
+        // Held from the write on: what is remembered stays what was written
+        // last, also when two shortcuts come in quick succession.
+        let mut last = self.last_put();
         #[cfg(target_os = "linux")]
         let held = {
             gtk_clipboard::put(app, FileOffer::new(&[path]))?;
@@ -136,7 +139,7 @@ impl FileClipboard {
                 .map_err(|e| e.to_string())?;
             path.canonicalize().unwrap_or_else(|_| path.to_owned())
         };
-        *self.last_put() = Some(Put {
+        *last = Some(Put {
             path: path.to_owned(),
             held,
             cut,
@@ -161,7 +164,7 @@ impl FileClipboard {
     /// clipboard is cleared if it still names where the file was.
     ///
     /// Blocking, like [`files`](Self::files).
-    pub fn moved(&self, app: &tauri::AppHandle, from: &Path) {
+    pub fn moved(&self, from: &Path) {
         let mut put = self.last_put();
         let Some(cut) = put.as_ref().filter(|p| p.cut && p.path == from).cloned() else {
             return;
@@ -172,15 +175,9 @@ impl FileClipboard {
         if !held.is_ok_and(|held| held.contains(&cut.held)) {
             return;
         }
-        #[cfg(target_os = "linux")]
-        let cleared = gtk_clipboard::clear(app);
-        #[cfg(not(target_os = "linux"))]
-        let cleared = {
-            let _ = app;
-            self.with(arboard::Clipboard::clear)
-                .map_err(|e| e.to_string())
-        };
-        if let Err(err) = cleared {
+        // arboard, not GTK: GTK clears only while it owns the clipboard, and a
+        // clipboard manager may have taken it over (with the old path).
+        if let Err(err) = self.with(arboard::Clipboard::clear) {
             tracing::warn!("cannot clear the clipboard after a move: {err}");
         }
     }
@@ -279,13 +276,6 @@ mod gtk_clipboard {
             } else {
                 Err("cannot put the file on the clipboard".to_owned())
             }
-        })
-    }
-
-    pub fn clear(app: &tauri::AppHandle) -> Result<(), String> {
-        on_main(app, || {
-            Clipboard::get(&gdk::SELECTION_CLIPBOARD).clear();
-            Ok(())
         })
     }
 }

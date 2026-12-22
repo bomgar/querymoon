@@ -49,7 +49,9 @@ tree of files (#198).
   file keeps its name and stays cut). Pasting a cut file moves it (rename, or copy and delete across file
   systems). Its buffer follows like a rename (0034), and its connection changes
   with its directory. Pasting it into its own connection does nothing. After the
-  move the clipboard is cleared if it still names the old place.
+  move the clipboard is cleared if it still names the old place (with arboard,
+  which clears also when a clipboard manager has taken the clipboard over; GTK
+  clears only while it owns it).
 - **One paste, distinct names:** a name taken by an earlier file of the same
   paste counts as taken, and each taken file gets its own suggestion.
 - **Copy name** (Ctrl/Cmd+C or the context menu on a database, schema, table,

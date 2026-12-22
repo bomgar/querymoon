@@ -471,7 +471,6 @@ pub async fn sql_files_paste_plan(
 /// cannot be read, or I/O errors.
 #[tauri::command]
 pub async fn sql_file_paste(
-    app: tauri::AppHandle,
     connections: tauri::State<'_, Arc<Connections>>,
     editor: tauri::State<'_, Arc<Editor>>,
     clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
@@ -485,7 +484,7 @@ pub async fn sql_file_paste(
         let cut = c.files()?.cut.as_ref() == Some(&source);
         let paths = crate::sql_files::paste(&source, &dir, &new_name, cut)?;
         if cut {
-            c.moved(&app, &source);
+            c.moved(&source);
         }
         Ok((cut, paths))
     })
