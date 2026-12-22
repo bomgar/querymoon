@@ -474,6 +474,9 @@ body,
 /* ---- Context menu ---- */
 
 .context-menu {
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
   box-sizing: border-box;
   max-width: var(--radix-popper-available-width);
   max-height: var(--radix-popper-available-height);
