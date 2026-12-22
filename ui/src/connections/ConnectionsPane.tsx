@@ -285,7 +285,7 @@ export function ConnectionsPane({
           file={dialog.queue[0]}
           paste={(name) => {
             const file = dialog.queue[0] as PasteFile;
-            return fileBackend.paste(dialog.id, file.source, name, file.cut);
+            return fileBackend.paste(dialog.id, file.source, name);
           }}
           onNext={() => nextPaste(dialog.id, dialog.queue)}
         />

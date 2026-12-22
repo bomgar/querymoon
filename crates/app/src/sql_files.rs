@@ -3,6 +3,7 @@
 //! normalized like new files ([`crate::files::sql_file_name`]) and never
 //! replace an existing file.
 
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -179,11 +180,14 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// A name for a copy of `name` that is free in `dir`: `name` itself, else
-/// `<stem>-copy.sql`, `<stem>-copy-2.sql`, … (like Duplicate's).
-#[must_use]
-pub fn free_name(dir: &Path, name: &str) -> String {
-    let free = |candidate: &str| dir.join(candidate).symlink_metadata().is_err();
+/// A name for a copy of `name` that is free in `dir` and not in `reserved`
+/// (lower case: names given to other files of the same paste): `name` itself,
+/// else `<stem>-copy.sql`, `<stem>-copy-2.sql`, … (like Duplicate's).
+fn free_name(dir: &Path, name: &str, reserved: &HashSet<String>) -> String {
+    let free = |candidate: &str| {
+        !reserved.contains(&candidate.to_lowercase())
+            && dir.join(candidate).symlink_metadata().is_err()
+    };
     if free(name) {
         return name.to_owned();
     }
@@ -206,12 +210,14 @@ pub fn free_name(dir: &Path, name: &str) -> String {
 
 /// What pasting `sources` (the clipboard's files) into `dir` does. `cut` is
 /// the file cut in the tree, if any. A cut file already in `dir` stays where
-/// it is (nothing to paste).
+/// it is (nothing to paste). A name taken by an earlier file of the same paste
+/// counts as taken, and every taken file gets its own suggestion.
 #[must_use]
 pub fn paste_plan(sources: &[PathBuf], cut: Option<&Path>, dir: &Path) -> PastePlan {
     let cut = cut.map(resolved);
     let target = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
     let mut plan = PastePlan::default();
+    let mut reserved = HashSet::new();
     for source in sources {
         let label = source.file_name().map_or_else(
             || source.display().to_string(),
@@ -229,7 +235,8 @@ pub fn paste_plan(sources: &[PathBuf], cut: Option<&Path>, dir: &Path) -> PasteP
         if is_cut && from.parent() == Some(target.as_path()) {
             continue;
         }
-        let suggestion = free_name(&target, &name);
+        let suggestion = free_name(&target, &name, &reserved);
+        reserved.insert(suggestion.to_lowercase());
         plan.files.push(PasteFile {
             source: source.display().to_string(),
             taken: suggestion != name,
@@ -455,12 +462,16 @@ mod tests {
     #[test]
     fn free_names_add_copy_and_a_number() {
         let (_tmp, dir) = sql_dir();
-        assert_eq!(free_name(&dir, "b.sql"), "b.sql");
-        assert_eq!(free_name(&dir, "a.sql"), "a-copy.sql");
+        let none = HashSet::new();
+        assert_eq!(free_name(&dir, "b.sql", &none), "b.sql");
+        assert_eq!(free_name(&dir, "a.sql", &none), "a-copy.sql");
         std::fs::write(dir.join("a-copy.sql"), "").unwrap();
         std::fs::write(dir.join("a-copy-2.sql"), "").unwrap();
-        assert_eq!(free_name(&dir, "a.sql"), "a-copy-3.sql");
-        assert_eq!(free_name(&dir.join("missing"), "a.sql"), "a.sql");
+        assert_eq!(free_name(&dir, "a.sql", &none), "a-copy-3.sql");
+        assert_eq!(free_name(&dir.join("missing"), "a.sql", &none), "a.sql");
+        let reserved = HashSet::from(["b.sql".to_owned(), "a-copy-3.sql".to_owned()]);
+        assert_eq!(free_name(&dir, "B.sql", &reserved), "B-copy.sql");
+        assert_eq!(free_name(&dir, "a.sql", &reserved), "a-copy-4.sql");
     }
 
     #[test]
@@ -506,6 +517,35 @@ mod tests {
         // Into a connection without `sql/` yet: nothing is taken.
         let plan = paste_plan(&sources[..1], None, &other_dir(&tmp));
         assert!(!plan.files[0].taken);
+    }
+
+    #[test]
+    fn files_of_one_paste_do_not_get_the_same_name() {
+        let (tmp, dir) = sql_dir();
+        for sub in ["x", "y", "z"] {
+            std::fs::create_dir(tmp.path().join(sub)).unwrap();
+            std::fs::write(tmp.path().join(sub).join("q.sql"), sub).unwrap();
+            std::fs::write(tmp.path().join(sub).join("a.sql"), sub).unwrap();
+        }
+        let sources: Vec<PathBuf> = ["x/q.sql", "y/q.sql", "x/a.sql", "y/a.sql"]
+            .iter()
+            .map(|p| tmp.path().join(p))
+            .collect();
+        let plan = paste_plan(&sources, None, &dir);
+        let names: Vec<_> = plan
+            .files
+            .iter()
+            .map(|f| (f.taken, f.suggestion.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (false, "q.sql"),
+                (true, "q-copy.sql"),
+                (true, "a-copy.sql"),
+                (true, "a-copy-2.sql"),
+            ]
+        );
     }
 
     #[test]

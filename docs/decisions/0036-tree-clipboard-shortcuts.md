@@ -31,10 +31,15 @@ tree of files (#198).
   was taken.
 - **Cut** is remembered by the app, since the clipboard has no portable "cut". The
   file counts as cut while the clipboard still holds it (copying anything else ends
-  it). Pasting a cut file moves it (rename, or copy and delete across file
+  it). The backend decides whether a paste moves, when it pastes, not from what
+  the frontend sends. arboard puts a symlink on the clipboard resolved, so the
+  app maps the resolved path back to the file it put there (a symlinked file
+  keeps its name and stays cut). Pasting a cut file moves it (rename, or copy and delete across file
   systems). Its buffer follows like a rename (0034), and its connection changes
   with its directory. Pasting it into its own connection does nothing. After the
-  move the clipboard is cleared, because it names the old place.
+  move the clipboard is cleared if it still names the old place.
+- **One paste, distinct names:** a name taken by an earlier file of the same
+  paste counts as taken, and each taken file gets its own suggestion.
 - **Copy name** (Ctrl/Cmd+C or the context menu on a database, schema, table,
   view, column, index or constraint) copies the bare name. It is quoted when the
   connection's dialect needs it, by the same rules as completion.

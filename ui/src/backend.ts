@@ -305,16 +305,11 @@ export function sqlFilesPastePlan(id: string): Promise<PastePlan> {
 }
 
 /**
- * Pastes a file from the paste plan into a connection as `newName`: copied, or moved
- * when `cut` (its buffer follows). Resolves to the new path.
+ * Pastes a file from the paste plan into a connection as `newName`: moved if it is
+ * the file cut in the tree (its buffer follows), else copied. Resolves to the new path.
  */
-export function pasteSqlFile(
-  id: string,
-  source: string,
-  newName: string,
-  cut: boolean,
-): Promise<string> {
-  return invoke<string>("sql_file_paste", { id, source, newName, cut });
+export function pasteSqlFile(id: string, source: string, newName: string): Promise<string> {
+  return invoke<string>("sql_file_paste", { id, source, newName });
 }
 
 /** Copies a database object's name to the clipboard, quoted as the connection's dialect needs. */

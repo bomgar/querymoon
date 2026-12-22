@@ -387,12 +387,12 @@ describe("ConnectionsPane", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
     // A cut file is moved.
     expect(await screen.findByRole("dialog", { name: "Move b.sql" })).toBeInTheDocument();
-    expect(paste).toHaveBeenCalledWith("local", "/x/a.sql", "a.sql", false);
+    expect(paste).toHaveBeenCalledWith("local", "/x/a.sql", "a.sql");
     expect(screen.getByRole("alert")).toHaveTextContent("Not pasted (not SQL files): notes.txt");
     expect(screen.getByLabelText(/File name/)).toHaveValue("b-copy.sql");
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
     expect(await screen.findByRole("dialog", { name: "Paste c.sql" })).toBeInTheDocument();
-    expect(paste).toHaveBeenLastCalledWith("local", "/x/b.sql", "b-copy.sql", true);
+    expect(paste).toHaveBeenLastCalledWith("local", "/x/b.sql", "b-copy.sql");
     // Cancel skips the file.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

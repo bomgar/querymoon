@@ -72,7 +72,26 @@ fn nothing_if_unavailable(text: Result<String, arboard::Error>) -> Result<String
 pub struct FileClipboard {
     /// Kept open: on Linux the app serves what it put on the clipboard.
     clipboard: Mutex<Option<arboard::Clipboard>>,
-    cut: Mutex<Option<PathBuf>>,
+    put: Mutex<Option<Put>>,
+}
+
+/// The file the tree put on the clipboard last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Put {
+    /// As the tree named it (a symlink stays one).
+    path: PathBuf,
+    /// As the clipboard holds it: arboard resolves symlinks.
+    held: PathBuf,
+    cut: bool,
+}
+
+/// The clipboard's files and the cut one, if any.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClipboardFiles {
+    /// The files, the tree's own as the tree named it.
+    pub files: Vec<PathBuf>,
+    /// The file cut in the tree, while the clipboard still holds it.
+    pub cut: Option<PathBuf>,
 }
 
 impl FileClipboard {
@@ -90,6 +109,12 @@ impl FileClipboard {
         f(clipboard.as_mut().expect("opened above"))
     }
 
+    fn last_put(&self) -> std::sync::MutexGuard<'_, Option<Put>> {
+        self.put
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Puts `path` on the clipboard as a file; `cut`: pasting it moves it.
     ///
     /// # Errors
@@ -98,10 +123,11 @@ impl FileClipboard {
     pub fn put(&self, path: &Path, cut: bool) -> Result<(), String> {
         self.with(|c| c.set().file_list(&[path]))
             .map_err(|e| e.to_string())?;
-        *self
-            .cut
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = cut.then(|| path.to_owned());
+        *self.last_put() = Some(Put {
+            path: path.to_owned(),
+            held: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
+            cut,
+        });
         Ok(())
     }
 
@@ -113,37 +139,49 @@ impl FileClipboard {
     /// # Errors
     ///
     /// The clipboard cannot be read.
-    pub fn files(&self) -> Result<(Vec<PathBuf>, Option<PathBuf>), String> {
-        let files = no_files_if_unavailable(self.with(|c| c.get().file_list()))?;
-        let cut = self
-            .cut
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let cut = still_cut(&files, cut);
-        Ok((files, cut))
+    pub fn files(&self) -> Result<ClipboardFiles, String> {
+        let held = no_files_if_unavailable(self.with(|c| c.get().file_list()))?;
+        Ok(own_files(held, self.last_put().as_ref()))
     }
 
     /// After the cut file `from` was moved: it is no longer cut, and the
-    /// clipboard, which names where it was, is cleared.
+    /// clipboard is cleared if it still names where the file was.
+    ///
+    /// Blocking, like [`files`](Self::files).
     pub fn moved(&self, from: &Path) {
-        let mut cut = self
-            .cut
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if cut.as_deref() == Some(from) {
-            *cut = None;
-            if let Err(err) = self.with(arboard::Clipboard::clear) {
-                tracing::warn!("cannot clear the clipboard after a move: {err}");
-            }
+        let mut put = self.last_put();
+        let Some(cut) = put.as_ref().filter(|p| p.cut && p.path == from).cloned() else {
+            return;
+        };
+        *put = None;
+        drop(put);
+        let held = no_files_if_unavailable(self.with(|c| c.get().file_list()));
+        if held.is_ok_and(|held| held.contains(&cut.held))
+            && let Err(err) = self.with(arboard::Clipboard::clear)
+        {
+            tracing::warn!("cannot clear the clipboard after a move: {err}");
         }
     }
 }
 
-/// The cut file, if the clipboard still holds it (something else copied since
+/// The clipboard's files with the tree's own named as the tree named it, and
+/// the cut file if the clipboard still holds it (something else copied since
 /// ends the cut).
-fn still_cut(files: &[PathBuf], cut: Option<PathBuf>) -> Option<PathBuf> {
-    cut.filter(|cut| files.iter().any(|f| f == cut))
+fn own_files(held: Vec<PathBuf>, put: Option<&Put>) -> ClipboardFiles {
+    let Some(put) = put else {
+        return ClipboardFiles {
+            files: held,
+            cut: None,
+        };
+    };
+    let holds_it = held.contains(&put.held);
+    ClipboardFiles {
+        files: held
+            .into_iter()
+            .map(|f| if f == put.held { put.path.clone() } else { f })
+            .collect(),
+        cut: (put.cut && holds_it).then(|| put.path.clone()),
+    }
 }
 
 /// Turns "no files there" into none; other failures stay errors.
@@ -191,16 +229,45 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_lasts_while_the_clipboard_holds_the_file() {
-        let a = PathBuf::from("/w/a.sql");
-        let b = PathBuf::from("/w/b.sql");
+    fn the_trees_file_keeps_its_name_and_a_cut_lasts_while_the_clipboard_holds_it() {
+        let link = PathBuf::from("/w/link.sql");
+        let target = PathBuf::from("/elsewhere/target.txt");
+        let other = PathBuf::from("/w/b.sql");
+        let put = |cut| Put {
+            path: link.clone(),
+            held: target.clone(),
+            cut,
+        };
+        // A symlink is held resolved; the tree's name comes back.
         assert_eq!(
-            still_cut(std::slice::from_ref(&a), Some(a.clone())),
-            Some(a.clone())
+            own_files(vec![target.clone(), other.clone()], Some(&put(true))),
+            ClipboardFiles {
+                files: vec![link.clone(), other.clone()],
+                cut: Some(link.clone()),
+            }
         );
-        assert_eq!(still_cut(std::slice::from_ref(&b), Some(a.clone())), None);
-        assert_eq!(still_cut(&[], Some(a)), None);
-        assert_eq!(still_cut(&[b], None), None);
+        assert_eq!(
+            own_files(vec![target.clone()], Some(&put(false))),
+            ClipboardFiles {
+                files: vec![link.clone()],
+                cut: None,
+            }
+        );
+        // Copied elsewhere since: no longer the tree's, no longer cut.
+        assert_eq!(
+            own_files(vec![other.clone()], Some(&put(true))),
+            ClipboardFiles {
+                files: vec![other.clone()],
+                cut: None,
+            }
+        );
+        assert_eq!(
+            own_files(vec![other.clone()], None),
+            ClipboardFiles {
+                files: vec![other],
+                cut: None,
+            }
+        );
     }
 
     #[test]

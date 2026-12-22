@@ -93,7 +93,8 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
                     #   examples/bindings.rs writes them (`just bindings`)
   src/{paths,config,workspace,logging}.rs  # tested logic
   src/editor.rs     # embedded Neovim lifecycle (start/restart/exit), EditorStatus, input
-  src/clipboard.rs  # reads the clipboard / primary selection for terminal-style paste
+  src/clipboard.rs  # reads the clipboard / primary selection for terminal-style paste;
+                    #   FileClipboard: SQL files copied/cut in the tree, as files on the clipboard
   src/fonts.rs      # detects installed Nerd Fonts as icon fallbacks
   src/connections.rs # connection manager: tree children, sessions, save/delete/test
   src/passwords.rs  # password prompts: requests to the frontend, answers kept in memory
@@ -105,7 +106,8 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
   src/editing.rs    # editing result cells: editable or why not, UPDATEs from edited values
   src/runtime_dir.rs # private per-process dir: LSP socket + Lua runtime (stale ones cleaned)
   src/files.rs      # validation of files the frontend opens or creates
-  src/sql_files.rs  # rename, duplicate, delete SQL files in a connection's sql/ (buffers follow)
+  src/sql_files.rs  # rename, duplicate, delete SQL files in a connection's sql/ (buffers follow);
+                    #   paste plan + paste (copy, or move a cut file) from the clipboard
   src/theme.rs      # theme tokens from Neovim highlight groups + [theme] overrides
   src/export.rs     # export to a file: re-run on a separate session, stream pages
   src/result_settings.rs # copy format/header: [results] defaults + state.toml

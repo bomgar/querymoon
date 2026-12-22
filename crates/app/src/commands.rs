@@ -416,7 +416,7 @@ pub fn sql_file_duplicate(
 #[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
 pub fn sql_file_copy(
     connections: tauri::State<'_, Arc<Connections>>,
-    clipboard: tauri::State<'_, crate::clipboard::FileClipboard>,
+    clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
     id: String,
     name: String,
     cut: bool,
@@ -434,37 +434,53 @@ pub fn sql_file_copy(
 #[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
 pub fn sql_files_paste_plan(
     connections: tauri::State<'_, Arc<Connections>>,
-    clipboard: tauri::State<'_, crate::clipboard::FileClipboard>,
+    clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
     id: String,
 ) -> Result<crate::sql_files::PastePlan, String> {
     let dir = connections.sql_dir(&id)?;
-    let (files, cut) = clipboard.files()?;
-    Ok(crate::sql_files::paste_plan(&files, cut.as_deref(), &dir))
+    let held = clipboard.files()?;
+    Ok(crate::sql_files::paste_plan(
+        &held.files,
+        held.cut.as_deref(),
+        &dir,
+    ))
 }
 
-/// Pastes a file (from [`sql_files_paste_plan`]) into a connection as `new_name`:
-/// copied, or moved when `cut` (its buffer follows). Returns the new path.
+/// Pastes a file (from [`sql_files_paste_plan`]) into a connection as `new_name`.
+/// It is moved (its buffer follows) if it is the file cut in the tree and the
+/// clipboard still holds it, else copied. Returns the new path.
 ///
 /// # Errors
 ///
-/// Missing connection, not a SQL file, invalid or taken name, or I/O errors.
+/// Missing connection, not a SQL file, invalid or taken name, the clipboard
+/// cannot be read, or I/O errors.
 #[tauri::command]
 pub async fn sql_file_paste(
     connections: tauri::State<'_, Arc<Connections>>,
     editor: tauri::State<'_, Arc<Editor>>,
-    clipboard: tauri::State<'_, crate::clipboard::FileClipboard>,
+    clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
     id: String,
     source: String,
     new_name: String,
-    cut: bool,
 ) -> Result<String, String> {
     let dir = connections.sql_dir(&id)?;
-    let (old, new) = crate::sql_files::paste(std::path::Path::new(&source), &dir, &new_name, cut)?;
-    if cut {
-        clipboard.moved(std::path::Path::new(&source));
-        if let Err(err) = editor.file_renamed(&old, &new).await {
-            tracing::warn!("the editor could not follow the move of {source}: {err}");
+    let source = std::path::PathBuf::from(source);
+    let clipboard = Arc::clone(&clipboard);
+    let (cut, (old, new)) = tauri::async_runtime::spawn_blocking(move || {
+        let cut = clipboard.files()?.cut.as_ref() == Some(&source);
+        let paths = crate::sql_files::paste(&source, &dir, &new_name, cut)?;
+        if cut {
+            clipboard.moved(&source);
         }
+        Ok::<_, String>((cut, paths))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if cut && let Err(err) = editor.file_renamed(&old, &new).await {
+        tracing::warn!(
+            "the editor could not follow the move of {}: {err}",
+            old.display()
+        );
     }
     Ok(new.display().to_string())
 }

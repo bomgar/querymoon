@@ -92,7 +92,7 @@ pub fn run() {
         .manage(Arc::clone(&editor))
         .manage(icon_fonts)
         .manage(Arc::clone(&connections))
-        .manage(clipboard::FileClipboard::default())
+        .manage(Arc::new(clipboard::FileClipboard::default()))
         .manage(documents)
         .manage(execution)
         .manage(Arc::clone(&theme))

@@ -19,8 +19,8 @@ describe("pasteFreeFiles", () => {
       paste,
     );
     expect(paste.mock.calls).toEqual([
-      ["local", "/x/a.sql", "a.sql", true],
-      ["local", "/x/b.sql", "b.sql", false],
+      ["local", "/x/a.sql", "a.sql"],
+      ["local", "/x/b.sql", "b.sql"],
     ]);
     expect(result).toEqual({
       toName: [taken],
