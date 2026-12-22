@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 
@@ -60,6 +61,25 @@ describe("ContextMenu", () => {
     fireEvent.keyDown(edit, { key });
     expect(select).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a space in a multi-word search from selecting the current action", async () => {
+    const user = userEvent.setup();
+    const select = vi.fn();
+    const close = vi.fn();
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        groups={[[{ label: "Edit cell" }, { label: "Set NULL", onSelect: select }]]}
+        onClose={close}
+      />,
+    );
+    await user.keyboard("set");
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Set NULL" })).toHaveFocus());
+    await user.keyboard(" ");
+    expect(select).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it("finds enabled actions by typing their label", async () => {
@@ -155,7 +175,10 @@ describe("ContextMenu submenus", () => {
     fireEvent.keyDown(parent, { key: "ArrowRight" });
     const item = await screen.findByRole("menuitem", { name: "b.sql" });
     await waitFor(() => expect(item).toHaveFocus());
-    expect(screen.getByRole("menuitem", { name: "none here" })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: "none here" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     fireEvent.keyDown(item, { key: "ArrowLeft" });
     expect(parent).toHaveFocus();
     expect(screen.queryByRole("menu", { name: "Append to" })).toBeNull();
@@ -195,7 +218,10 @@ describe("ContextMenu submenus", () => {
   it("shows why its items could not be loaded", async () => {
     const { parent } = renderSubmenu(() => Promise.reject("no connection"));
     fireEvent.click(parent);
-    expect(await screen.findByRole("menuitem", { name: "no connection" })).toBeDisabled();
+    expect(await screen.findByRole("menuitem", { name: "no connection" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 });
 

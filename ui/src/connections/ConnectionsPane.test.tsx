@@ -573,6 +573,9 @@ describe("ConnectionsPane", () => {
     );
     await tableMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Append DDL to SQL file" }));
-    expect(await screen.findByRole("menuitem", { name: "No SQL files yet" })).toBeDisabled();
+    expect(await screen.findByRole("menuitem", { name: "No SQL files yet" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 });

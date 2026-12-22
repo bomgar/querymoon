@@ -100,7 +100,7 @@ function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
       />
     ) : (
       <Menu.Item
-        asChild
+        className={item.danger ? "context-menu-item danger" : "context-menu-item"}
         key={item.label}
         disabled={item.disabled}
         textValue={item.label}
@@ -111,18 +111,12 @@ function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
           item.onSelect?.();
         }}
       >
-        <button
-          type="button"
-          disabled={item.disabled}
-          className={item.danger ? "context-menu-item danger" : "context-menu-item"}
-        >
-          {item.label}
-          {item.shortcut && (
-            <span className="context-menu-shortcut" aria-hidden="true">
-              {item.shortcut}
-            </span>
-          )}
-        </button>
+        {item.label}
+        {item.shortcut && (
+          <span className="context-menu-shortcut" aria-hidden="true">
+            {item.shortcut}
+          </span>
+        )}
       </Menu.Item>
     ),
   );
