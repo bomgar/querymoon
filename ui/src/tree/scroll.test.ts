@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scrollParent, subtreeScroll } from "./scroll";
+import { subtreeScroll } from "./scroll";
 
 describe("subtreeScroll", () => {
   const view = { top: 100, bottom: 300 };
@@ -18,26 +18,5 @@ describe("subtreeScroll", () => {
 
   it("scrolls up to the node when it is above the view", () => {
     expect(subtreeScroll(view, { top: 80, bottom: 200 })).toBe(-20);
-  });
-});
-
-describe("scrollParent", () => {
-  it("finds the nearest scrolling ancestor", () => {
-    const outer = document.createElement("div");
-    outer.style.overflowY = "auto";
-    const middle = document.createElement("div");
-    const inner = document.createElement("div");
-    outer.append(middle);
-    middle.append(inner);
-    document.body.append(outer);
-    expect(scrollParent(inner)).toBe(outer);
-    outer.remove();
-  });
-
-  it("is null without one", () => {
-    const lone = document.createElement("div");
-    document.body.append(lone);
-    expect(scrollParent(lone)).toBeNull();
-    lone.remove();
   });
 });

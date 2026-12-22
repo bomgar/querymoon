@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
 import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu";
+import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
 import {
   type Cursor,
   cellClass,
@@ -8,13 +9,10 @@ import {
   display,
   keyAction,
   moveColumn,
-  ROW_HEIGHT,
   resizedWidth,
   rowNumberWidth,
-  scrollToRow,
   scrollToSpan,
   shouldFetchMore,
-  visibleRange,
 } from "./grid";
 import { editedRows, type SortOrder } from "./model";
 import {
@@ -90,11 +88,8 @@ type InlineEdit = {
 /** Key of the row-number column in the resized widths. */
 const NUMBER_COLUMN = -1;
 
-/** Height used before the container has been measured (and in jsdom). */
-const FALLBACK_HEIGHT = 400;
-
 /**
- * A virtualized table: only the rows in view are in the DOM. Column widths fit
+ * A virtualized table: rows near the viewport and an active editor stay mounted. Column widths fit
  * the content and can be dragged, columns can be reordered by dragging their
  * header; give the grid a new `key` for a new result.
  */
@@ -117,8 +112,6 @@ export function ResultGrid({
   editing,
 }: ResultGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [height, setHeight] = useState(FALLBACK_HEIGHT);
   // Widths the user dragged, by column index (in `columns`).
   const [resized, setResized] = useState<Record<number, number>>({});
   // Display order: position → index in `columns`.
@@ -150,29 +143,17 @@ export function ResultGrid({
   const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
   const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
-  useEffect(() => {
-    const element = scroller.current;
-    if (!element) {
-      return;
-    }
-    const measure = () => setHeight(element.clientHeight || FALLBACK_HEIGHT);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  const virtual = useVirtualRows(scroller, rows.length, inline?.row, ROW_HEIGHT);
+  const items = virtual.getVirtualItems();
+  // Prefetch from the viewport, ignoring any off-screen editor.
+  const end = virtual.range ? virtual.range.endIndex + 1 + virtual.options.overscan : 0;
 
   // A new sort brings a new first page: back to the top.
   const sortKey = sort ? `${sort.column}:${sort.descending}` : "";
   useEffect(() => {
     void sortKey; // Runs when the sort changes.
-    if (scroller.current) {
-      scroller.current.scrollTop = 0;
-    }
-    setScrollTop(0);
-  }, [sortKey]);
-
-  const { start, end } = visibleRange(scrollTop, height, rows.length);
+    virtual.scrollToOffset(0);
+  }, [sortKey, virtual]);
 
   useEffect(() => {
     if (more && !loadingMore && shouldFetchMore(end, rows.length)) {
@@ -186,11 +167,7 @@ export function ResultGrid({
     if (!element) {
       return;
     }
-    const top = scrollToRow(cursor.row, element.scrollTop, element.clientHeight || height);
-    if (top !== element.scrollTop) {
-      element.scrollTop = top;
-      setScrollTop(top);
-    }
+    virtual.scrollToIndex(cursor.row);
     const left =
       numberWidth + shown.slice(0, cursor.col).reduce((sum, i) => sum + (widths[i] ?? 0), 0);
     const width = widths[shown[cursor.col] ?? 0] ?? 0;
@@ -303,7 +280,7 @@ export function ResultGrid({
       return;
     }
     const cursor = selected === null ? null : { row: selected, col: cursorCol };
-    const pageRows = Math.floor(height / ROW_HEIGHT);
+    const pageRows = Math.floor(e.currentTarget.clientHeight / ROW_HEIGHT);
     const action = keyAction(e, cursor, rows.length, shown.length, pageRows, pendingG.current);
     pendingG.current = action.type === "pending";
     switch (action.type) {
@@ -391,7 +368,6 @@ export function ResultGrid({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so it can take those keys.
       tabIndex={0}
       onKeyDown={onKeyDown}
-      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
     >
       <table className="grid-table" aria-rowcount={rows.length + 1} style={{ width: totalWidth }}>
         <thead className="grid-header">
@@ -457,9 +433,10 @@ export function ResultGrid({
             })}
           </tr>
         </thead>
-        <tbody className="grid-body" style={{ height: rows.length * ROW_HEIGHT }}>
-          {rows.slice(start, end).map((row, offset) => {
-            const rowIndex = start + offset;
+        <tbody className="grid-body" style={{ height: virtual.getTotalSize() }}>
+          {items.map(({ index: rowIndex, start }) => {
+            const row = rows[rowIndex];
+            if (!row) return null;
             const classes = ["grid-row"];
             if (rowIndex % 2 === 1) {
               classes.push("grid-row--alt");
@@ -477,7 +454,7 @@ export function ResultGrid({
                 className={classes.join(" ")}
                 aria-rowindex={rowIndex + 2}
                 aria-selected={rowSelected || rowIndex === selected}
-                style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                style={{ top: start - ROW_HEIGHT, gridTemplateColumns: template }}
                 onClick={(e) => {
                   const target = e.target as HTMLElement;
                   const col = target.closest("td")?.dataset.col;

@@ -171,6 +171,8 @@ connection dialog uses the stored password only while host, port, database and
 user still match the saved connection (MySQL: host, port and user); after changing
 one of them, type the password to test.
 
+Hover over a truncated error in the connection tree to read the full message.
+
 The tree shows each connection's SQL files and, once connected, its schemas
 (MySQL: its databases, all those the user may access), and per schema groups of
 tables, views, functions, procedures and sequences (those the engine has: no

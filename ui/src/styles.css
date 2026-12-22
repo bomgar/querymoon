@@ -305,8 +305,15 @@ body,
 
 /* ---- Connection tree ---- */
 
+.pane-body:has(> .tree) {
+  display: flex;
+  flex-direction: column;
+}
+
 .tree {
-  padding: 2px 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   outline: none;
   /* WebKitGTK (the Linux webview) still needs the prefixed property. */
   -webkit-user-select: none;
@@ -315,9 +322,7 @@ body,
 
 /* Stays at the top while the tree scrolls below it. */
 .tree-search {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -363,6 +368,8 @@ body,
 }
 
 .tree-row {
+  position: absolute;
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -389,9 +396,6 @@ body,
 
 .tree-error {
   color: var(--color-error);
-  white-space: normal;
-  height: auto;
-  min-height: 22px;
 }
 
 .tree-chevron {
@@ -850,7 +854,8 @@ button.danger {
   z-index: 1;
   font-family: system-ui, sans-serif;
   background: var(--color-bg);
-  border-bottom: 1px solid var(--color-border);
+  /* Keep the sticky header exactly one row tall. */
+  box-shadow: inset 0 -1px var(--color-border);
 }
 
 .grid-header th {

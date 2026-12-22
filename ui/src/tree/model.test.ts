@@ -15,6 +15,7 @@ import {
   constraintDetail,
   ddlTargetOf,
   detailOf,
+  displayRows,
   flatten,
   indexDetail,
   isWithin,
@@ -495,4 +496,16 @@ describe("ddlTargetOf", () => {
       ddlTargetOf(row({ ...index, constraint: false }), folder("indexes"), "sqlite"),
     ).not.toBeNull();
   });
+});
+
+it("inserts stable status rows without counting them as siblings", () => {
+  const children = new Map<string, ChildState>();
+  const rows = flatten([summary("a"), summary("b")], new Set(["c:a"]), children);
+  const loading = displayRows(rows, children);
+  expect(loading.entries[1]).toEqual({ key: "status:c:a", level: 2, row: null });
+  children.set("c:a", { status: "error", message: "offline" });
+  const failed = displayRows(rows, children);
+  expect(failed.entries[1]).toMatchObject({ key: "status:c:a", error: "offline" });
+  expect(failed.indices.get("c:b")).toBe(2);
+  expect(failed.entries[2]).toMatchObject({ position: 2, size: 2 });
 });

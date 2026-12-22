@@ -173,3 +173,8 @@ version-check tag="":
         exit 1
     fi
     echo "version $cargo"
+
+# Generate SQLite schemas for large tree benchmarks
+large-db:
+    python3 testdata/large/generate.py 5000
+    python3 testdata/large/generate.py 50000

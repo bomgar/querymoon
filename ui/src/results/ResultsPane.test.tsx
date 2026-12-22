@@ -112,10 +112,49 @@ describe("ResultsPane", () => {
     expect(rendered).toBeLessThan(100);
     // The scroll container wraps the table.
     const grid = screen.getByRole("table").parentElement as HTMLElement;
+    Object.defineProperty(grid, "scrollHeight", { value: 10001 * 22 });
+    fireEvent.keyDown(grid, { key: "G" });
+    expect(grid.scrollTop).toBe(10001 * 22 - 400);
+    fireEvent.scroll(grid);
+    expect(screen.getByText("10000", { selector: ".grid-number" }).closest("tr")).toHaveAttribute(
+      "aria-rowindex",
+      "10001",
+    );
     grid.scrollTop = 5000 * 22;
     fireEvent.scroll(grid);
     expect(screen.getByText("5001", { selector: ".grid-number" })).toBeInTheDocument();
     expect(screen.queryByText("1", { selector: ".grid-number" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the scroll offset when appending a page and resets it after a sort", async () => {
+    const { fake } = await setup();
+    fake.queuePages({ rows: numberRows(201, 400), more: false });
+    fake.push(startRun(["select n from t"]), rows(0, numberRows(1, 200), true), {
+      type: "runFinished",
+      runId: 1,
+      status: "completed",
+    });
+    const grid = screen.getByRole("table").parentElement as HTMLElement;
+    expect(fake.fetches).toHaveLength(0);
+    grid.scrollTop = 160 * 22;
+    fireEvent.scroll(grid);
+    await screen.findByText("400 rows · 7 ms");
+    expect(grid.scrollTop).toBe(160 * 22);
+    expect(screen.getByText("161", { selector: ".grid-number" })).toBeInTheDocument();
+    fake.queueSorts({
+      outcome: {
+        type: "rows",
+        columns: [NUMBER_COLUMN, TEXT_COLUMN],
+        page: { rows: numberRows(1, 400), more: false },
+      },
+      resultId: null,
+      elapsedMs: 3,
+    });
+    await userEvent.click(screen.getByRole("columnheader", { name: "n" }));
+    await screen.findByText("400 rows · 3 ms");
+    expect(grid.scrollTop).toBe(0);
+    fireEvent.scroll(grid);
+    expect(screen.getByText("1", { selector: ".grid-number" })).toBeInTheDocument();
   });
 
   it("loads more rows near the end", async () => {
@@ -749,6 +788,33 @@ describe("ResultsPane", () => {
     }
 
     const texts = () => screen.getAllByRole("cell").map((c) => c.textContent);
+
+    it("keeps an inline draft when scrolling away and back", async () => {
+      const { fake } = await setup();
+      fake.setEditability({ type: "editable", table: "public.t", locked: [KEY, null] });
+      fake.push(
+        startRun(["select n, name from t"]),
+        rows(
+          0,
+          numberRows(1, 1000).map(([n]) => [n ?? "", "name"]),
+        ),
+        { type: "runFinished", runId: 1, status: "completed" },
+      );
+      await screen.findByText("Editable");
+      const grid = screen.getByRole("table").parentElement as HTMLElement;
+      fireEvent.doubleClick(screen.getAllByText("name", { selector: "td" })[0] as HTMLElement);
+      const input = screen.getByRole("textbox", { name: "New value of name" });
+      fireEvent.change(input, { target: { value: "draft" } });
+      grid.scrollTop = 11000;
+      fireEvent.scroll(grid);
+      expect(screen.queryByText("2", { selector: ".grid-number" })).toBeNull();
+      expect(input).toHaveFocus();
+      grid.scrollTop = 0;
+      fireEvent.scroll(grid);
+      expect(input).toHaveValue("draft");
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(screen.getByText("draft")).toHaveClass("cell--edited");
+    });
 
     it("edits a cell inline, saves through the editor and runs the statement again", async () => {
       const { fake, grid } = await editable();

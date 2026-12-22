@@ -142,6 +142,32 @@ describe("ConnectionTree", () => {
     render(<Harness backend={fake.backend} actions={actions()} />);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("connection refused");
+    expect(screen.getByTitle("connection refused")).toBeInTheDocument();
+  });
+
+  it("jumps to unmounted rows and retains the active descendant on manual scroll", async () => {
+    const fake = fakeTreeBackend(Array.from({ length: 1000 }, (_, i) => summary(`db${i}`)));
+    render(<Harness backend={fake.backend} actions={actions()} />);
+    const tree = await screen.findByRole("tree");
+    Object.defineProperty(tree, "scrollHeight", { value: 22000 });
+    expect(screen.getAllByRole("treeitem").length).toBeLessThan(50);
+    expect(screen.queryByText("db999")).toBeNull();
+    // Focus belongs to the tree even when a clicked row leaves the window.
+    screen.getByRole("treeitem", { name: /db0/ }).focus();
+    fireEvent.click(screen.getByText("db0"));
+    fireEvent.keyDown(tree, { key: "End" });
+    expect(tree.scrollTop).toBe(21600);
+    fireEvent.scroll(tree);
+    const last = screen.getByRole("treeitem", { name: /db999/ });
+    expect(tree).toHaveFocus();
+    expect(last).toHaveAttribute("aria-setsize", "1000");
+    expect(last).toHaveAttribute("aria-posinset", "1000");
+    tree.scrollTop = 5000;
+    fireEvent.scroll(tree);
+    expect(document.getElementById(tree.getAttribute("aria-activedescendant") ?? "")).toBe(last);
+    expect(screen.queryByText("db998")).toBeNull();
+    fireEvent.keyDown(tree, { key: "Home" });
+    expect(tree.scrollTop).toBe(0);
   });
 
   it("navigates with the keyboard", async () => {
@@ -252,12 +278,12 @@ describe("ConnectionTree", () => {
     );
     render(<Harness backend={fake.backend} actions={actions()} />);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /a/ }));
-    await waitFor(() => expect(items()).toHaveLength(3));
-    const [, folder, message] = screen.getAllByRole("treeitem") as [
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-    ];
+    const message = await screen.findByRole("alert");
+    expect(message).toHaveTextContent("cannot connect");
+    const folder = screen.getByRole("treeitem", { name: /SQL files/ });
+    expect(folder).toHaveAttribute("aria-setsize", "1");
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "End" });
+    expect(folder).toHaveAttribute("aria-selected", "true");
     expect(message).toHaveClass("tree-error");
     fireEvent.contextMenu(message);
     expect(screen.queryByRole("menu")).toBeNull();
@@ -267,7 +293,7 @@ describe("ConnectionTree", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Refresh connection" }));
     // The tree reloads once the catalog refresh is done.
     await waitFor(() => expect(fake.calls.filter((c) => c.kind === "connection")).toHaveLength(2));
-    await waitFor(() => expect(items()).toHaveLength(3));
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot connect");
     expect(fake.refreshed).toEqual(["a"]);
     fireEvent.keyDown(screen.getByRole("tree"), { key: "F10" });
     expect(screen.queryByRole("menu")).toBeNull();
@@ -804,49 +830,17 @@ describe("ConnectionTree", () => {
 });
 
 describe("ConnectionTree scrolling on expand", () => {
-  const ROW = 20;
+  const ROW = 22;
   const connected = { status: { state: "connected" } } as const;
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  /**
-   * Renders into a scroll container showing `view` px with a fake layout:
-   * the search box (if any) and every row (also "Loading…") are 20px high,
-   * the search box stays on top.
-   */
-  function renderScrolled(ui: React.ReactElement, view: number): HTMLElement {
-    let container: HTMLElement | null = null;
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
-      this: Element,
-    ) {
-      const all = [...document.querySelectorAll(".tree-row")];
-      const offset = document.querySelector(".tree-search") ? ROW : 0;
-      const scroll = container?.scrollTop ?? 0;
-      const span = (from: Element, to: Element) => ({
-        top: offset + all.indexOf(from) * ROW - scroll,
-        bottom: offset + (all.indexOf(to) + 1) * ROW - scroll,
-      });
-      let s = { top: 0, bottom: 0 };
-      if (this === container) {
-        s = { top: 0, bottom: view };
-      } else if (this.classList.contains("tree-search")) {
-        s = { top: 0, bottom: ROW };
-      } else if (this.classList.contains("tree-row")) {
-        s = span(this, this);
-      } else if (this.getAttribute("role") === "none") {
-        const rows = [...this.querySelectorAll(".tree-row")];
-        const [first, last] = [rows[0], rows.at(-1)];
-        if (first && last) {
-          s = span(first, last);
-        }
-      }
-      return { ...s, left: 0, right: 0, width: 0, height: s.bottom - s.top } as DOMRect;
-    });
-    const { container: root } = render(<div style={{ overflowY: "auto" }}>{ui}</div>);
-    container = root.firstElementChild as HTMLElement;
-    return container;
+  async function renderScrolled(ui: React.ReactElement, view: number) {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(view);
+    render(ui);
+    return screen.findByRole("tree");
   }
 
   it("shows the subtree below the search box, the node kept at the top", async () => {
@@ -858,7 +852,7 @@ describe("ConnectionTree scrolling on expand", () => {
         release = () => resolve(original(ref));
       });
     // Below the search box: first and second; third just out of view.
-    const scroller = renderScrolled(<SearchHarness backend={fake.backend} />, 3 * ROW);
+    const scroller = await renderScrolled(<SearchHarness backend={fake.backend} />, 2 * ROW);
     const row = await screen.findByRole("treeitem", { name: /third/ });
     const tree = screen.getByRole("tree");
     fireEvent.click(row);
@@ -879,7 +873,10 @@ describe("ConnectionTree scrolling on expand", () => {
 
   it("does not scroll when the subtree is in view", async () => {
     const fake = fakeTreeBackend([summary("first")]);
-    const scroller = renderScrolled(<Harness backend={fake.backend} actions={actions()} />, 200);
+    const scroller = await renderScrolled(
+      <Harness backend={fake.backend} actions={actions()} />,
+      200,
+    );
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /first/ }));
     await waitFor(() => expect(items()).toContain("SQL files1"));
     expect(scroller.scrollTop).toBe(0);
@@ -894,7 +891,7 @@ describe("ConnectionTree scrolling on expand", () => {
       undefined,
       remembered,
     );
-    const scroller = renderScrolled(
+    const scroller = await renderScrolled(
       <Harness backend={fake.backend} actions={actions()} />,
       5 * ROW,
     );

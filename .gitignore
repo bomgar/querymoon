@@ -9,3 +9,4 @@ node_modules/
 /testdata/demo/.demo.sqlite.*
 # TypeScript bindings generated from the Rust types (`just bindings`)
 /ui/src/generated
+/testdata/large/*.sqlite*
