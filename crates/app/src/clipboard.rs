@@ -70,7 +70,7 @@ fn nothing_if_unavailable(text: Result<String, arboard::Error>) -> Result<String
 /// clipboard.
 #[derive(Default)]
 pub struct FileClipboard {
-    /// Kept open: on Linux the app serves what it put on the clipboard.
+    /// Reads the clipboard (and writes it on macOS); kept open.
     clipboard: Mutex<Option<arboard::Clipboard>>,
     put: Mutex<Option<Put>>,
 }
@@ -80,7 +80,7 @@ pub struct FileClipboard {
 struct Put {
     /// As the tree named it (a symlink stays one).
     path: PathBuf,
-    /// As the clipboard holds it: arboard resolves symlinks.
+    /// As the clipboard holds it (arboard resolves symlinks on macOS).
     held: PathBuf,
     cut: bool,
 }
@@ -115,17 +115,30 @@ impl FileClipboard {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Puts `path` on the clipboard as a file; `cut`: pasting it moves it.
+    /// Puts `path` on the clipboard as a file; `cut`: pasting it in the tree
+    /// moves it. File managers are always offered a copy (see [`FileOffer`]).
+    ///
+    /// Blocking: on Linux it waits for the main thread, so run it off that one.
     ///
     /// # Errors
     ///
     /// The clipboard cannot be written.
-    pub fn put(&self, path: &Path, cut: bool) -> Result<(), String> {
-        self.with(|c| c.set().file_list(&[path]))
-            .map_err(|e| e.to_string())?;
+    pub fn put(&self, app: &tauri::AppHandle, path: &Path, cut: bool) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        let held = {
+            gtk_clipboard::put(app, FileOffer::new(&[path]))?;
+            path.to_owned()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let held = {
+            let _ = app;
+            self.with(|c| c.set().file_list(&[path]))
+                .map_err(|e| e.to_string())?;
+            path.canonicalize().unwrap_or_else(|_| path.to_owned())
+        };
         *self.last_put() = Some(Put {
             path: path.to_owned(),
-            held: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
+            held,
             cut,
         });
         Ok(())
@@ -148,7 +161,7 @@ impl FileClipboard {
     /// clipboard is cleared if it still names where the file was.
     ///
     /// Blocking, like [`files`](Self::files).
-    pub fn moved(&self, from: &Path) {
+    pub fn moved(&self, app: &tauri::AppHandle, from: &Path) {
         let mut put = self.last_put();
         let Some(cut) = put.as_ref().filter(|p| p.cut && p.path == from).cloned() else {
             return;
@@ -156,11 +169,124 @@ impl FileClipboard {
         *put = None;
         drop(put);
         let held = no_files_if_unavailable(self.with(|c| c.get().file_list()));
-        if held.is_ok_and(|held| held.contains(&cut.held))
-            && let Err(err) = self.with(arboard::Clipboard::clear)
-        {
+        if !held.is_ok_and(|held| held.contains(&cut.held)) {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        let cleared = gtk_clipboard::clear(app);
+        #[cfg(not(target_os = "linux"))]
+        let cleared = {
+            let _ = app;
+            self.with(arboard::Clipboard::clear)
+                .map_err(|e| e.to_string())
+        };
+        if let Err(err) = cleared {
             tracing::warn!("cannot clear the clipboard after a move: {err}");
         }
+    }
+}
+
+/// Files as the clipboard offers them to other apps: GNOME's copied-files
+/// list (what Thunar, Nautilus, Caja, Nemo and `PCManFM` paste), a URI list
+/// (Dolphin and most others) and the paths as text (text fields). Always a
+/// copy: a file manager moving a cut file out of the working directory would
+/// leave its buffer behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileOffer {
+    /// `x-special/gnome-copied-files`.
+    pub gnome: String,
+    /// `text/uri-list`.
+    pub uri_list: String,
+    /// Plain text.
+    pub text: String,
+}
+
+impl FileOffer {
+    #[must_use]
+    pub fn new(paths: &[&Path]) -> Self {
+        let uris: Vec<String> = paths.iter().map(|p| file_uri(p)).collect();
+        Self {
+            gnome: format!("copy\n{}", uris.join("\n")),
+            uri_list: uris.iter().map(|u| u.clone() + "\r\n").collect(),
+            text: paths
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+}
+
+/// A `file://` URI for an absolute path: every byte but unreserved characters
+/// and `/` percent-encoded.
+fn file_uri(path: &Path) -> String {
+    use std::fmt::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            // Writing to a String cannot fail.
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    uri
+}
+
+/// Writing files to the clipboard with GTK, as Linux file managers do (arboard
+/// offers only a URI list, which Thunar does not paste). GTK serves the
+/// clipboard from the main thread, on X11 and Wayland alike.
+#[cfg(target_os = "linux")]
+mod gtk_clipboard {
+    use super::FileOffer;
+    use gtk::{Clipboard, TargetEntry, TargetFlags, gdk};
+
+    /// Runs `f` on the main thread (where GTK lives) and waits for it.
+    fn on_main<T: Send + 'static>(
+        app: &tauri::AppHandle,
+        f: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|e| e.to_string())?;
+        rx.recv().map_err(|e| e.to_string())?
+    }
+
+    pub fn put(app: &tauri::AppHandle, offer: FileOffer) -> Result<(), String> {
+        on_main(app, move || {
+            let clipboard = Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+            let flags = TargetFlags::empty();
+            let targets = [
+                TargetEntry::new("x-special/gnome-copied-files", flags, 0),
+                TargetEntry::new("text/uri-list", flags, 1),
+                TargetEntry::new("UTF8_STRING", flags, 2),
+                TargetEntry::new("text/plain;charset=utf-8", flags, 2),
+                TargetEntry::new("text/plain", flags, 2),
+                TargetEntry::new("STRING", flags, 2),
+            ];
+            let set = clipboard.set_with_data(&targets, move |_, data, info| match info {
+                0 => data.set(&data.target(), 8, offer.gnome.as_bytes()),
+                1 => data.set(&data.target(), 8, offer.uri_list.as_bytes()),
+                _ => {
+                    data.set_text(&offer.text);
+                }
+            });
+            if set {
+                Ok(())
+            } else {
+                Err("cannot put the file on the clipboard".to_owned())
+            }
+        })
+    }
+
+    pub fn clear(app: &tauri::AppHandle) -> Result<(), String> {
+        on_main(app, || {
+            Clipboard::get(&gdk::SELECTION_CLIPBOARD).clear();
+            Ok(())
+        })
     }
 }
 
@@ -268,6 +394,21 @@ mod tests {
                 cut: None,
             }
         );
+    }
+
+    #[test]
+    fn files_are_offered_as_a_gnome_copy_a_uri_list_and_text() {
+        let offer = FileOffer::new(&[Path::new("/w/a b.sql"), Path::new("/w/ä%#?.sql")]);
+        assert_eq!(
+            offer.gnome,
+            "copy\nfile:///w/a%20b.sql\nfile:///w/%C3%A4%25%23%3F.sql"
+        );
+        assert_eq!(
+            offer.uri_list,
+            "file:///w/a%20b.sql\r\nfile:///w/%C3%A4%25%23%3F.sql\r\n"
+        );
+        assert_eq!(offer.text, "/w/a b.sql\n/w/ä%#?.sql");
+        assert_eq!(file_uri(Path::new("/x/A-z_0.~sql")), "file:///x/A-z_0.~sql");
     }
 
     #[test]

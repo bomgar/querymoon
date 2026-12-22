@@ -427,6 +427,7 @@ async fn clipboard_call<T: Send + 'static>(
 /// Missing connection or file, or the clipboard cannot be written.
 #[tauri::command]
 pub async fn sql_file_copy(
+    app: tauri::AppHandle,
     connections: tauri::State<'_, Arc<Connections>>,
     clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
     id: String,
@@ -434,7 +435,7 @@ pub async fn sql_file_copy(
     cut: bool,
 ) -> Result<(), String> {
     let path = crate::sql_files::existing(&connections.sql_dir(&id)?, &name)?;
-    clipboard_call(&clipboard, move |c| c.put(&path, cut)).await
+    clipboard_call(&clipboard, move |c| c.put(&app, &path, cut)).await
 }
 
 /// What pasting the clipboard's files into a connection does.
@@ -470,6 +471,7 @@ pub async fn sql_files_paste_plan(
 /// cannot be read, or I/O errors.
 #[tauri::command]
 pub async fn sql_file_paste(
+    app: tauri::AppHandle,
     connections: tauri::State<'_, Arc<Connections>>,
     editor: tauri::State<'_, Arc<Editor>>,
     clipboard: tauri::State<'_, Arc<crate::clipboard::FileClipboard>>,
@@ -483,7 +485,7 @@ pub async fn sql_file_paste(
         let cut = c.files()?.cut.as_ref() == Some(&source);
         let paths = crate::sql_files::paste(&source, &dir, &new_name, cut)?;
         if cut {
-            c.moved(&source);
+            c.moved(&app, &source);
         }
         Ok((cut, paths))
     })

@@ -221,7 +221,7 @@ in its context menus:
 
 | Key | On | Does |
 |---|---|---|
-| Ctrl/Cmd+C | SQL file | copies the file to the system clipboard (paste it in a file manager too) |
+| Ctrl/Cmd+C | SQL file | copies the file to the system clipboard (paste it in a file manager such as Thunar, Nautilus, Dolphin or Finder too) |
 | Ctrl/Cmd+X | SQL file | cuts the file: pasting it moves it |
 | Ctrl/Cmd+V | connection, its SQL files | pastes the `.sql` files on the clipboard into the connection, from the tree or a file manager |
 | F2 | SQL file | renames it |

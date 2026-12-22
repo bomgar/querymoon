@@ -16,10 +16,22 @@ tree of files (#198).
   cuts, V pastes; F2 renames; Delete (also Cmd+Backspace on macOS) deletes. Rename
   and delete open the existing dialogs. The context menu shows each shortcut next
   to its entry. Editor and result grid shortcuts are unchanged.
-- **Files go on the system clipboard as files** (arboard's file list:
-  `text/uri-list` on Linux, file URLs on macOS), not on an app-internal clipboard,
-  so files can be pasted into and from a file manager. arboard was already a
-  dependency. Rejected: an internal clipboard (simpler, but no file manager).
+- **Files go on the system clipboard as files**, not on an app-internal
+  clipboard, so files can be pasted into and from a file manager. Rejected: an
+  internal clipboard (simpler, but no file manager).
+  - On Linux the app offers them through GTK (the `gtk` crate, already in the
+    build through Tauri; X11 and Wayland alike) in three formats: GNOME's
+    `x-special/gnome-copied-files` (what Thunar, Nautilus, Caja, Nemo and PCManFM
+    paste; Thunar pastes nothing else), `text/uri-list` (Dolphin and others) and
+    the paths as text. arboard offers only `text/uri-list`, which Thunar does not
+    paste. GTK serves the clipboard from the main thread, which owns it while the
+    app runs.
+  - On macOS arboard's file list (file URLs) is enough for Finder.
+  - Reading uses arboard's file list (`text/uri-list`), which file managers offer
+    too.
+  - File managers are always offered a **copy**, also for a file cut in the tree:
+    a file manager moving it out of the working directory would leave its open
+    buffer behind.
 - **Paste** on a connection, its SQL folder or a SQL file in it copies the
   clipboard's `.sql` files into that connection's `sql/`, also from another
   connection or from outside the working directory. Other files are skipped and
@@ -32,9 +44,9 @@ tree of files (#198).
 - **Cut** is remembered by the app, since the clipboard has no portable "cut". The
   file counts as cut while the clipboard still holds it (copying anything else ends
   it). The backend decides whether a paste moves, when it pastes, not from what
-  the frontend sends. arboard puts a symlink on the clipboard resolved, so the
-  app maps the resolved path back to the file it put there (a symlinked file
-  keeps its name and stays cut). Pasting a cut file moves it (rename, or copy and delete across file
+  the frontend sends. On macOS arboard puts a symlink on the clipboard resolved,
+  so the app maps the resolved path back to the file it put there (a symlinked
+  file keeps its name and stays cut). Pasting a cut file moves it (rename, or copy and delete across file
   systems). Its buffer follows like a rename (0034), and its connection changes
   with its directory. Pasting it into its own connection does nothing. After the
   move the clipboard is cleared if it still names the old place.
@@ -49,6 +61,8 @@ tree of files (#198).
 - Moving files between connections is possible (0034 left it out of scope). Files
   outside the working directory that should belong to a connection are still #14.
 - On Linux the app serves what it put on the clipboard, so a copied file is
-  available while the app runs (or longer, with a clipboard manager).
+  available while the app runs (or longer, with a clipboard manager). Wayland
+  lets only a focused window set the clipboard, which the tree's window is when
+  a shortcut or menu entry is used.
 - A file manager that marks a cut with its own format (`x-special/gnome-copied-files`)
   is not read: files cut there are copied, not moved.
