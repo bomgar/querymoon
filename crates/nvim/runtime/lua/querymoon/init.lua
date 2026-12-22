@@ -30,6 +30,8 @@ local state = {
   attached = false,
   -- The open preview of edited result cells: { id, win, buf }.
   preview = nil,
+  -- The open window of SQL to read (M.show_sql): { win, buf }.
+  shown = nil,
 }
 
 -- What each mapping action does: mode and <Plug> mapping.
@@ -341,11 +343,10 @@ function M._preview_size(lines, columns, rows)
   return width, height
 end
 
---- Shows statements that save edited result cells, read-only, in a floating
---- window with keys to apply (default <CR>) or abort (q, <Esc>). Called by the
---- app; a preview still open is replaced (the app dropped its edits).
-function M.preview_edits(id, title, lines)
-  close_preview()
+--- Opens a read-only SQL buffer with `lines` in a floating window that has
+--- focus, sized by `_preview_size`, with `title` and `footer` on its border.
+--- Returns the buffer and the window.
+local function open_float(lines, title, footer)
   local buf = vim.api.nvim_create_buf(false, true)
   -- A blank line above and below the statements, so they do not touch the border.
   lines = vim.list_extend({ "" }, lines)
@@ -357,19 +358,6 @@ function M.preview_edits(id, title, lines)
   bo.swapfile = false
   bo.modifiable = false
   bo.filetype = "sql"
-  local keys = state.keymaps or {}
-  local apply, abort = keys.apply_edits, keys.abort_edits
-  local hints = {}
-  if apply then
-    vim.keymap.set("n", apply, M.apply_edits, { buffer = buf, nowait = true, desc = "Apply the changes" })
-    table.insert(hints, apply .. " apply")
-  end
-  for _, key in ipairs({ abort, "<Esc>" }) do
-    if key then
-      vim.keymap.set("n", key, M.abort_edits, { buffer = buf, nowait = true, desc = "Abort the changes" })
-    end
-  end
-  table.insert(hints, (abort and (abort .. " / ") or "") .. "<Esc> abort")
   local width, height = M._preview_size(lines, vim.o.columns, vim.o.lines)
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
@@ -379,9 +367,9 @@ function M.preview_edits(id, title, lines)
     col = math.max(0, math.floor((vim.o.columns - width) / 2)),
     style = "minimal",
     border = "rounded",
-    title = " Save " .. title .. "? ",
+    title = " " .. title .. " ",
     title_pos = "center",
-    footer = " " .. table.concat(hints, "  ·  ") .. " ",
+    footer = " " .. footer .. " ",
     footer_pos = "center",
   })
   -- Long statements wrap, in this window only; an empty fold column keeps
@@ -394,6 +382,30 @@ function M.preview_edits(id, title, lines)
   set("foldcolumn", "1")
   set("foldenable", false)
   set("winhighlight", "FoldColumn:NormalFloat")
+  return buf, win
+end
+
+--- Shows statements that save edited result cells, read-only, in a floating
+--- window with keys to apply (default <CR>) or abort (q, <Esc>). Called by the
+--- app; a preview still open is replaced (the app dropped its edits).
+function M.preview_edits(id, title, lines)
+  close_preview()
+  local keys = state.keymaps or {}
+  local apply, abort = keys.apply_edits, keys.abort_edits
+  local hints = {}
+  if apply then
+    table.insert(hints, apply .. " apply")
+  end
+  table.insert(hints, (abort and (abort .. " / ") or "") .. "<Esc> abort")
+  local buf, win = open_float(lines, "Save " .. title .. "?", table.concat(hints, "  ·  "))
+  if apply then
+    vim.keymap.set("n", apply, M.apply_edits, { buffer = buf, nowait = true, desc = "Apply the changes" })
+  end
+  for _, key in ipairs({ abort, "<Esc>" }) do
+    if key then
+      vim.keymap.set("n", key, M.abort_edits, { buffer = buf, nowait = true, desc = "Abort the changes" })
+    end
+  end
   state.preview = { id = id, win = win, buf = buf }
   -- Closed some other way (:q, <C-w>c): the changes are not applied.
   vim.api.nvim_create_autocmd("WinClosed", {
@@ -404,6 +416,35 @@ function M.preview_edits(id, title, lines)
       if preview and preview.win == win then
         state.preview = nil
         answer_edits("querymoon.abortEdits", preview)
+      end
+    end,
+  })
+end
+
+-- SQL to read (decision record 0039, the DDL of a tree object): shown like the
+-- edit preview, but nothing waits for an answer; `q` or <Esc> closes it.
+
+--- Shows `lines` of SQL, read-only, in a floating window titled `title`. One
+--- at a time: a window still open is replaced.
+function M.show_sql(title, lines)
+  local shown = state.shown
+  if shown and vim.api.nvim_win_is_valid(shown.win) then
+    pcall(vim.api.nvim_win_close, shown.win, true)
+  end
+  local buf, win = open_float(lines, title, "q / <Esc> close")
+  local function close()
+    pcall(vim.api.nvim_win_close, win, true)
+  end
+  for _, key in ipairs({ "q", "<Esc>" }) do
+    vim.keymap.set("n", key, close, { buffer = buf, nowait = true, desc = "Close" })
+  end
+  state.shown = { win = win, buf = buf }
+  vim.api.nvim_create_autocmd("WinClosed", {
+    pattern = tostring(win),
+    once = true,
+    callback = function()
+      if state.shown and state.shown.win == win then
+        state.shown = nil
       end
     end,
   })
@@ -718,6 +759,27 @@ end
 function M.file_modified(path)
   local buf = file_buffer(path)
   return buf ~= nil and vim.bo[buf].modified
+end
+
+--- Appends `lines` to the loaded buffer of the file `path`, after a blank line
+--- (none in an empty buffer), as one change that can be undone. Returns
+--- false when the file has no loaded buffer: the app appends to the file.
+function M.append_to_file(path, lines)
+  local buf = file_buffer(path)
+  if not buf or not vim.api.nvim_buf_is_loaded(buf) then
+    return false
+  end
+  local count = vim.api.nvim_buf_line_count(buf)
+  local last = vim.api.nvim_buf_get_lines(buf, count - 1, count, false)[1]
+  local start = count
+  local added = vim.list_extend({}, lines)
+  if count == 1 and last == "" then
+    start = 0
+  elseif last ~= "" then
+    table.insert(added, 1, "")
+  end
+  vim.api.nvim_buf_set_lines(buf, start, count, false, added)
+  return true
 end
 
 --- Gives the buffer of a file renamed on disk from `old` to `new` the new name.

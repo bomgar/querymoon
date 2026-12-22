@@ -9,6 +9,7 @@ pub mod closing;
 pub mod commands;
 pub mod config;
 pub mod connections;
+pub mod ddl;
 pub mod editing;
 pub mod editor;
 pub mod execution;
@@ -277,6 +278,10 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::sql_file_duplicate,
         commands::sql_file_modified,
         commands::sql_file_delete,
+        commands::ddl_show,
+        commands::ddl_copy,
+        commands::ddl_new_file,
+        commands::ddl_append,
         commands::connections_list,
         commands::connection_children,
         commands::connection_connect,

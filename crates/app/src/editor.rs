@@ -152,8 +152,8 @@ pub fn colors_from_event(event: &PluginEvent) -> Option<crate::theme::NvimColors
     })
 }
 
-/// The lines of the edit preview: each statement's lines, a blank line between
-/// statements.
+/// The lines of the edit preview (and of SQL shown or appended to a buffer):
+/// each statement's lines, a blank line between statements.
 #[must_use]
 pub fn preview_lines(statements: &[String]) -> Vec<String> {
     let mut lines = Vec::new();
@@ -643,6 +643,38 @@ impl Editor {
             &preview_lines(&preview.statements),
         )
         .await
+    }
+
+    /// Shows SQL to read (statements, a blank line between them) in a
+    /// floating window in Neovim.
+    ///
+    /// # Errors
+    ///
+    /// [`NOT_RUNNING`] without a session, or the RPC error.
+    pub async fn show_sql(&self, title: &str, statements: &[String]) -> Result<(), String> {
+        let nvim = self.nvim().await?;
+        querymoon_nvim::session::show_sql(&nvim, title, &preview_lines(statements)).await
+    }
+
+    /// Appends statements to the loaded buffer of a file, as one change.
+    /// `false` when the file has no loaded buffer or Neovim is not running:
+    /// then the file is the place to append to.
+    ///
+    /// # Errors
+    ///
+    /// The RPC error (e.g. the buffer is not modifiable).
+    pub async fn append_to_file(
+        &self,
+        path: &std::path::Path,
+        statements: &[String],
+    ) -> Result<bool, String> {
+        match self.nvim().await {
+            Ok(nvim) => {
+                querymoon_nvim::session::append_to_file(&nvim, path, &preview_lines(statements))
+                    .await
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     /// Closes the preview of edited result cells in Neovim, if one is open.

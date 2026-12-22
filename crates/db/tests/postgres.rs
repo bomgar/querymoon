@@ -1823,6 +1823,7 @@ async fn run_script(session: &Session, sql: &str) {
 /// The DDL of every kind of object; running it in an empty schema gives
 /// objects with the same DDL.
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // One scenario over every kind of object.
 async fn shows_ddl_that_recreates_the_objects() {
     let (config, password) = require_postgres!();
     let target = ConnectTarget::Postgres { config, password };

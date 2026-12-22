@@ -1368,6 +1368,7 @@ async fn run_script(session: &Session, sql: &str) {
 
 /// The DDL `SHOW CREATE` prints; indexes and constraints as `ALTER TABLE`.
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // One scenario over every kind of object.
 async fn shows_ddl() {
     for server in servers() {
         let (session, db) = server.with_database("querymoon_ddl").await;
