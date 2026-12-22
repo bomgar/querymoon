@@ -2,7 +2,7 @@ import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from
 import type { ActiveBuffer } from "../backend";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
-import { isWithin, type Row } from "./model";
+import type { Row } from "./model";
 import { scrollParent, subtreeScroll } from "./scroll";
 import { matchedRows, typeAhead } from "./search";
 import { TreeSearchBox } from "./TreeSearchBox";
@@ -147,28 +147,49 @@ export function ConnectionTree({
     }
   }, [revealing, rows, revealDone]);
 
-  // Bring a node the user expanded into view with its children: while they
-  // load (the "Loading…" row) and once they are there.
+  // Bring a node the user expanded into view with its subtree: the "Loading…"
+  // row, its children, and what is restored below them later. Followed until
+  // the user scrolls, clicks or types in the tree's scroll area.
   const expanding = useRef<string | null>(null);
-  const { children } = tree;
+  const { loaded } = tree;
+  const empty = rows.length === 0;
+  useEffect(() => {
+    // The tree (and its scroll area) is shown once there are connections.
+    const shown = loaded && !empty;
+    const container = shown && treeRef.current ? scrollParent(treeRef.current) : null;
+    if (!container) {
+      return;
+    }
+    // Native listeners run before React's (on the root), so an expand by
+    // mouse or key starts following after they stopped the previous one.
+    const stop = () => {
+      expanding.current = null;
+    };
+    const events = ["wheel", "mousedown", "keydown", "touchstart"] as const;
+    for (const event of events) {
+      container.addEventListener(event, stop);
+    }
+    return () => {
+      for (const event of events) {
+        container.removeEventListener(event, stop);
+      }
+    };
+  }, [loaded, empty]);
   useEffect(() => {
     const key = expanding.current;
     if (key === null) {
       return;
     }
     const at = rows.findIndex((r) => r.key === key);
-    if (at < 0 || !rows[at]?.expanded) {
+    const expanded = rows[at];
+    if (!expanded?.expanded) {
       expanding.current = null;
       return;
     }
-    const status = children.get(key)?.status;
-    if (status === "loaded" || status === "error") {
-      expanding.current = null;
-    }
-    // The subtree's rows follow the node.
+    // The subtree's rows follow the node, one level deeper or more.
     let lastKey = key;
     for (const row of rows.slice(at + 1)) {
-      if (!isWithin(row.key, key)) {
+      if (row.level <= expanded.level) {
         break;
       }
       lastKey = row.key;
@@ -176,7 +197,7 @@ export function ConnectionTree({
     const node = document.getElementById(rowDomId(key));
     // The wrapper of the last row also holds its "Loading…" / error row.
     const end = document.getElementById(rowDomId(lastKey))?.parentElement;
-    const container = node && scrollParent(node);
+    const container = treeRef.current && scrollParent(treeRef.current);
     if (!node || !end || !container) {
       return;
     }
@@ -192,7 +213,7 @@ export function ConnectionTree({
     if (delta !== 0) {
       container.scrollTop += delta;
     }
-  }, [rows, children]);
+  }, [rows]);
 
   /** Expands a row and scrolls what it shows into view. */
   const expand = (row: Row) => {
