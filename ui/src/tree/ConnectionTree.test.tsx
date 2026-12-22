@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ActiveBuffer, NodeRef, TreeNode } from "../backend";
+import type { ActiveBuffer, GroupKind, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
 import { type ConnectionActions, ConnectionTree } from "./ConnectionTree";
 import { type TreeBackend, useConnectionTree } from "./useConnectionTree";
@@ -384,6 +384,102 @@ describe("ConnectionTree", () => {
     const foreign = screen.getByRole("treeitem", { name: /users_team_fkey/ });
     expect(foreign).toHaveTextContent("team_id → teams(id) · on delete cascade");
     expect(foreign.querySelector(".tree-icon--link")).not.toBeNull();
+  });
+
+  it("shows a table's triggers in a folder", async () => {
+    const fake = fakeTreeBackend([summary("local")]);
+    render(<Harness backend={fake.backend} actions={actions()} />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /Tables/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^users/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Triggers/ }));
+    const trigger = await screen.findByRole("treeitem", { name: /users_stamp/ });
+    expect(trigger).toHaveTextContent("before insert or update");
+    expect(trigger.querySelector(".tree-icon--trigger")).not.toBeNull();
+    // A leaf: activating it does nothing (yet).
+    const calls = fake.calls.length;
+    fireEvent.doubleClick(trigger);
+    expect(trigger).not.toHaveAttribute("aria-expanded");
+    expect(fake.calls).toHaveLength(calls);
+  });
+
+  it("groups functions, procedures and sequences; materialized views have their own icon", async () => {
+    const schemaChildren = (ref: NodeRef): TreeNode[] => {
+      const connectionId = ref.connectionId;
+      const group = (group: GroupKind): TreeNode => ({
+        kind: "group",
+        connectionId,
+        schema: "main",
+        group,
+        count: 1,
+      });
+      if (ref.kind === "schema") {
+        return [group("view"), group("function"), group("procedure"), group("sequence")];
+      }
+      if (ref.kind !== "group") {
+        return defaultChildren(ref);
+      }
+      switch (ref.group) {
+        case "view":
+          return [
+            {
+              kind: "relation",
+              connectionId,
+              schema: "main",
+              name: "snapshot",
+              relationKind: "view",
+              indexable: true,
+              materialized: true,
+            },
+          ];
+        case "function":
+          return [
+            {
+              kind: "routine",
+              name: "add",
+              routineKind: "function",
+              arguments: "a int",
+              result: "int",
+            },
+          ];
+        case "procedure":
+          return [
+            {
+              kind: "routine",
+              name: "reset",
+              routineKind: "procedure",
+              arguments: "",
+              result: null,
+            },
+          ];
+        default:
+          return [{ kind: "sequence", name: "tickets", dataType: "bigint" }];
+      }
+    };
+    const fake = fakeTreeBackend([summary("local")], (ref) => Promise.resolve(schemaChildren(ref)));
+    render(<Harness backend={fake.backend} actions={actions()} />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
+    for (const label of ["Views", "Functions", "Procedures", "Sequences"]) {
+      fireEvent.doubleClick(await screen.findByRole("treeitem", { name: new RegExp(`^${label}`) }));
+    }
+    const icon = (name: RegExp, icon: string) =>
+      expect(
+        screen.getByRole("treeitem", { name }).querySelector(`.tree-icon--${icon}`),
+      ).not.toBeNull();
+    expect(await screen.findByRole("treeitem", { name: /^snapshot/ })).toHaveTextContent(
+      "materialized",
+    );
+    expect(await screen.findByRole("treeitem", { name: /^tickets/ })).toHaveTextContent("bigint");
+    icon(/^Functions/, "function");
+    icon(/^Procedures/, "procedure");
+    icon(/^Sequences/, "sequence");
+    icon(/^snapshot/, "materializedView");
+    icon(/^add/, "function");
+    icon(/^reset/, "procedure");
+    icon(/^tickets/, "sequence");
+    expect(screen.getByRole("treeitem", { name: /^add/ })).toHaveTextContent("(a int) → int");
   });
 
   it("draws columns as cells under a filled header; key columns keep their icons", async () => {

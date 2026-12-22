@@ -172,8 +172,16 @@ user still match the saved connection (MySQL: host, port and user); after changi
 one of them, type the password to test.
 
 The tree shows each connection's SQL files and, once connected, its schemas
-(MySQL: its databases, all those the user may access), tables and views. Each table has a **Columns**, an **Indexes** and a **Constraints** folder (views only
-Columns; PostgreSQL materialized views Columns and Indexes). An index shows its columns or
+(MySQL: its databases, all those the user may access), and per schema groups of
+tables, views, functions, procedures and sequences (those the engine has: no
+functions or procedures in SQLite, sequences only in PostgreSQL and MariaDB;
+empty groups are left out). PostgreSQL materialized views are listed with the
+views, with an icon of their own and marked *materialized*. Functions and
+procedures show their arguments and a function its result type; sequences their
+type (PostgreSQL). Each table has a **Columns**, an **Indexes**, a **Constraints**
+and a **Triggers** folder (views only Columns; PostgreSQL materialized views
+Columns and Indexes). A trigger shows when it fires (e.g. `before insert or
+update`), and in PostgreSQL whether it fires once per statement or is disabled. An index shows its columns or
 expressions and whether it is the primary key, unique (or backs a unique
 constraint), its method when not `btree`, and the `WHERE` of a partial index
 (SQLite shows `partial`). A constraint shows its kind and columns: the primary

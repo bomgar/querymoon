@@ -108,6 +108,74 @@ pub struct Relation {
     /// Whether it can have indexes: tables (not foreign ones) and PostgreSQL
     /// materialized views (which are listed as views).
     pub indexable: bool,
+    /// A PostgreSQL materialized view (its kind is [`RelationKind::View`]).
+    pub materialized: bool,
+}
+
+/// Kind of a routine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum RoutineKind {
+    /// Functions, including PostgreSQL aggregates and window functions.
+    Function,
+    Procedure,
+}
+
+/// A function or procedure in a schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Routine {
+    pub name: String,
+    /// Not `kind`: that is the tag of the tree node carrying it.
+    #[serde(rename = "routineKind")]
+    pub kind: RoutineKind,
+    /// Argument list as the engine prints it, e.g. `a integer, b text`; it
+    /// tells overloads (PostgreSQL) apart.
+    pub arguments: String,
+    /// Result type of a function; `None` for procedures.
+    pub result: Option<String>,
+}
+
+/// A sequence in a schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Sequence {
+    pub name: String,
+    /// Its value type; `None` where the engine does not report one (MariaDB).
+    pub data_type: Option<String>,
+}
+
+/// A trigger of a table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Trigger {
+    pub name: String,
+    /// `before`, `after` or `instead of`.
+    pub timing: String,
+    /// `insert`, `update`, `delete`, `truncate`, in that order.
+    pub events: Vec<String>,
+    /// Fires once per statement rather than per row (PostgreSQL).
+    pub statement: bool,
+    /// `false` when it does not fire in ordinary sessions (PostgreSQL `ALTER
+    /// TABLE ... DISABLE TRIGGER`, or enabled for replicas only).
+    pub enabled: bool,
+}
+
+/// Trigger events in the order [`Trigger::events`] lists them.
+const TRIGGER_EVENTS: [&str; 4] = ["insert", "update", "delete", "truncate"];
+
+/// Sorts trigger events into their usual order, dropping duplicates.
+pub(crate) fn trigger_events<'a>(events: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let events: Vec<String> = events.into_iter().map(str::to_ascii_lowercase).collect();
+    TRIGGER_EVENTS
+        .iter()
+        .filter(|e| events.iter().any(|x| x == *e))
+        .map(|e| (*e).to_owned())
+        .collect()
 }
 
 /// A column of a table or view.
@@ -315,6 +383,49 @@ impl Session {
             Self::Mysql(s) => s.relations(schema).await,
             Self::Sqlite(s) => s.relations(schema).await,
         }
+    }
+
+    /// Functions and procedures of a schema, by name, then arguments. Empty
+    /// for engines without them (SQLite).
+    ///
+    /// # Errors
+    ///
+    /// The query failed.
+    pub async fn routines(&self, schema: &str) -> Result<Vec<Routine>, DbError> {
+        match self {
+            Self::Postgres(s) => s.routines(schema).await,
+            Self::Mysql(s) => s.routines(schema).await,
+            Self::Sqlite(_) => Ok(Vec::new()),
+        }
+    }
+
+    /// Sequences of a schema, by name. Empty for engines without them (MySQL,
+    /// SQLite).
+    ///
+    /// # Errors
+    ///
+    /// The query failed.
+    pub async fn sequences(&self, schema: &str) -> Result<Vec<Sequence>, DbError> {
+        match self {
+            Self::Postgres(s) => s.sequences(schema).await,
+            Self::Mysql(s) => s.sequences(schema).await,
+            Self::Sqlite(_) => Ok(Vec::new()),
+        }
+    }
+
+    /// Triggers of a table, by name.
+    ///
+    /// # Errors
+    ///
+    /// The query failed.
+    pub async fn triggers(&self, schema: &str, relation: &str) -> Result<Vec<Trigger>, DbError> {
+        let mut triggers = match self {
+            Self::Postgres(s) => s.triggers(schema, relation).await,
+            Self::Mysql(s) => s.triggers(schema, relation).await,
+            Self::Sqlite(s) => s.triggers(schema, relation).await,
+        }?;
+        triggers.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(triggers)
     }
 
     /// Columns of a table or view, in table order.
@@ -748,6 +859,7 @@ mod tests {
             name: "v".into(),
             kind: RelationKind::View,
             indexable: true,
+            materialized: false,
         };
         let json = serde_json::to_value(&relation).unwrap();
         assert_eq!(json["kind"], "view");
