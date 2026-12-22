@@ -92,6 +92,7 @@ pub fn run() {
         .manage(Arc::clone(&editor))
         .manage(icon_fonts)
         .manage(Arc::clone(&connections))
+        .manage(clipboard::FileClipboard::default())
         .manage(documents)
         .manage(execution)
         .manage(Arc::clone(&theme))
@@ -272,6 +273,10 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::connection_new_sql_file,
         commands::sql_file_rename,
         commands::sql_file_duplicate,
+        commands::sql_file_copy,
+        commands::sql_files_paste_plan,
+        commands::sql_file_paste,
+        commands::tree_copy_name,
         commands::sql_file_modified,
         commands::sql_file_delete,
         commands::connections_list,

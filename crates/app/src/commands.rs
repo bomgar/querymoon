@@ -406,6 +406,90 @@ pub fn sql_file_duplicate(
     crate::sql_files::duplicate(&dir, &name, &new_name).map(|p| p.display().to_string())
 }
 
+/// Puts a SQL file of a connection on the system clipboard as a file; `cut`:
+/// pasting it moves it.
+///
+/// # Errors
+///
+/// Missing connection or file, or the clipboard cannot be written.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn sql_file_copy(
+    connections: tauri::State<'_, Arc<Connections>>,
+    clipboard: tauri::State<'_, crate::clipboard::FileClipboard>,
+    id: String,
+    name: String,
+    cut: bool,
+) -> Result<(), String> {
+    let path = crate::sql_files::existing(&connections.sql_dir(&id)?, &name)?;
+    clipboard.put(&path, cut)
+}
+
+/// What pasting the clipboard's files into a connection does.
+///
+/// # Errors
+///
+/// Missing connection, or the clipboard cannot be read.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn sql_files_paste_plan(
+    connections: tauri::State<'_, Arc<Connections>>,
+    clipboard: tauri::State<'_, crate::clipboard::FileClipboard>,
+    id: String,
+) -> Result<crate::sql_files::PastePlan, String> {
+    let dir = connections.sql_dir(&id)?;
+    let (files, cut) = clipboard.files()?;
+    Ok(crate::sql_files::paste_plan(&files, cut.as_deref(), &dir))
+}
+
+/// Pastes a file (from [`sql_files_paste_plan`]) into a connection as `new_name`:
+/// copied, or moved when `cut` (its buffer follows). Returns the new path.
+///
+/// # Errors
+///
+/// Missing connection, not a SQL file, invalid or taken name, or I/O errors.
+#[tauri::command]
+pub async fn sql_file_paste(
+    connections: tauri::State<'_, Arc<Connections>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    clipboard: tauri::State<'_, crate::clipboard::FileClipboard>,
+    id: String,
+    source: String,
+    new_name: String,
+    cut: bool,
+) -> Result<String, String> {
+    let dir = connections.sql_dir(&id)?;
+    let (old, new) = crate::sql_files::paste(std::path::Path::new(&source), &dir, &new_name, cut)?;
+    if cut {
+        clipboard.moved(std::path::Path::new(&source));
+        if let Err(err) = editor.file_renamed(&old, &new).await {
+            tracing::warn!("the editor could not follow the move of {source}: {err}");
+        }
+    }
+    Ok(new.display().to_string())
+}
+
+/// Copies the name of a database object to the clipboard, quoted as the
+/// connection's dialect needs it.
+///
+/// # Errors
+///
+/// Missing connection, or the clipboard is not available.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes arguments by value.
+pub fn tree_copy_name(
+    app: tauri::AppHandle,
+    connections: tauri::State<'_, Arc<Connections>>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    use crate::execution::Sessions;
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let dialect = connections.dialect(&ConnectionId::new(&id)?)?;
+    let text = querymoon_lsp::intelligence::quote_if_needed(&name, dialect);
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
 /// Whether a SQL file of a connection is open with unsaved changes.
 ///
 /// # Errors

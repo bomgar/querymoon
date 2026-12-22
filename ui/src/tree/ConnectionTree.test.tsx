@@ -17,13 +17,15 @@ function Harness({
   backend,
   actions,
   active,
+  isMac = false,
 }: {
   backend: TreeBackend;
   actions: ConnectionActions;
   active?: ActiveBuffer;
+  isMac?: boolean;
 }) {
   const tree = useConnectionTree(backend);
-  return <ConnectionTree tree={tree} actions={actions} active={active} />;
+  return <ConnectionTree tree={tree} actions={actions} active={active} isMac={isMac} />;
 }
 
 function actions(): ConnectionActions {
@@ -37,6 +39,9 @@ function actions(): ConnectionActions {
     onRenameFile: vi.fn(),
     onDuplicateFile: vi.fn(),
     onDeleteFile: vi.fn(),
+    onCopyFile: vi.fn(),
+    onPasteFiles: vi.fn(),
+    onCopyName: vi.fn(),
   };
 }
 
@@ -171,7 +176,14 @@ describe("ConnectionTree", () => {
         .map((m) => m.textContent);
 
     open();
-    expect(menuItems()).toEqual(["Disconnect", "Refresh", "New SQL file…", "Edit…", "Delete…"]);
+    expect(menuItems()).toEqual([
+      "Disconnect",
+      "Refresh",
+      "New SQL file…",
+      "PasteCtrl+V",
+      "Edit…",
+      "Delete…",
+    ]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
     expect(acts.onEdit).toHaveBeenCalledWith("a");
     expect(screen.queryByRole("menu")).toBeNull();
@@ -281,10 +293,13 @@ describe("ConnectionTree", () => {
     fireEvent.contextMenu(file);
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Open",
-      "Rename…",
+      "CutCtrl+X",
+      "CopyCtrl+C",
+      "PasteCtrl+V",
+      "Rename…F2",
       "Duplicate…",
       "Refresh connection",
-      "Delete…",
+      "Delete…Delete",
     ]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
     expect(acts.onOpenFile).toHaveBeenCalledTimes(3);
@@ -333,6 +348,7 @@ describe("ConnectionTree", () => {
     // The active database expands instead and offers no switch.
     fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /^appactive/ }));
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
+      "Copy nameCtrl+C",
       "Refresh connection",
     ]);
     fireEvent.keyDown(document, { key: "Escape" });
@@ -396,6 +412,98 @@ describe("ConnectionTree", () => {
     expect(foreign.querySelector(".tree-icon-fill")).toBeNull();
   });
 
+  it("copies, cuts, pastes, renames and deletes SQL files with OS shortcuts", async () => {
+    const acts = actions();
+    render(<Harness backend={fakeTreeBackend([summary("local")]).backend} actions={acts} />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    const folder = await screen.findByRole("treeitem", { name: /SQL files/ });
+    fireEvent.doubleClick(folder);
+    const file = await screen.findByRole("treeitem", { name: /report\.sql/ });
+    fireEvent.click(file);
+    const tree = screen.getByRole("tree");
+    const key = (init: object) => fireEvent.keyDown(tree, { key: "", ...init });
+    // Handled shortcuts are not left to the webview.
+    expect(key({ key: "c", ctrlKey: true })).toBe(false);
+    expect(acts.onCopyFile).toHaveBeenLastCalledWith("local", "report.sql", false);
+    key({ key: "x", ctrlKey: true });
+    expect(acts.onCopyFile).toHaveBeenLastCalledWith("local", "report.sql", true);
+    key({ key: "v", ctrlKey: true });
+    expect(acts.onPasteFiles).toHaveBeenLastCalledWith("local");
+    key({ key: "F2" });
+    expect(acts.onRenameFile).toHaveBeenLastCalledWith("local", "report.sql");
+    key({ key: "Delete" });
+    expect(acts.onDeleteFile).toHaveBeenLastCalledWith("local", "report.sql");
+    // The same from the context menu.
+    for (const label of ["Cut", "Copy", "Paste"]) {
+      fireEvent.contextMenu(file);
+      fireEvent.click(screen.getByRole("menuitem", { name: label }));
+    }
+    expect(acts.onCopyFile).toHaveBeenCalledTimes(4);
+    expect(acts.onPasteFiles).toHaveBeenCalledTimes(2);
+
+    // The SQL folder and the connection take pastes; nothing else applies to them.
+    fireEvent.click(folder);
+    key({ key: "v", ctrlKey: true });
+    fireEvent.contextMenu(folder);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
+    expect(acts.onPasteFiles).toHaveBeenCalledTimes(4);
+    expect(key({ key: "c", ctrlKey: true })).toBe(true);
+    expect(key({ key: "Delete" })).toBe(true);
+    fireEvent.click(screen.getByRole("treeitem", { name: /local/ }));
+    key({ key: "v", ctrlKey: true });
+    expect(acts.onPasteFiles).toHaveBeenCalledTimes(5);
+    key({ key: "F2" });
+    expect(acts.onRenameFile).toHaveBeenCalledTimes(1);
+    expect(acts.onCopyFile).toHaveBeenCalledTimes(4);
+  });
+
+  it("uses Cmd on macOS", async () => {
+    const acts = actions();
+    render(<Harness backend={fakeTreeBackend([summary("local")]).backend} actions={acts} isMac />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /SQL files/ }));
+    const file = await screen.findByRole("treeitem", { name: /report\.sql/ });
+    fireEvent.click(file);
+    const tree = screen.getByRole("tree");
+    fireEvent.keyDown(tree, { key: "c", ctrlKey: true });
+    expect(acts.onCopyFile).not.toHaveBeenCalled();
+    fireEvent.keyDown(tree, { key: "c", metaKey: true });
+    expect(acts.onCopyFile).toHaveBeenCalledWith("local", "report.sql", false);
+    fireEvent.keyDown(tree, { key: "Backspace", metaKey: true });
+    expect(acts.onDeleteFile).toHaveBeenCalledWith("local", "report.sql");
+    fireEvent.contextMenu(file);
+    expect(screen.getByRole("menuitem", { name: "Delete…" })).toHaveTextContent("⌘⌫");
+  });
+
+  it("copies the names of database objects, not of folders", async () => {
+    const acts = actions();
+    render(<Harness backend={fakeTreeBackend([summary("local")]).backend} actions={acts} />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
+    const group = await screen.findByRole("treeitem", { name: /Tables/ });
+    fireEvent.doubleClick(group);
+    const table = await screen.findByRole("treeitem", { name: /^users/ });
+    fireEvent.doubleClick(table);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Columns/ }));
+    const tree = screen.getByRole("tree");
+    for (const [row, name] of [
+      [table, "users"],
+      [await screen.findByRole("treeitem", { name: /^id/ }), "id"],
+    ] as const) {
+      fireEvent.click(row);
+      fireEvent.keyDown(tree, { key: "c", ctrlKey: true });
+      expect(acts.onCopyName).toHaveBeenLastCalledWith("local", name);
+    }
+    fireEvent.contextMenu(table);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy name" }));
+    expect(acts.onCopyName).toHaveBeenCalledTimes(3);
+    fireEvent.click(group);
+    fireEvent.keyDown(tree, { key: "c", ctrlKey: true });
+    fireEvent.contextMenu(group);
+    expect(screen.queryByRole("menuitem", { name: "Copy name" })).toBeNull();
+    expect(acts.onCopyName).toHaveBeenCalledTimes(3);
+  });
+
   it("offers new SQL files on connections and SQL folders", async () => {
     const acts = actions();
     const fake = fakeTreeBackend([summary("local")]);
@@ -410,7 +518,7 @@ describe("ConnectionTree", () => {
       within(screen.getByRole("menu"))
         .getAllByRole("menuitem")
         .map((m) => m.textContent),
-    ).toEqual(["New SQL file…", "Refresh connection"]);
+    ).toEqual(["New SQL file…", "PasteCtrl+V", "Refresh connection"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "New SQL file…" }));
     expect(acts.onNewFile).toHaveBeenCalledTimes(2);
   });

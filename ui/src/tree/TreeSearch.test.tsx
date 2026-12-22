@@ -25,6 +25,9 @@ function Harness({ backend }: { backend: TreeBackend }) {
         onRenameFile: vi.fn(),
         onDuplicateFile: vi.fn(),
         onDeleteFile: vi.fn(),
+        onCopyFile: vi.fn(),
+        onPasteFiles: vi.fn(),
+        onCopyName: vi.fn(),
       }}
     />
   );

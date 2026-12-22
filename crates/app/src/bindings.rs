@@ -53,7 +53,7 @@ impl TypeVisitor for Collect<'_> {
 fn visit_roots(v: &mut impl TypeVisitor) {
     use crate::{
         clipboard, commands, config, connections, editing, editor, execution, export, passwords,
-        result_settings, search, theme, workspace,
+        result_settings, search, sql_files, theme, workspace,
     };
     use querymoon_nvim::grid;
 
@@ -82,6 +82,7 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<export::ExportSummary>();
     v.visit::<result_settings::ResultSettings>();
     v.visit::<search::CatalogOutline>();
+    v.visit::<sql_files::PastePlan>();
     v.visit::<theme::Theme>();
 }
 

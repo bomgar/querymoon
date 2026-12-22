@@ -41,6 +41,8 @@ import type {
   PasswordChange,
   PasswordRequest,
   PasswordSource,
+  PasteFile,
+  PastePlan,
   PasteSource,
   QueryEvent,
   RelationKind,
@@ -100,6 +102,8 @@ export type {
   PasswordChange,
   PasswordRequest,
   PasswordSource,
+  PasteFile,
+  PastePlan,
   PasteSource,
   QueryEvent,
   RelationKind,
@@ -288,6 +292,34 @@ export function renameSqlFile(id: string, name: string, newName: string): Promis
 /** Copies a SQL file of a connection to a new file; resolves to its path. */
 export function duplicateSqlFile(id: string, name: string, newName: string): Promise<string> {
   return invoke<string>("sql_file_duplicate", { id, name, newName });
+}
+
+/** Puts a SQL file of a connection on the system clipboard as a file; `cut`: pasting moves it. */
+export function copySqlFile(id: string, name: string, cut: boolean): Promise<void> {
+  return invoke<void>("sql_file_copy", { id, name, cut });
+}
+
+/** What pasting the clipboard's files into a connection's SQL files does. */
+export function sqlFilesPastePlan(id: string): Promise<PastePlan> {
+  return invoke<PastePlan>("sql_files_paste_plan", { id });
+}
+
+/**
+ * Pastes a file from the paste plan into a connection as `newName`: copied, or moved
+ * when `cut` (its buffer follows). Resolves to the new path.
+ */
+export function pasteSqlFile(
+  id: string,
+  source: string,
+  newName: string,
+  cut: boolean,
+): Promise<string> {
+  return invoke<string>("sql_file_paste", { id, source, newName, cut });
+}
+
+/** Copies a database object's name to the clipboard, quoted as the connection's dialect needs. */
+export function copyObjectName(id: string, name: string): Promise<void> {
+  return invoke<void>("tree_copy_name", { id, name });
 }
 
 /** Whether a SQL file of a connection is open in the editor with unsaved changes. */

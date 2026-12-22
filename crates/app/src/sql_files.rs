@@ -1,11 +1,13 @@
-//! Renaming, duplicating and deleting the SQL files of a connection (in its
-//! `sql/` directory). Files are named by their file name; new names are
+//! Renaming, duplicating, deleting and pasting the SQL files of a connection
+//! (in its `sql/` directory). Files are named by their file name; new names are
 //! normalized like new files ([`crate::files::sql_file_name`]) and never
 //! replace an existing file.
 
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+use serde::Serialize;
 
 /// Whether `name` is a SQL file name as the tree lists them
 /// ([`querymoon_db::store::Store::sql_files`]): one path component, `.sql`,
@@ -98,18 +100,25 @@ pub fn duplicate(dir: &Path, name: &str, new_name: &str) -> Result<PathBuf, Stri
             to.file_name().unwrap_or_default().display()
         ));
     }
-    let mut source = std::fs::File::open(&from).map_err(|e| format!("cannot read {name}: {e}"))?;
+    copy_new(&from, &to, name)?;
+    Ok(to)
+}
+
+/// Copies the contents of `from` into a new file `to` (never replaced); a failed
+/// copy leaves no partial file. `name` names `from` in errors.
+fn copy_new(from: &Path, to: &Path, name: &str) -> Result<(), String> {
+    let mut source = std::fs::File::open(from).map_err(|e| format!("cannot read {name}: {e}"))?;
     let mut copy = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&to)
+        .open(to)
         .map_err(|e| format!("{}: {e}", to.display()))?;
     if let Err(err) = std::io::copy(&mut source, &mut copy) {
         drop(copy);
-        let _ = std::fs::remove_file(&to);
+        let _ = std::fs::remove_file(to);
         return Err(format!("cannot copy {name}: {err}"));
     }
-    Ok(to)
+    Ok(())
 }
 
 /// Deletes `name` in `dir` permanently and returns the path it had.
@@ -121,6 +130,162 @@ pub fn delete(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let path = existing(dir, name)?;
     std::fs::remove_file(&path).map_err(|e| format!("cannot delete {name}: {e}"))?;
     Ok(path)
+}
+
+/// A file on the clipboard, to paste into a connection's `sql/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PasteFile {
+    /// Its path, as on the clipboard.
+    pub source: String,
+    /// The name it keeps in the target (normalized).
+    pub name: String,
+    /// Cut in the tree: pasting moves it.
+    pub cut: bool,
+    /// `name` is taken in the target: another name is needed.
+    pub taken: bool,
+    /// A free name in the target: `name`, or a `-copy` name when it is taken.
+    pub suggestion: String,
+}
+
+/// What pasting the clipboard into a connection does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PastePlan {
+    /// The SQL files to paste, in clipboard order.
+    pub files: Vec<PasteFile>,
+    /// The names of files on the clipboard that are not SQL files (not pasted).
+    pub skipped: Vec<String>,
+}
+
+/// Whether `path` is a SQL file to paste: a file (or a link to one) named
+/// `*.sql`, not hidden.
+fn is_sql_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(listed_name)
+        && path.metadata().is_ok_and(|m| m.is_file())
+}
+
+/// `path` with its directory resolved (symlinks, `..`) but not its last part,
+/// which may be a symlink itself (as [`existing`] gives paths).
+fn resolved(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => dir
+            .canonicalize()
+            .map_or_else(|_| path.to_owned(), |dir| dir.join(name)),
+        _ => path.to_owned(),
+    }
+}
+
+/// A name for a copy of `name` that is free in `dir`: `name` itself, else
+/// `<stem>-copy.sql`, `<stem>-copy-2.sql`, … (like Duplicate's).
+#[must_use]
+pub fn free_name(dir: &Path, name: &str) -> String {
+    let free = |candidate: &str| dir.join(candidate).symlink_metadata().is_err();
+    if free(name) {
+        return name.to_owned();
+    }
+    let stem = Path::new(name)
+        .file_stem()
+        .map_or_else(|| name.to_owned(), |s| s.to_string_lossy().into_owned());
+    let first = format!("{stem}-copy.sql");
+    if free(&first) {
+        return first;
+    }
+    let mut n = 2_u64;
+    loop {
+        let candidate = format!("{stem}-copy-{n}.sql");
+        if free(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// What pasting `sources` (the clipboard's files) into `dir` does. `cut` is
+/// the file cut in the tree, if any. A cut file already in `dir` stays where
+/// it is (nothing to paste).
+#[must_use]
+pub fn paste_plan(sources: &[PathBuf], cut: Option<&Path>, dir: &Path) -> PastePlan {
+    let cut = cut.map(resolved);
+    let target = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+    let mut plan = PastePlan::default();
+    for source in sources {
+        let label = source.file_name().map_or_else(
+            || source.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let name = match crate::files::sql_file_name(&label) {
+            Ok(name) if is_sql_file(source) => name,
+            _ => {
+                plan.skipped.push(label);
+                continue;
+            }
+        };
+        let from = resolved(source);
+        let is_cut = cut.as_deref() == Some(from.as_path());
+        if is_cut && from.parent() == Some(target.as_path()) {
+            continue;
+        }
+        let suggestion = free_name(&target, &name);
+        plan.files.push(PasteFile {
+            source: source.display().to_string(),
+            taken: suggestion != name,
+            name,
+            cut: is_cut,
+            suggestion,
+        });
+    }
+    plan
+}
+
+/// Pastes the SQL file `source` into `dir` (created if missing) as `new_name`
+/// (normalized): copied, or moved when `cut`. Returns the old and the new path
+/// (the old one resolved like [`existing`]'s, to match its buffer). Never
+/// replaces an existing file.
+///
+/// # Errors
+///
+/// `source` is not a SQL file, the name is invalid or taken, or I/O errors.
+pub fn paste(
+    source: &Path,
+    dir: &Path,
+    new_name: &str,
+    cut: bool,
+) -> Result<(PathBuf, PathBuf), String> {
+    let label = source.file_name().map_or_else(
+        || source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    if !is_sql_file(source) {
+        return Err(format!("{label} is not a SQL file"));
+    }
+    let name = crate::files::sql_file_name(new_name)?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = dir
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let from = resolved(source);
+    let to = dir.join(&name);
+    if to.symlink_metadata().is_ok() {
+        return Err(format!("{name} already exists"));
+    }
+    if !cut {
+        copy_new(&from, &to, &label)?;
+        return Ok((from, to));
+    }
+    // Checked above; a file created in between would be replaced, as with `mv`.
+    match std::fs::rename(&from, &to) {
+        Ok(()) => {}
+        Err(err) if err.kind() == ErrorKind::CrossesDevices => {
+            copy_new(&from, &to, &label)?;
+            std::fs::remove_file(&from).map_err(|e| format!("cannot move {label}: {e}"))?;
+        }
+        Err(err) => return Err(format!("cannot move {label}: {err}")),
+    }
+    Ok((from, to))
 }
 
 #[cfg(test)]
@@ -280,6 +445,142 @@ mod tests {
                 .contains("cannot copy")
         );
         assert!(!dir.join("copy.sql").exists());
+    }
+
+    /// A second connection's `sql/` (not created yet) next to [`sql_dir`]'s.
+    fn other_dir(tmp: &tempfile::TempDir) -> PathBuf {
+        tmp.path().join("other/sql")
+    }
+
+    #[test]
+    fn free_names_add_copy_and_a_number() {
+        let (_tmp, dir) = sql_dir();
+        assert_eq!(free_name(&dir, "b.sql"), "b.sql");
+        assert_eq!(free_name(&dir, "a.sql"), "a-copy.sql");
+        std::fs::write(dir.join("a-copy.sql"), "").unwrap();
+        std::fs::write(dir.join("a-copy-2.sql"), "").unwrap();
+        assert_eq!(free_name(&dir, "a.sql"), "a-copy-3.sql");
+        assert_eq!(free_name(&dir.join("missing"), "a.sql"), "a.sql");
+    }
+
+    #[test]
+    fn the_plan_pastes_sql_files_and_skips_others() {
+        let (tmp, dir) = sql_dir();
+        let outside = tmp.path().join("q.SQL");
+        std::fs::write(&outside, "x").unwrap();
+        std::fs::write(tmp.path().join("notes.txt"), "").unwrap();
+        std::fs::write(tmp.path().join(".hidden.sql"), "").unwrap();
+        std::fs::create_dir(tmp.path().join("folder.sql")).unwrap();
+        let sources = [
+            dir.join("a.sql"),
+            outside.clone(),
+            tmp.path().join("notes.txt"),
+            tmp.path().join(".hidden.sql"),
+            tmp.path().join("folder.sql"),
+            tmp.path().join("gone.sql"),
+        ];
+        let plan = paste_plan(&sources, None, &dir);
+        assert_eq!(
+            plan.skipped,
+            ["notes.txt", ".hidden.sql", "folder.sql", "gone.sql"]
+        );
+        assert_eq!(
+            plan.files,
+            [
+                PasteFile {
+                    source: dir.join("a.sql").display().to_string(),
+                    name: "a.sql".into(),
+                    cut: false,
+                    taken: true,
+                    suggestion: "a-copy.sql".into(),
+                },
+                PasteFile {
+                    source: outside.display().to_string(),
+                    name: "q.SQL".into(),
+                    cut: false,
+                    taken: false,
+                    suggestion: "q.SQL".into(),
+                },
+            ]
+        );
+        // Into a connection without `sql/` yet: nothing is taken.
+        let plan = paste_plan(&sources[..1], None, &other_dir(&tmp));
+        assert!(!plan.files[0].taken);
+    }
+
+    #[test]
+    fn a_cut_file_moves_and_stays_put_in_its_own_directory() {
+        let (tmp, dir) = sql_dir();
+        let a = dir.join("a.sql");
+        // Named another way (`..`), it is still the cut file.
+        let roundabout = dir.join("../sql/a.sql");
+        let plan = paste_plan(
+            std::slice::from_ref(&a),
+            Some(&roundabout),
+            &other_dir(&tmp),
+        );
+        assert!(plan.files[0].cut);
+        assert_eq!(
+            paste_plan(std::slice::from_ref(&a), Some(&a), &dir).files,
+            []
+        );
+        let plan = paste_plan(std::slice::from_ref(&a), Some(&dir.join("b.sql")), &dir);
+        assert!(!plan.files[0].cut);
+    }
+
+    #[test]
+    fn paste_copies_into_another_connection() {
+        let (tmp, dir) = sql_dir();
+        let other = other_dir(&tmp);
+        let (from, to) = paste(&dir.join("a.sql"), &other, " report ", false).unwrap();
+        assert_eq!(from, dir.canonicalize().unwrap().join("a.sql"));
+        assert_eq!(to, other.canonicalize().unwrap().join("report.sql"));
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "select 1;");
+        assert!(from.exists());
+        assert!(
+            paste(&dir.join("a.sql"), &other, "report", false)
+                .unwrap_err()
+                .contains("report.sql already exists")
+        );
+        assert!(
+            paste(&dir.join("a.sql"), &other, "", false)
+                .unwrap_err()
+                .contains("empty")
+        );
+        std::fs::write(tmp.path().join("n.txt"), "").unwrap();
+        assert!(
+            paste(&tmp.path().join("n.txt"), &other, "n", false)
+                .unwrap_err()
+                .contains("n.txt is not a SQL file")
+        );
+        // A directory that cannot be created.
+        assert!(paste(&dir.join("a.sql"), &dir.join("a.sql/x"), "b", false).is_err());
+    }
+
+    #[test]
+    fn paste_moves_a_cut_file() {
+        let (tmp, dir) = sql_dir();
+        let other = other_dir(&tmp);
+        let (from, to) = paste(&dir.join("a.sql"), &other, "a.sql", true).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "select 1;");
+        assert!(
+            paste(&dir.join("a.sql"), &other, "b", true)
+                .unwrap_err()
+                .contains("not a SQL file")
+        );
+        // A file that cannot be moved: its directory is read-only.
+        std::fs::write(dir.join("c.sql"), "").unwrap();
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o555);
+        std::fs::set_permissions(&dir, perms.clone()).unwrap();
+        let moved = paste(&dir.join("c.sql"), &other, "c", true);
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&dir, perms).unwrap();
+        // Root may move it anyway.
+        if let Err(err) = moved {
+            assert!(err.contains("cannot move c.sql"), "{err}");
+        }
     }
 
     #[test]

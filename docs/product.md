@@ -64,6 +64,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 - Open SQL files from the tree; the tree follows the active buffer; new SQL files
   per connection; rename, duplicate and delete SQL files from the tree (an open
   buffer follows a rename, keeping unsaved changes, and is closed on delete).
+- OS shortcuts in the tree: copy, cut and paste SQL files through the system
+  clipboard (between connections and with file managers; a taken name is asked
+  for), F2 renames, Delete deletes, copy a database object's name.
 - Search above the tree (`/`, Ctrl+F): fuzzy, finds connections and, in connected
   connections, SQL files, schemas, tables and views (also not yet loaded ones from
   the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).
