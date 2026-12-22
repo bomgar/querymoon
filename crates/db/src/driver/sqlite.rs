@@ -442,7 +442,7 @@ impl SqliteSession {
     pub async fn triggers(&self, schema: &str, relation: &str) -> Result<Vec<Trigger>, DbError> {
         let sql = format!(
             "select name, sql from {}.sqlite_schema \
-             where type = 'trigger' and tbl_name = ?1 order by name",
+             where type = 'trigger' and tbl_name = ?1 collate nocase order by name",
             quote_ident(schema)
         );
         let relation = relation.to_owned();
@@ -794,7 +794,7 @@ mod tests {
              create index tags_lower on tags (lower(a), b desc) where a is not null;
              create trigger users_stamp after update of name on users
                begin update users set note = 'changed' where id = new.id; end;
-             create trigger \"users guard\" before delete on users begin select 1; end;
+             create trigger \"users guard\" before delete on USERS begin select 1; end;
              create table orders (
                id integer primary key,
                user_id int references users on delete cascade,

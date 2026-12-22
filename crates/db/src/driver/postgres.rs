@@ -816,8 +816,10 @@ impl PgSession {
         Ok(rows
             .iter()
             .map(|r| {
+                // `O` (origin) and `A` (always) fire in ordinary sessions; `D`
+                // never, `R` only in replicas.
                 let enabled: String = r.get(2);
-                trigger(r.get(0), r.get(1), enabled != "D")
+                trigger(r.get(0), r.get(1), matches!(enabled.as_str(), "O" | "A"))
             })
             .collect())
     }

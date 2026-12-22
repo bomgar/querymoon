@@ -323,6 +323,17 @@ async fn reads_routines_sequences_and_triggers() {
                 .collect::<Vec<_>>(),
             ["users"]
         );
+        // Nor in the catalog (completion, hover, tree search).
+        let catalog = session.catalog().await.unwrap();
+        let schema = catalog.schema(&db).unwrap();
+        assert_eq!(
+            schema
+                .relations
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["users"]
+        );
         let trigger = |name: &str, timing: &str, event: &str| Trigger {
             name: name.into(),
             timing: timing.into(),

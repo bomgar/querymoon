@@ -160,7 +160,8 @@ pub struct Trigger {
     pub events: Vec<String>,
     /// Fires once per statement rather than per row (PostgreSQL).
     pub statement: bool,
-    /// `false` when disabled (PostgreSQL `ALTER TABLE ... DISABLE TRIGGER`).
+    /// `false` when it does not fire in ordinary sessions (PostgreSQL `ALTER
+    /// TABLE ... DISABLE TRIGGER`, or enabled for replicas only).
     pub enabled: bool,
 }
 

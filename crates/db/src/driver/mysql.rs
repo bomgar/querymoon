@@ -647,45 +647,23 @@ impl MySession {
     pub async fn routines(&self, schema: &str) -> Result<Vec<Routine>, DbError> {
         // A procedure's parameters show their mode (`IN`, `OUT`, `INOUT`); a
         // function's are all `IN` (MySQL says so, MariaDB does not), and its
-        // result is the parameter at position 0.
+        // result is the parameter at position 0. One row per parameter, joined
+        // here rather than with `group_concat` (which cuts at 1024 bytes).
         let rows = self
             .rows(&format!(
-                "select r.routine_name, r.routine_type, \
-                 coalesce((select group_concat(concat_ws(' ', \
-                                    if(r.routine_type = 'PROCEDURE', p.parameter_mode, null), \
-                                                         p.parameter_name, p.dtd_identifier) \
-                                  order by p.ordinal_position separator ', ') \
-                           from information_schema.parameters p \
-                           where p.specific_schema = r.routine_schema \
-                             and p.specific_name = r.specific_name \
-                             and p.ordinal_position > 0), ''), \
-                 r.dtd_identifier \
+                "select r.routine_name, r.routine_type, r.dtd_identifier, \
+                 concat_ws(' ', if(r.routine_type = 'PROCEDURE', p.parameter_mode, null), \
+                           p.parameter_name, p.dtd_identifier) \
                  from information_schema.routines r \
+                 left join information_schema.parameters p \
+                   on p.specific_schema = r.routine_schema \
+                  and p.specific_name = r.specific_name and p.ordinal_position > 0 \
                  where r.routine_schema = {} \
-                 order by r.routine_name",
+                 order by r.routine_name, r.routine_type, p.ordinal_position",
                 literal(schema)
             ))
             .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                let mut r = row.into_iter();
-                let name = r.next().flatten().unwrap_or_default();
-                let procedure = r.next().flatten().as_deref() == Some("PROCEDURE");
-                let arguments = r.next().flatten().unwrap_or_default();
-                let result = r.next().flatten();
-                Routine {
-                    name,
-                    kind: if procedure {
-                        RoutineKind::Procedure
-                    } else {
-                        RoutineKind::Function
-                    },
-                    arguments,
-                    result: if procedure { None } else { result },
-                }
-            })
-            .collect())
+        Ok(routines_from_rows(rows))
     }
 
     /// MariaDB's sequences (MySQL has none).
@@ -873,6 +851,7 @@ impl MySession {
                  left join information_schema.columns c \
                    on c.table_schema = t.table_schema and c.table_name = t.table_name \
                  where t.table_schema not in ({SYSTEM_DATABASES}) \
+                   and t.table_type <> 'SEQUENCE' \
                  order by t.table_schema, t.table_name, c.ordinal_position"
             ))
             .await?;
@@ -1240,9 +1219,42 @@ fn action(rule: &str) -> Option<String> {
     referential_action(rule).filter(|a| a != "restrict")
 }
 
-/// Constraints from one row per (constraint, column): name, type, column,
-/// referenced schema (null when the same), table and column, delete and update
-/// rule, check clause.
+/// Routines from one row per parameter: name, type, result, parameter (empty
+/// or null without parameters); the rows of one routine next to each other.
+fn routines_from_rows(rows: Vec<Vec<Option<String>>>) -> Vec<Routine> {
+    let mut routines: Vec<Routine> = Vec::new();
+    for row in rows {
+        let mut r = row.into_iter();
+        let name = r.next().flatten().unwrap_or_default();
+        let kind = if r.next().flatten().as_deref() == Some("PROCEDURE") {
+            RoutineKind::Procedure
+        } else {
+            RoutineKind::Function
+        };
+        let result = r.next().flatten();
+        let parameter = r.next().flatten().filter(|p| !p.is_empty());
+        let routine = match routines.last_mut() {
+            Some(last) if last.name == name && last.kind == kind => last,
+            _ => {
+                routines.push(Routine {
+                    name,
+                    kind,
+                    arguments: String::new(),
+                    result: (kind == RoutineKind::Function).then_some(result).flatten(),
+                });
+                routines.last_mut().expect("just pushed")
+            }
+        };
+        if let Some(parameter) = parameter {
+            if !routine.arguments.is_empty() {
+                routine.arguments.push_str(", ");
+            }
+            routine.arguments.push_str(&parameter);
+        }
+    }
+    routines
+}
+
 /// Triggers from rows of name, timing and event: one row per event (a MariaDB
 /// trigger may have several), the rows of one trigger next to each other.
 fn triggers_from_rows(rows: Vec<Vec<Option<String>>>) -> Vec<Trigger> {
@@ -1268,6 +1280,9 @@ fn triggers_from_rows(rows: Vec<Vec<Option<String>>>) -> Vec<Trigger> {
         .collect()
 }
 
+/// Constraints from one row per (constraint, column): name, type, column,
+/// referenced schema (null when the same), table and column, delete and update
+/// rule, check clause.
 fn constraints_from_rows(rows: Vec<Vec<Option<String>>>) -> Vec<Constraint> {
     let mut constraints: Vec<Constraint> = Vec::new();
     for row in rows {
@@ -1324,6 +1339,33 @@ mod tests {
 
     fn row(cells: &[Option<&str>]) -> Vec<Option<String>> {
         cells.iter().map(|c| c.map(str::to_owned)).collect()
+    }
+
+    #[test]
+    fn groups_routine_rows() {
+        let routines = routines_from_rows(vec![
+            row(&[Some("f"), Some("FUNCTION"), Some("int"), Some("a int")]),
+            row(&[Some("f"), Some("FUNCTION"), Some("int"), Some("b text")]),
+            row(&[Some("f"), Some("PROCEDURE"), None, None]),
+            row(&[Some("g"), Some("FUNCTION"), Some("text"), Some("")]),
+        ]);
+        let routine = |kind, arguments: &str, result: Option<&str>| Routine {
+            name: "f".into(),
+            kind,
+            arguments: arguments.into(),
+            result: result.map(Into::into),
+        };
+        assert_eq!(
+            routines,
+            vec![
+                routine(RoutineKind::Function, "a int, b text", Some("int")),
+                routine(RoutineKind::Procedure, "", None),
+                Routine {
+                    name: "g".into(),
+                    ..routine(RoutineKind::Function, "", Some("text"))
+                },
+            ]
+        );
     }
 
     #[test]
