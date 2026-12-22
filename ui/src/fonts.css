@@ -1,0 +1,36 @@
+/*
+ * JetBrains Mono, bundled (SIL OFL 1.1, see assets/fonts/jetbrains-mono/OFL.txt):
+ * the editor's font when `guifont` is not set and the last named fallback when it
+ * is. The result grid uses the editor's font list (--font-mono). Decision record 0037.
+ */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("./assets/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url("./assets/fonts/jetbrains-mono/JetBrainsMono-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: italic;
+  font-weight: 400;
+  font-display: block;
+  src: url("./assets/fonts/jetbrains-mono/JetBrainsMono-Italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: italic;
+  font-weight: 700;
+  font-display: block;
+  src: url("./assets/fonts/jetbrains-mono/JetBrainsMono-BoldItalic.woff2") format("woff2");
+}

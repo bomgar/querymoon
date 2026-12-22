@@ -32,8 +32,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   is set before the config runs, so it can adapt (like `vim.g.vscode`). A prompt
   the config raises at startup ("-- More --", "Press ENTER") is shown in the
   editor and answered there.
-- Fonts from `guifont`, Nerd Font icons found automatically, mouse, IME and dead
-  keys, restart after `:qa` or a crash.
+- Fonts from `guifont` (else the bundled JetBrains Mono, also used by the result
+  grid), Nerd Font icons found automatically, mouse, IME and dead keys, restart
+  after `:qa` or a crash.
 - Pastes like a terminal: Ctrl+Shift+V / Shift+Insert / middle click (primary
   selection) on Linux, Cmd+V on macOS, sent as a bracketed paste (`nvim_paste`);
   `[editor] bracketed_paste = false` hands them to Neovim instead.

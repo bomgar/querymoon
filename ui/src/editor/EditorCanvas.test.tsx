@@ -46,6 +46,7 @@ function fakeBackend() {
   const mouse = vi.fn<(event: MouseInput) => Promise<void>>().mockResolvedValue(undefined);
   const paste = vi.fn<(source: PasteSource) => Promise<void>>().mockResolvedValue(undefined);
   let resolveFallbacks: (families: string[]) => void = () => {};
+  let resolveFont: (loaded: boolean) => void = () => {};
   const backend: EditorBackend = {
     attach: (handler) => {
       onFrame = handler;
@@ -59,6 +60,10 @@ function fakeBackend() {
       new Promise((resolve) => {
         resolveFallbacks = resolve;
       }),
+    loadFont: () =>
+      new Promise((resolve) => {
+        resolveFont = resolve;
+      }),
   };
   return {
     backend,
@@ -68,6 +73,7 @@ function fakeBackend() {
     paste,
     push: (frame: GridFrame) => onFrame?.(frame),
     fallbacks: (families: string[]) => resolveFallbacks(families),
+    fontLoaded: (loaded: boolean) => resolveFont(loaded),
   };
 }
 
@@ -191,6 +197,48 @@ describe("EditorCanvas", () => {
       ctx.calls.length = 0;
       await act(async () => fake.fallbacks([]));
       expect(ctx.calls).toEqual([]);
+    });
+  });
+
+  describe("bundled font", () => {
+    it("re-measures and redraws once the bundled font has loaded", async () => {
+      paneSize = { width: 800, height: 380 };
+      const fake = fakeBackend();
+      render(<EditorCanvas backend={fake.backend} />);
+      act(() => fake.push(textFrame(["ab"])));
+      ctx.calls.length = 0;
+      await act(async () => fake.fontLoaded(true));
+      expect(ctx.font).toContain('"JetBrains Mono"');
+      expect(texts(ctx.calls)).toContain("ab");
+      expect(fake.resize).toHaveBeenCalled();
+    });
+
+    it("keeps the fallback measurement when the font cannot load", async () => {
+      const fake = fakeBackend();
+      render(<EditorCanvas backend={fake.backend} />);
+      act(() => fake.push(textFrame(["ab"])));
+      ctx.calls.length = 0;
+      await act(async () => fake.fontLoaded(false));
+      expect(ctx.calls).toEqual([]);
+    });
+  });
+
+  describe("monospace font of the app", () => {
+    afterEach(() => document.documentElement.style.removeProperty("--font-mono"));
+
+    it("shares the editor's font list, following guifont", async () => {
+      const fake = fakeBackend();
+      render(<EditorCanvas backend={fake.backend} />);
+      const mono = () => document.documentElement.style.getPropertyValue("--font-mono");
+      expect(mono()).toBe('"JetBrains Mono", ui-monospace, monospace');
+      act(() =>
+        fake.push(textFrame(["x"], { font: { families: ["Fira Code"], size: 12, linespace: 0 } })),
+      );
+      expect(mono()).toBe('"Fira Code", "JetBrains Mono", ui-monospace, monospace');
+      await act(async () => fake.fallbacks(["Symbols Nerd Font Mono"]));
+      expect(mono()).toBe(
+        '"Fira Code", "Symbols Nerd Font Mono", "JetBrains Mono", ui-monospace, monospace',
+      );
     });
   });
 
@@ -491,6 +539,7 @@ describe("EditorCanvas", () => {
       mouse: () => Promise.reject("no mouse"),
       paste: () => Promise.reject("clipboard locked"),
       fontFallbacks: () => Promise.reject("no fonts"),
+      loadFont: () => Promise.reject("broken"),
     };
     render(<EditorCanvas backend={backend} onError={onError} />);
     act(() => onFrame?.(textFrame(["ab"])));
@@ -505,9 +554,10 @@ describe("EditorCanvas", () => {
       clientX: 1,
       clientY: 1,
     });
-    await waitFor(() => expect(onError).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(6));
     expect(onError.mock.calls.map((c) => c[0]).sort()).toEqual([
       "cannot detect icon fonts: no fonts",
+      "cannot load the editor font: broken",
       "cannot paste: clipboard locked",
       "cannot resize editor: too big",
       "cannot send input: not running",

@@ -25,7 +25,7 @@ import { describeError } from "../errorForwarding";
 import { CursorBlinker, cursorStyle, restartsBlink } from "./blink";
 import { CursorAnimation, type Rect } from "./cursorAnimation";
 import { FOCUS_EDITOR_EVENT } from "./focus";
-import { DEFAULT_FONT, fontSpecFrom } from "./font";
+import { applyMonoFont, DEFAULT_FONT, fontSpecFrom, loadBundledFont } from "./font";
 import { GridBuffer } from "./gridBuffer";
 import { escapeText, isPasteShortcut, toNvimKey } from "./keys";
 import { buttonName, cellAt, isPrimaryPaste, modifierString, WheelAccumulator } from "./mouse";
@@ -53,6 +53,8 @@ export type EditorBackend = {
   paste: (source: PasteSource) => Promise<void>;
   /** Installed icon fonts to append to the font list. */
   fontFallbacks: () => Promise<string[]>;
+  /** Loads the bundled font; `true` once it can be measured. */
+  loadFont?: () => Promise<boolean>;
   /** `[editor]` settings; without them the cursor is not animated. */
   settings?: () => Promise<EditorSettings>;
 };
@@ -64,6 +66,7 @@ const defaultBackend: EditorBackend = {
   mouse: sendEditorMouse,
   paste: pasteIntoEditor,
   fontFallbacks: getFontFallbacks,
+  loadFont: () => loadBundledFont(),
   settings: getEditorSettings,
 };
 
@@ -143,6 +146,7 @@ export function EditorCanvas({
     bufferRef.current = buffer;
     let metrics = measureCell(ctx, DEFAULT_FONT);
     metricsRef.current = metrics;
+    applyMonoFont(DEFAULT_FONT.family);
     let fontSettings: FontSettings | null = null;
     let iconFallbacks: string[] = [];
     const colors = themeColors(canvas);
@@ -160,8 +164,11 @@ export function EditorCanvas({
     };
 
     const remeasure = () => {
-      metrics = measureCell(ctx, fontSpecFrom(fontSettings, iconFallbacks));
+      const font = fontSpecFrom(fontSettings, iconFallbacks);
+      metrics = measureCell(ctx, font);
       metricsRef.current = metrics;
+      // The result grid and other monospace text use the editor's font list.
+      applyMonoFont(font.family);
     };
 
     // Cursor blinking and the hollow unfocused cursor. Blink phase changes and
@@ -258,6 +265,13 @@ export function EditorCanvas({
       }
     };
 
+    /** A new font: new cell size, so redraw everything and fit the grid again. */
+    const refont = () => {
+      remeasure();
+      draw({ all: true });
+      requestResize();
+    };
+
     const onFrame = (frame: GridFrame) => {
       if (!active) {
         return;
@@ -301,11 +315,18 @@ export function EditorCanvas({
           return;
         }
         iconFallbacks = families;
-        remeasure();
-        draw({ all: true });
-        requestResize();
+        refont();
       })
       .catch(report("cannot detect icon fonts"));
+    // Measured with a fallback until the bundled font has loaded.
+    backend
+      .loadFont?.()
+      .then((loaded) => {
+        if (active && loaded) {
+          refont();
+        }
+      })
+      .catch(report("cannot load the editor font"));
     const observer = new ResizeObserver(requestResize);
     observer.observe(container);
     const input = inputRef.current;

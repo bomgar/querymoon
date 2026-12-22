@@ -90,6 +90,9 @@ cursor, modes). Changed rows (full content as highlight runs) go to the frontend
 through a Tauri `Channel`; the frontend draws them on a canvas 2D. Input goes
 through a hidden textarea (keys, IME) and pointer events (mouse). The frontend
 measures the pane and asks Neovim to resize the grid when the cell count changes.
+The font comes from `guifont`, else the bundled JetBrains Mono (`ui/src/fonts.css`,
+loaded before measuring); the editor's font list is also the CSS variable
+`--font-mono` that the result grid uses (ADR 0037).
 Keys, pastes, mouse and resize enter one ordered queue per Neovim session that a
 single task drains, so they arrive in the order they were sent. The terminal paste
 shortcuts and (Linux) middle click are caught in the frontend (`keys.ts`,

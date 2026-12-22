@@ -241,9 +241,11 @@ if vim.g.querymoon then
 end
 ```
 
-- **Fonts:** taken from `guifont` (comma-separated fallbacks work). Nerd Font icons
-  are found automatically among your installed fonts, even if `guifont` names a
-  font without them.
+- **Fonts:** taken from `guifont` (comma-separated fallbacks work). Without
+  `guifont`, the editor uses JetBrains Mono, which comes with the app. The result
+  table uses the editor's font too (at its own size). Nerd Font icons are found
+  automatically among your installed fonts, even if `guifont` names a font
+  without them.
 - **Cursor:** shape and blinking follow `guicursor`, like other Neovim GUIs. A mode
   blinks only when its `blinkwait`, `blinkon` and `blinkoff` are all set and
   non-zero (Neovim's default blinks only in terminal mode), e.g.

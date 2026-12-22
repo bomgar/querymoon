@@ -143,6 +143,7 @@ ui/                 # React + TypeScript frontend (Vite root)
   src/session/      # connection header above the editor, transaction guard (ask before
                     #   a session with an open transaction ends)
   src/theme/        # applies theme tokens as CSS variables (live)
+  src/fonts.css     # bundled JetBrains Mono (woff2 + OFL.txt in src/assets/fonts/)
   src/test/         # test setup and fixtures
 docs/product.md     # what querymoon is: principles, features, non-goals
 docs/architecture.md # components, flows, paths, testing
