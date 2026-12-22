@@ -47,3 +47,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0035 | [TypeScript types generated from the Rust types (ts-rs, not committed)](0035-typescript-types-from-rust.md) | Accepted |
 | 0036 | [The tree's expanded and selected nodes, remembered per working directory](0036-remembered-tree-state.md) | Accepted |
 | 0037 | [Bundled JetBrains Mono; the result grid uses the editor's font](0037-bundled-editor-font.md) | Accepted |
+| 0038 | [SQL formatting: whitespace only, line breaks by syntax](0038-sql-formatting.md) | Accepted |

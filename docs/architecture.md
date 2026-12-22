@@ -26,7 +26,7 @@ result panel").
 |---|---|
 | `crates/app` (`querymoon`) | Tauri app: startup glue, Tauri commands (thin wrappers), editor lifecycle, connection manager, execution (runs, paging, cancel), editing result cells, exports, theme, settings, file watcher |
 | `crates/nvim` (`querymoon-nvim`) | Find and version-check Neovim, spawn it, UI session (nvim-rs), redraw parsing and grid model; the embedded Lua plugin in `runtime/` |
-| `crates/lsp` (`querymoon-lsp`) | In-process language server (tower-lsp-server): documents, connection binding, `querymoon.run`/`querymoon.cancel`/commit/rollback/apply or abort edits, diagnostics, SQL analysis, completion/hover/definition; the app implements its `Executor` trait |
+| `crates/lsp` (`querymoon-lsp`) | In-process language server (tower-lsp-server): documents, connection binding, `querymoon.run`/`querymoon.cancel`/commit/rollback/apply or abort edits, diagnostics, SQL analysis, completion/hover/definition, formatting; the app implements its `Executor` trait |
 | `crates/db` (`querymoon-db`) | `connection.toml` schema, working-directory store, keychain secrets, drivers (PostgreSQL, MySQL / MariaDB, SQLite), statement splitter, paged execution (result columns know their table column), checks, schema catalog, CSV/TSV/JSON Lines writers |
 | `ui/` | React frontend: editor canvas, connection tree and dialogs, result panel, theme as CSS variables. `ui/src/backend.ts` is the only place that calls Tauri commands; the types it exchanges are generated from the Rust types (below) |
 
@@ -287,6 +287,13 @@ frontend calls `app_quit` once the transactions are ended.
   finds the completion context and the reference under the cursor in incomplete
   SQL (aliases, CTEs, subqueries, DML targets, `CREATE INDEX … ON` and
   `REFERENCES` tables for their column lists, the `ALTER TABLE` table).
+- **Formatting** (`format/`): the lexer's layout mode (comments as tokens,
+  PostgreSQL dollar quotes whole), statements from the splitter, a layout pass per
+  statement (line breaks and indentation by syntax), then a check that the tokens
+  are unchanged; the result is minimal whitespace edits. "Format statement" /
+  "Format selection" code actions run the plugin's client command
+  `querymoon.format`, which asks for `rangeFormatting` with the buffer's
+  indentation (decision record 0038).
 - **Catalog:** schemas, tables/views with columns, functions and the search path,
   loaded at once per connection, cached by the app, reloaded after DDL, on
   Refresh and when the connection's session closes. Completion, hover and definition combine analysis and catalog;

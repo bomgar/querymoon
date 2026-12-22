@@ -5,6 +5,7 @@ pub mod binding;
 pub mod diagnostics;
 pub mod documents;
 pub mod execute;
+pub mod format;
 pub mod intelligence;
 pub mod position;
 pub mod reserved;

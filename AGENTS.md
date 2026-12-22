@@ -125,6 +125,7 @@ crates/lsp/         # querymoon-lsp: in-process language server (tower-lsp-serve
                     #   the `SqlAnalysis` trait (analysis/, tolerant token-based impl), completion/
                     #   hover/definition from analysis + catalog (intelligence.rs),
                     #   reserved words per dialect for quoting (reserved.rs),
+                    #   whitespace-only formatting (format/),
                     #   per-statement run state for the sign column (run_state.rs);
                     #   the app implements its `Executor` trait
 crates/nvim/        # querymoon-nvim: find/version-check/spawn Neovim, UI session (nvim-rs)
