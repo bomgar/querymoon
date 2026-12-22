@@ -2636,6 +2636,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // One scenario; splitting it restarts Neovim per step.
     async fn shows_sql_and_appends_to_loaded_buffers() {
         let home = tempfile::tempdir().unwrap();
         let wd = home.path().join("work");
