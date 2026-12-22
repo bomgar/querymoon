@@ -1,8 +1,8 @@
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
-import type { ActiveBuffer } from "../backend";
+import type { ActiveBuffer, DdlObject } from "../backend";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
-import type { Row } from "./model";
+import { ddlTargetOf, type Row } from "./model";
 import { scrollParent, subtreeScroll } from "./scroll";
 import { matchedRows, typeAhead } from "./search";
 import { TreeSearchBox } from "./TreeSearchBox";
@@ -24,6 +24,13 @@ export type ConnectionActions = {
   onDeleteFile: (connectionId: string, name: string) => void;
   /** Makes a schema the connection's default (`null` clears it). */
   onSetDefaultSchema: (connectionId: string, schema: string | null) => void;
+  /** The DDL of a database object: shown in Neovim, copied, saved, appended. */
+  onShowDdl: (connectionId: string, object: DdlObject) => void;
+  onCopyDdl: (connectionId: string, object: DdlObject) => void;
+  onNewDdlFile: (connectionId: string, object: DdlObject) => void;
+  onAppendDdl: (connectionId: string, object: DdlObject, name: string) => void;
+  /** The names of a connection's SQL files (to append to). */
+  sqlFiles: (connectionId: string) => Promise<string[]>;
 };
 
 /** The schema node of a row, if it is one. */
@@ -248,7 +255,51 @@ export function ConnectionTree({
   const current = index >= 0 ? rows[index] : undefined;
   const highlights = search ? matchedRows(rows, search.matches) : undefined;
 
+  /** The engine tag of a connection (`postgres`, ...), if known. */
+  const engineOf = (id: string | null): string | null => {
+    const connection = rows.find(
+      (r) => r.item.type === "connection" && r.item.connection.id === id,
+    );
+    return connection?.item.type === "connection" ? connection.item.connection.engine : null;
+  };
+
+  /** Show, copy, save or append the DDL of a database object (none for other rows). */
+  const ddlItems = (row: Row): MenuItem[] => {
+    const parent = rows.find((r) => r.key === row.parentKey);
+    const target = ddlTargetOf(
+      row,
+      parent,
+      engineOf(connectionIdOf(row) ?? parent?.ref?.connectionId ?? null),
+    );
+    if (!target) {
+      return [];
+    }
+    const { connectionId: id, object } = target;
+    return [
+      { label: "Show DDL", onSelect: () => actions.onShowDdl(id, object) },
+      { label: "Copy DDL", onSelect: () => actions.onCopyDdl(id, object) },
+      { label: "Save DDL to new SQL file…", onSelect: () => actions.onNewDdlFile(id, object) },
+      {
+        label: "Append DDL to SQL file",
+        submenu: () =>
+          actions.sqlFiles(id).then((names) =>
+            names.length === 0
+              ? [{ label: "No SQL files yet", disabled: true }]
+              : names.map((name) => ({
+                  label: name,
+                  onSelect: () => actions.onAppendDdl(id, object, name),
+                })),
+          ),
+      },
+      { label: "Refresh connection", onSelect: () => tree.refreshConnection(id) },
+    ];
+  };
+
   const menuItems = (row: Row): MenuItem[] => {
+    const ddl = ddlItems(row);
+    if (ddl.length > 0) {
+      return ddl;
+    }
     const id = connectionIdOf(row);
     if (!id) {
       return [];
@@ -279,8 +330,7 @@ export function ConnectionTree({
         ];
       }
       const schema = schemaOf(row);
-      const engine = rows.find((r) => r.item.type === "connection" && r.item.connection.id === id);
-      const kind = engine?.item.type === "connection" ? engine.item.connection.engine : null;
+      const kind = engineOf(id);
       // A MySQL server's databases are its schemas.
       const level = kind === "mysql" ? "database" : "schema";
       if (schema && (kind === "postgres" || kind === "mysql")) {

@@ -496,7 +496,7 @@ pub async fn ddl_new_file(
 }
 
 /// Appends the DDL of a tree object to a SQL file of its connection (to its
-/// buffer when Neovim has it loaded).
+/// buffer when Neovim has it loaded); returns the file's path.
 ///
 /// # Errors
 ///
@@ -509,9 +509,11 @@ pub async fn ddl_append(
     id: String,
     object: DdlObject,
     name: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let statements = crate::ddl::statements(&connections, &id, &object).await?;
-    crate::ddl::append(&connections, &editor, &id, &name, &statements).await
+    crate::ddl::append(&connections, &editor, &id, &name, &statements)
+        .await
+        .map(|p| p.display().to_string())
 }
 
 /// Forwards a frontend log message (e.g. an uncaught error) to the backend log.

@@ -501,6 +501,25 @@ body,
   color: var(--color-error);
 }
 
+.context-menu-item:disabled,
+.context-menu-item.disabled {
+  color: var(--color-muted);
+}
+
+.context-menu-item:disabled:hover {
+  background: none;
+}
+
+.context-menu-item.has-submenu {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+.context-menu-item.has-submenu::after {
+  content: "▸";
+}
+
 /* ---- Buttons ---- */
 
 button {

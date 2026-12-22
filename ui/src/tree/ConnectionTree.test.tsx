@@ -45,6 +45,11 @@ function actions(): ConnectionActions {
     onRenameFile: vi.fn(),
     onDuplicateFile: vi.fn(),
     onDeleteFile: vi.fn(),
+    onShowDdl: vi.fn(),
+    onCopyDdl: vi.fn(),
+    onNewDdlFile: vi.fn(),
+    onAppendDdl: vi.fn(),
+    sqlFiles: vi.fn(() => Promise.resolve([])),
   };
 }
 
@@ -585,6 +590,76 @@ describe("ConnectionTree", () => {
     fireEvent.contextMenu(screen.getByRole("treeitem", { name: /sales/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Use as default database" }));
     expect(a.onSetDefaultSchema).toHaveBeenCalledWith("my", "sales");
+  });
+
+  it("offers the DDL of tables and their indexes, constraints and triggers", async () => {
+    const a = actions();
+    a.sqlFiles = vi.fn(() => Promise.resolve(["a.sql", "b.sql"]));
+    const fake = fakeTreeBackend([summary("pg", { engine: "postgres" })]);
+    render(<Harness backend={fake.backend} actions={a} />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /pg/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /Tables/ }));
+    const users = await screen.findByRole("treeitem", { name: /users/ });
+    const table = { kind: "relation", schema: "main", name: "users" };
+    fireEvent.contextMenu(users);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show DDL" }));
+    expect(a.onShowDdl).toHaveBeenCalledWith("pg", table);
+    fireEvent.contextMenu(users);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy DDL" }));
+    expect(a.onCopyDdl).toHaveBeenCalledWith("pg", table);
+    fireEvent.contextMenu(users);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save DDL to new SQL file…" }));
+    expect(a.onNewDdlFile).toHaveBeenCalledWith("pg", table);
+    fireEvent.contextMenu(users);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Append DDL to SQL file" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "b.sql" }));
+    expect(a.sqlFiles).toHaveBeenCalledWith("pg");
+    expect(a.onAppendDdl).toHaveBeenCalledWith("pg", table, "b.sql");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // Leaves take their schema and table from the folder they are in.
+    fireEvent.doubleClick(users);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /Constraints/ }));
+    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /users_team_fkey/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show DDL" }));
+    expect(a.onShowDdl).toHaveBeenLastCalledWith("pg", {
+      kind: "constraint",
+      schema: "main",
+      relation: "users",
+      name: "users_team_fkey",
+      constraintKind: "foreignKey",
+    });
+    // Columns have no DDL of their own.
+    fireEvent.doubleClick(screen.getByRole("treeitem", { name: /Columns/ }));
+    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /^name/ }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.doubleClick(screen.getByRole("treeitem", { name: /Triggers/ }));
+    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /users_stamp/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Refresh connection" }));
+    expect(fake.refreshed).toEqual(["pg"]);
+  });
+
+  it("offers no DDL of SQLite constraints, which their table's DDL holds", async () => {
+    const a = actions();
+    const fake = fakeTreeBackend();
+    render(<Harness backend={fake.backend} actions={a} />);
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /Tables/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /users/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /Constraints/ }));
+    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /users_pkey/ }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.doubleClick(screen.getByRole("treeitem", { name: /Indexes/ }));
+    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /users_name/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy DDL" }));
+    expect(a.onCopyDdl).toHaveBeenCalledWith("local", {
+      kind: "index",
+      schema: "main",
+      relation: "users",
+      name: "users_name",
+    });
   });
 
   it("offers no default schema on SQLite", async () => {

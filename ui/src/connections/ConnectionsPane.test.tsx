@@ -4,8 +4,8 @@ import { FOCUS_EDITOR_EVENT } from "../editor/focus";
 import { TransactionGuardProvider } from "../session/TransactionGuard";
 import { fakeConnectionBackend, pgDetails } from "../test/connectionBackend";
 import { fakeSessionBackend, sessionState } from "../test/sessionBackend";
-import { fakeTreeBackend, summary } from "../test/treeBackend";
-import { ConnectionsPane, type FileBackend, NOT_DONE } from "./ConnectionsPane";
+import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
+import { ConnectionsPane, type DdlBackend, type FileBackend, NOT_DONE } from "./ConnectionsPane";
 
 function fileBackend(overrides: Partial<FileBackend> = {}): FileBackend {
   return {
@@ -18,6 +18,26 @@ function fileBackend(overrides: Partial<FileBackend> = {}): FileBackend {
     ...overrides,
   };
 }
+
+function ddlBackend(overrides: Partial<DdlBackend> = {}): DdlBackend {
+  return {
+    show: vi.fn().mockResolvedValue(undefined),
+    copy: vi.fn().mockResolvedValue(undefined),
+    newFile: vi.fn(),
+    append: vi.fn(),
+    ...overrides,
+  };
+}
+
+/** Opens the context menu of table `users` of connection `local`. */
+async function tableMenu() {
+  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
+  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /Tables/ }));
+  fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /users/ }));
+}
+
+const USERS = { kind: "relation", schema: "main", name: "users" };
 
 /** Opens the context menu of `report.sql` in connection `local`'s SQL files. */
 async function fileMenu() {
@@ -340,5 +360,96 @@ describe("ConnectionsPane", () => {
     fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /main/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Use as default schema" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the server refused");
+  });
+
+  it("shows and copies the DDL of a table, reporting failures", async () => {
+    const focused = vi.fn();
+    window.addEventListener(FOCUS_EDITOR_EVENT, focused);
+    const ddl = ddlBackend({ copy: vi.fn().mockRejectedValue("users no longer exists") });
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        ddlBackend={ddl}
+      />,
+    );
+    await tableMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show DDL" }));
+    await waitFor(() => expect(focused).toHaveBeenCalled());
+    expect(ddl.show).toHaveBeenCalledWith("local", USERS);
+    fireEvent.contextMenu(screen.getByRole("treeitem", { name: /users/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy DDL" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("users no longer exists");
+    expect(ddl.copy).toHaveBeenCalledWith("local", USERS);
+    window.removeEventListener(FOCUS_EDITOR_EVENT, focused);
+  });
+
+  it("saves the DDL to a new SQL file named after the object and opens it", async () => {
+    const files = fileBackend();
+    const ddl = ddlBackend({
+      newFile: vi.fn().mockResolvedValue("/w/connections/local/sql/users.sql"),
+    });
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={files}
+        ddlBackend={ddl}
+      />,
+    );
+    await tableMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save DDL to new SQL file…" }));
+    expect(screen.getByRole("dialog", { name: "Save the DDL of users" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/File name/)).toHaveValue("users.sql");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(files.open).toHaveBeenCalledWith("/w/connections/local/sql/users.sql"),
+    );
+    expect(ddl.newFile).toHaveBeenCalledWith("local", USERS, "users.sql");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("appends the DDL to one of the connection's SQL files and opens it", async () => {
+    const files = fileBackend();
+    const ddl = ddlBackend({
+      append: vi
+        .fn()
+        .mockResolvedValueOnce("/w/connections/local/sql/report.sql")
+        .mockRejectedValueOnce("the buffer is not modifiable"),
+    });
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={files}
+        ddlBackend={ddl}
+      />,
+    );
+    await tableMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Append DDL to SQL file" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "report.sql" }));
+    await waitFor(() =>
+      expect(files.open).toHaveBeenCalledWith("/w/connections/local/sql/report.sql"),
+    );
+    expect(ddl.append).toHaveBeenCalledWith("local", USERS, "report.sql");
+    fireEvent.contextMenu(screen.getByRole("treeitem", { name: /users/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Append DDL to SQL file" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "report.sql" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the buffer is not modifiable");
+  });
+
+  it("says when there is no SQL file to append to", async () => {
+    const tree = fakeTreeBackend([summary("local")], (ref) =>
+      Promise.resolve(ref.kind === "sqlFolder" ? [] : defaultChildren(ref)),
+    );
+    render(
+      <ConnectionsPane
+        treeBackend={tree.backend}
+        connectionBackend={fakeConnectionBackend().backend}
+      />,
+    );
+    await tableMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Append DDL to SQL file" }));
+    expect(await screen.findByRole("menuitem", { name: "No SQL files yet" })).toBeDisabled();
   });
 });

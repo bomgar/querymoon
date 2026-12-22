@@ -86,6 +86,7 @@ pub fn new_file(
 
 /// Appends the DDL to the SQL file `name` of connection `id`: to its buffer
 /// when Neovim has it loaded (unsaved, one change to undo), else to the file.
+/// Returns the file's path.
 ///
 /// # Errors
 ///
@@ -96,12 +97,12 @@ pub async fn append(
     id: &str,
     name: &str,
     statements: &[String],
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let path = crate::sql_files::existing(&connections.sql_dir(id)?, name)?;
-    if editor.append_to_file(&path, statements).await? {
-        return Ok(());
+    if !editor.append_to_file(&path, statements).await? {
+        append_to_file(&path, &ddl_text(statements))?;
     }
-    append_to_file(&path, &ddl_text(statements))
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -191,9 +192,10 @@ mod tests {
         );
         // Without a running editor, the file itself gets the DDL.
         let editor = Editor::default();
-        append(&connections, &editor, "local", "t.sql", &ddl)
+        let appended = append(&connections, &editor, "local", "t.sql", &ddl)
             .await
             .unwrap();
+        assert_eq!(appended.file_name().unwrap(), "t.sql");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "CREATE TABLE t (id integer primary key);\n\n\
