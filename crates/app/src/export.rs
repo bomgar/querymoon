@@ -408,6 +408,27 @@ mod tests {
         exports.cancel(99).await; // Unknown ids are ignored.
     }
 
+    #[tokio::test]
+    async fn cancellation_on_the_last_page_prevents_replacement() {
+        let (dir, exports) = setup();
+        seed_files(dir.path());
+        let req = request(dir.path(), "db", "select 1", Format::Csv);
+        let err = exports
+            .export(7, &req, |rows| {
+                assert_eq!(rows, 1);
+                // Set the same flag as cancel() at the last progress callback,
+                // when there is no further fetch to interrupt.
+                lock(&exports.running)[&7]
+                    .cancelled
+                    .store(true, Ordering::SeqCst);
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err, "Export cancelled");
+        assert_eq!(std::fs::read_to_string(&req.path).unwrap(), "previous");
+        assert_no_side_effects(dir.path());
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn overlapping_exports_publish_only_complete_files() {
         let (dir, exports) = setup();
