@@ -36,6 +36,12 @@ ttf-parser = "0.25.1"
 # TypeScript bindings for the frontend (decision record 0035); only for generation.
 ts-rs = { version = "12.0.1", optional = true }
 
+# Files on the clipboard in the formats Linux file managers paste (decision
+# record 0036); already in the build through Tauri. Must be Tauri's version: a
+# second gtk-sys cannot be linked (`links = "gtk-3"`), so a mismatch fails to build.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19.0"
+
 [features]
 # TypeScript bindings for the frontend: `cargo run --example bindings --features ts`
 # (`just bindings`). An example, not a bin: the bundles would ship every bin.

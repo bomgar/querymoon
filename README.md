@@ -227,7 +227,23 @@ The context menu of a SQL file also has **Rename…**, **Duplicate…** and
 **Delete…**. A file open in Neovim follows a rename and keeps unsaved changes.
 **Duplicate…** copies the saved file and opens the copy. **Delete…** asks first,
 says if the file has unsaved changes, and deletes it permanently (not to the
-trash); its buffer is closed. Files stay in their connection's `sql/` folder.
+trash); its buffer is closed.
+
+The tree knows the usual **shortcuts** (Ctrl on Linux, Cmd on macOS), also listed
+in its context menus:
+
+| Key | On | Does |
+|---|---|---|
+| Ctrl/Cmd+C | SQL file | copies the file to the system clipboard (paste it in a file manager such as Thunar, Nautilus, Dolphin or Finder too) |
+| Ctrl/Cmd+X | SQL file | cuts the file: pasting it moves it |
+| Ctrl/Cmd+V | connection, its SQL files | pastes the `.sql` files on the clipboard into the connection, from the tree or a file manager |
+| F2 | SQL file | renames it |
+| Delete, Cmd+Backspace | SQL file | deletes it (after asking) |
+| Ctrl/Cmd+C | database object | copies its name, quoted if needed |
+
+A pasted file whose name is taken in the connection gets a new name you choose
+(`<name>-copy.sql` is suggested); nothing is replaced. A moved file open in Neovim
+follows, keeps unsaved changes and runs against its new connection.
 
 ## Neovim integration
 

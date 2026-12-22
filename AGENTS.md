@@ -96,7 +96,9 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
                     #   examples/bindings.rs writes them (`just bindings`)
   src/{paths,config,workspace,logging}.rs  # tested logic
   src/editor.rs     # embedded Neovim lifecycle (start/restart/exit), EditorStatus, input
-  src/clipboard.rs  # reads the clipboard / primary selection for terminal-style paste
+  src/clipboard.rs  # reads the clipboard / primary selection for terminal-style paste;
+                    #   FileClipboard: SQL files copied/cut in the tree, as files on the clipboard
+                    #   (written with GTK on Linux, in the formats file managers paste)
   src/fonts.rs      # detects installed Nerd Fonts as icon fallbacks
   src/connections.rs # connection manager: tree children, sessions, save/delete/test
   src/passwords.rs  # password prompts: requests to the frontend, answers kept in memory
@@ -108,7 +110,8 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
   src/editing.rs    # editing result cells: editable or why not, UPDATEs from edited values
   src/runtime_dir.rs # private per-process dir: LSP socket + Lua runtime (stale ones cleaned)
   src/files.rs      # validation of files the frontend opens or creates
-  src/sql_files.rs  # rename, duplicate, delete SQL files in a connection's sql/ (buffers follow)
+  src/sql_files.rs  # rename, duplicate, delete SQL files in a connection's sql/ (buffers follow);
+                    #   paste plan + paste (copy, or move a cut file) from the clipboard
   src/theme.rs      # theme tokens from Neovim highlight groups + [theme] overrides
   src/export.rs     # export to a file: re-run on a separate session, stream pages
   src/result_settings.rs # copy format/header: [results] defaults + state.toml
@@ -181,6 +184,12 @@ not on the allowlist in `about.toml`. Extending the allowlist is a reviewed chan
   your own conclusions, so its review is unbiased. It posts its findings as inline
   PR comments. Check each comment against the code. Fix the ones that are correct.
   Reply to the ones that are wrong, explaining why, and reject them.
+- **When to review again.** One full review per PR. A fresh reviewer always finds
+  something, so further rounds need a reason: review again only when a fix is
+  substantial (a new mechanism, a new dependency, a rework), and then only that
+  change (name its commits), not the whole PR. Small, contained fixes need no new
+  round. Stop when a round finds no correctness bugs; nits and rejected comments
+  don't count.
 - **Clean up after a merge.** Once a PR is merged, remove its worktree
   (`git worktree remove .claude/worktrees/<name>`) and delete its local branch
   (`git branch -D <branch>`; squash merges need `-D`). The remote branch is deleted

@@ -483,6 +483,8 @@ body,
 }
 
 .context-menu-item {
+  display: flex;
+  gap: 24px;
   padding: 4px 12px;
   border: 0;
   background: none;
@@ -499,6 +501,11 @@ body,
 
 .context-menu-item.danger {
   color: var(--color-error);
+}
+
+.context-menu-shortcut {
+  margin-left: auto;
+  color: var(--color-muted);
 }
 
 /* ---- Buttons ---- */

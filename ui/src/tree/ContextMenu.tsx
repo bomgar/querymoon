@@ -1,7 +1,13 @@
 import { useEffect, useRef } from "react";
 import { useRestoreFocus } from "../focus";
 
-export type MenuItem = { label: string; onSelect: () => void; danger?: boolean };
+export type MenuItem = {
+  label: string;
+  onSelect: () => void;
+  danger?: boolean;
+  /** The entry's keyboard shortcut, shown next to its label. */
+  shortcut?: string;
+};
 
 /**
  * A small context menu at a screen position; closes on outside click or Escape
@@ -58,6 +64,11 @@ export function ContextMenu({
           }}
         >
           {item.label}
+          {item.shortcut && (
+            <span className="context-menu-shortcut" aria-hidden="true">
+              {item.shortcut}
+            </span>
+          )}
         </button>
       ))}
     </div>

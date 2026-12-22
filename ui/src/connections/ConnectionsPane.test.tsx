@@ -15,6 +15,9 @@ function fileBackend(overrides: Partial<FileBackend> = {}): FileBackend {
     duplicate: vi.fn(),
     isModified: vi.fn().mockResolvedValue(false),
     remove: vi.fn(),
+    copy: vi.fn().mockResolvedValue(undefined),
+    pastePlan: vi.fn().mockResolvedValue({ files: [], skipped: [] }),
+    paste: vi.fn(),
     ...overrides,
   };
 }
@@ -340,5 +343,120 @@ describe("ConnectionsPane", () => {
     fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /main/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Use as default schema" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the server refused");
+  });
+
+  it("copies and cuts SQL files with the keyboard and shows failures", async () => {
+    const copy = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce("no clipboard");
+    const files = fileBackend({ copy });
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={files}
+      />,
+    );
+    await fileMenu();
+    fireEvent.keyDown(document, { key: "Escape" });
+    const tree = screen.getByRole("tree");
+    fireEvent.keyDown(tree, { key: "c", ctrlKey: true });
+    expect(copy).toHaveBeenLastCalledWith("local", "report.sql", false);
+    fireEvent.keyDown(tree, { key: "x", ctrlKey: true });
+    expect(copy).toHaveBeenLastCalledWith("local", "report.sql", true);
+    expect(await screen.findByRole("alert")).toHaveTextContent("no clipboard");
+  });
+
+  it("pastes free names at once and asks for taken ones, one after another", async () => {
+    const plan = {
+      files: [
+        { source: "/x/a.sql", name: "a.sql", cut: false, taken: false, suggestion: "a.sql" },
+        { source: "/x/b.sql", name: "b.sql", cut: true, taken: true, suggestion: "b-copy.sql" },
+        { source: "/x/c.sql", name: "c.sql", cut: false, taken: true, suggestion: "c-copy.sql" },
+      ],
+      skipped: ["notes.txt"],
+    };
+    const paste = vi.fn().mockResolvedValue("/w/pasted.sql");
+    const files = fileBackend({ pastePlan: vi.fn().mockResolvedValue(plan), paste });
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={files}
+      />,
+    );
+    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
+    // A cut file is moved.
+    expect(await screen.findByRole("dialog", { name: "Move b.sql" })).toBeInTheDocument();
+    expect(paste).toHaveBeenCalledWith("local", "/x/a.sql", "a.sql");
+    expect(screen.getByRole("alert")).toHaveTextContent("Not pasted (not SQL files): notes.txt");
+    expect(screen.getByLabelText(/File name/)).toHaveValue("b-copy.sql");
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    expect(await screen.findByRole("dialog", { name: "Paste c.sql" })).toBeInTheDocument();
+    expect(paste).toHaveBeenLastCalledWith("local", "/x/b.sql", "b-copy.sql");
+    // Cancel skips the file.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(paste).toHaveBeenCalledTimes(2);
+  });
+
+  it("pastes with the keyboard and shows a failed paste plan", async () => {
+    const pastePlan = vi.fn().mockRejectedValue("cannot read the clipboard");
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={fileBackend({ pastePlan })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("treeitem", { name: /local/ }));
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "v", ctrlKey: true });
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot read the clipboard");
+    expect(pastePlan).toHaveBeenCalledWith("local");
+  });
+
+  it("pastes once at a time", async () => {
+    let planned: (plan: { files: never[]; skipped: string[] }) => void = () => {};
+    const pastePlan = vi.fn(
+      () =>
+        new Promise<{ files: never[]; skipped: string[] }>((resolve) => {
+          planned = resolve;
+        }),
+    );
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={fileBackend({ pastePlan })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("treeitem", { name: /local/ }));
+    const tree = screen.getByRole("tree");
+    fireEvent.keyDown(tree, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(tree, { key: "v", ctrlKey: true });
+    expect(pastePlan).toHaveBeenCalledTimes(1);
+    planned({ files: [], skipped: ["n.txt"] });
+    expect(await screen.findByRole("alert")).toHaveTextContent("n.txt");
+    // Done: the next paste runs.
+    fireEvent.keyDown(tree, { key: "v", ctrlKey: true });
+    expect(pastePlan).toHaveBeenCalledTimes(2);
+  });
+
+  it("copies the names of database objects", async () => {
+    const copyName = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce("no clipboard");
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        copyName={copyName}
+      />,
+    );
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
+    const schema = await screen.findByRole("treeitem", { name: /main/ });
+    fireEvent.click(schema);
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "c", ctrlKey: true });
+    expect(copyName).toHaveBeenCalledWith("local", "main");
+    fireEvent.contextMenu(schema);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy name" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("no clipboard");
   });
 });

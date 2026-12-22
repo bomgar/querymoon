@@ -22,6 +22,7 @@ import {
   sendEditorMouse,
 } from "../backend";
 import { describeError } from "../errorForwarding";
+import { isMac } from "../platform";
 import { CursorBlinker, cursorStyle, restartsBlink } from "./blink";
 import { CursorAnimation, type Rect } from "./cursorAnimation";
 import { FOCUS_EDITOR_EVENT } from "./focus";
@@ -88,8 +89,6 @@ function themeColors(element: Element): ThemeColors {
     background: read("--color-surface", "#1e2128"),
   };
 }
-
-const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /**
  * The default error handler. A module constant: the canvas setup depends on it,
