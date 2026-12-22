@@ -48,6 +48,7 @@ export function ContextMenu({
     [x, y],
   );
   const content = useRef<HTMLDivElement>(null);
+  const initialFocus = useRef(true);
   useRestoreFocus();
   useEffect(() => {
     // The editor cancels pointerdown and can stop it before Radix sees it.
@@ -69,7 +70,11 @@ export function ContextMenu({
           align="start"
           onEntryFocus={(event) => {
             event.preventDefault();
-            focusFirst(content.current);
+            // Radix also focuses the menu when the pointer leaves an item for a divider.
+            if (initialFocus.current) {
+              initialFocus.current = false;
+              focusFirst(content.current);
+            }
           }}
           onPointerDownOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}

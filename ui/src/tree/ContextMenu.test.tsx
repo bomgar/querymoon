@@ -226,6 +226,29 @@ describe("ContextMenu submenus", () => {
 });
 
 describe("ContextMenu groups", () => {
+  it("clears the highlight when the pointer moves onto a divider", async () => {
+    const user = userEvent.setup();
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        groups={[[{ label: "Show" }, { label: "Copy" }], [{ label: "Refresh" }]]}
+        onClose={vi.fn()}
+      />,
+    );
+    const first = screen.getByRole("menuitem", { name: "Show" });
+    const copy = screen.getByRole("menuitem", { name: "Copy" });
+    expect(first).toHaveFocus();
+    await user.hover(copy);
+    expect(copy).toHaveAttribute("data-highlighted");
+    await user.hover(screen.getByRole("separator"));
+    expect(screen.getByRole("menu")).toHaveFocus();
+    expect(first).not.toHaveAttribute("data-highlighted");
+    expect(copy).not.toHaveAttribute("data-highlighted");
+    await user.keyboard("{ArrowDown}");
+    expect(first).toHaveFocus();
+  });
+
   it("draws a line between groups, leaving out empty ones", () => {
     render(
       <ContextMenu
