@@ -88,6 +88,65 @@ describe("ConnectionTree", () => {
     expect(acts.onNew).toHaveBeenCalled();
   });
 
+  it("scrolls an expanded node's children into view, keeping the node visible", async () => {
+    // Fake layout: every row (and "Loading…" row) is 20px high, the scroll
+    // container shows 60px.
+    const ROW = 20;
+    let container: HTMLElement | null = null;
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const all = [...document.querySelectorAll(".tree-row")];
+      const scroll = container?.scrollTop ?? 0;
+      const span = (from: Element, to: Element) => {
+        const top = all.indexOf(from) * ROW - scroll;
+        return { top, bottom: (all.indexOf(to) + 1) * ROW - scroll };
+      };
+      let s = { top: 0, bottom: 0 };
+      if (this === container) {
+        s = { top: 0, bottom: 3 * ROW };
+      } else if (this.classList.contains("tree-row")) {
+        s = span(this, this);
+      } else if (this.getAttribute("role") === "none") {
+        const rows = [...this.querySelectorAll(".tree-row")];
+        const [first, last] = [rows[0], rows.at(-1)];
+        if (first && last) {
+          s = span(first, last);
+        }
+      }
+      return { ...s, left: 0, right: 0, width: 0, height: s.bottom - s.top } as DOMRect;
+    });
+    let release: () => void = () => {};
+    const fake = fakeTreeBackend([summary("first"), summary("second"), summary("third")]);
+    const original = fake.backend.children;
+    fake.backend.children = (ref) =>
+      new Promise((resolve) => {
+        release = () => resolve(original(ref));
+      });
+    const { container: root } = render(
+      <div style={{ overflowY: "auto" }}>
+        <Harness backend={fake.backend} actions={actions()} />
+      </div>,
+    );
+    container = root.firstElementChild as HTMLElement;
+    const row = await screen.findByRole("treeitem", { name: /third/ });
+    fireEvent.doubleClick(row);
+    // "Loading…" below third: one row further.
+    expect(container.scrollTop).toBe(ROW);
+    await act(async () => release());
+    await waitFor(() => expect(items()).toContain("SQL files1"));
+    // third and its two children: third at the top.
+    expect(container.scrollTop).toBe(2 * ROW);
+
+    // Expanding again with cached children (no loading) scrolls at once.
+    container.scrollTop = 0;
+    fireEvent.click(row);
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowLeft" });
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowRight" });
+    expect(container.scrollTop).toBe(2 * ROW);
+    rect.mockRestore();
+  });
+
   it("reports a failing connection list", async () => {
     const fake = fakeTreeBackend();
     fake.backend.list = () => Promise.reject("no permission");

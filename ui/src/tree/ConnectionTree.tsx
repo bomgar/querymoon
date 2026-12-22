@@ -2,7 +2,8 @@ import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from
 import type { ActiveBuffer } from "../backend";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
-import type { Row } from "./model";
+import { isWithin, type Row } from "./model";
+import { scrollParent, subtreeScroll } from "./scroll";
 import { matchedRows, typeAhead } from "./search";
 import { TreeSearchBox } from "./TreeSearchBox";
 import type { ConnectionTreeState } from "./useConnectionTree";
@@ -146,6 +147,61 @@ export function ConnectionTree({
     }
   }, [revealing, rows, revealDone]);
 
+  // Bring a node the user expanded into view with its children: while they
+  // load (the "Loading…" row) and once they are there.
+  const expanding = useRef<string | null>(null);
+  const { children } = tree;
+  useEffect(() => {
+    const key = expanding.current;
+    if (key === null) {
+      return;
+    }
+    const at = rows.findIndex((r) => r.key === key);
+    if (at < 0 || !rows[at]?.expanded) {
+      expanding.current = null;
+      return;
+    }
+    const status = children.get(key)?.status;
+    if (status === "loaded" || status === "error") {
+      expanding.current = null;
+    }
+    // The subtree's rows follow the node.
+    let lastKey = key;
+    for (const row of rows.slice(at + 1)) {
+      if (!isWithin(row.key, key)) {
+        break;
+      }
+      lastKey = row.key;
+    }
+    const node = document.getElementById(rowDomId(key));
+    // The wrapper of the last row also holds its "Loading…" / error row.
+    const end = document.getElementById(rowDomId(lastKey))?.parentElement;
+    const container = node && scrollParent(node);
+    if (!node || !end || !container) {
+      return;
+    }
+    const box = container.getBoundingClientRect();
+    // The search box stays on top of the tree's scrolled rows.
+    const header = searchRef.current?.closest(".tree-search")?.getBoundingClientRect();
+    const view = { top: Math.max(box.top, header?.bottom ?? box.top), bottom: box.bottom };
+    const subtree = {
+      top: node.getBoundingClientRect().top,
+      bottom: end.getBoundingClientRect().bottom,
+    };
+    const delta = subtreeScroll(view, subtree);
+    if (delta !== 0) {
+      container.scrollTop += delta;
+    }
+  }, [rows, children]);
+
+  /** Expands a row and scrolls what it shows into view. */
+  const expand = (row: Row) => {
+    expanding.current = row.key;
+    tree.expand(row);
+  };
+  /** Expands or collapses a row (see `expand`). */
+  const toggle = (row: Row) => (row.expanded ? tree.collapse(row) : expand(row));
+
   if (tree.listError) {
     return (
       <p className="tree-empty tree-error" role="alert">
@@ -228,7 +284,7 @@ export function ConnectionTree({
       items.push(
         status.state === "connected"
           ? { label: "Disconnect", onSelect: () => tree.disconnect(id) }
-          : { label: "Connect", onSelect: () => tree.expand(row) },
+          : { label: "Connect", onSelect: () => expand(row) },
         { label: "Refresh", onSelect: () => tree.refreshConnection(id) },
         { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
       );
@@ -250,7 +306,7 @@ export function ConnectionTree({
   /** Double-click / Enter: expands, opens a file or switches to a database. */
   const activate = (row: Row) => {
     if (row.ref) {
-      tree.toggle(row);
+      toggle(row);
       return;
     }
     const file = sqlFileOf(row);
@@ -284,7 +340,7 @@ export function ConnectionTree({
         break;
       case "ArrowRight":
         if (current?.ref && !current.expanded) {
-          tree.expand(current);
+          expand(current);
         } else if (current?.expanded && rows[index + 1]?.parentKey === current.key) {
           move(index + 1);
         }
@@ -449,7 +505,7 @@ export function ConnectionTree({
                     event.stopPropagation();
                     tree.select(row.key);
                     if (row.ref) {
-                      tree.toggle(row);
+                      toggle(row);
                     }
                   }}
                 >
