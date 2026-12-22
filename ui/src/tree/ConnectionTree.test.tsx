@@ -474,7 +474,8 @@ describe("ConnectionTree", () => {
       }
     };
     const fake = fakeTreeBackend([summary("local")], (ref) => Promise.resolve(schemaChildren(ref)));
-    render(<Harness backend={fake.backend} actions={actions()} />);
+    const acts = actions();
+    render(<Harness backend={fake.backend} actions={acts} />);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /main/ }));
     for (const label of ["Views", "Functions", "Procedures", "Sequences"]) {
@@ -496,6 +497,12 @@ describe("ConnectionTree", () => {
     icon(/^reset/, "procedure");
     icon(/^tickets/, "sequence");
     expect(screen.getByRole("treeitem", { name: /^add/ })).toHaveTextContent("(a int) → int");
+    // Routines and sequences are database objects: their names can be copied.
+    for (const name of ["add", "reset", "tickets"]) {
+      fireEvent.click(screen.getByRole("treeitem", { name: new RegExp(`^${name}`) }));
+      fireEvent.keyDown(screen.getByRole("tree"), { key: "c", ctrlKey: true });
+      expect(acts.onCopyName).toHaveBeenLastCalledWith("local", name);
+    }
   });
 
   it("draws columns as cells under a filled header; key columns keep their icons", async () => {
@@ -594,10 +601,12 @@ describe("ConnectionTree", () => {
     const table = await screen.findByRole("treeitem", { name: /^users/ });
     fireEvent.doubleClick(table);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Columns/ }));
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Triggers/ }));
     const tree = screen.getByRole("tree");
     for (const [row, name] of [
       [table, "users"],
       [await screen.findByRole("treeitem", { name: /^id/ }), "id"],
+      [await screen.findByRole("treeitem", { name: /^users_stamp/ }), "users_stamp"],
     ] as const) {
       fireEvent.click(row);
       fireEvent.keyDown(tree, { key: "c", ctrlKey: true });
@@ -605,12 +614,12 @@ describe("ConnectionTree", () => {
     }
     fireEvent.contextMenu(table);
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy name" }));
-    expect(acts.onCopyName).toHaveBeenCalledTimes(3);
+    expect(acts.onCopyName).toHaveBeenCalledTimes(4);
     fireEvent.click(group);
     fireEvent.keyDown(tree, { key: "c", ctrlKey: true });
     fireEvent.contextMenu(group);
     expect(screen.queryByRole("menuitem", { name: "Copy name" })).toBeNull();
-    expect(acts.onCopyName).toHaveBeenCalledTimes(3);
+    expect(acts.onCopyName).toHaveBeenCalledTimes(4);
   });
 
   it("offers new SQL files on connections and SQL folders", async () => {

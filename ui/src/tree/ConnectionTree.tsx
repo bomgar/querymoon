@@ -64,8 +64,11 @@ function objectNameOf(row: Row): string | null {
     case "database":
     case "schema":
     case "relation":
+    case "routine":
+    case "sequence":
     case "column":
     case "index":
+    case "trigger":
       return node.name;
     case "constraint":
       return node.name ?? null;

@@ -55,7 +55,8 @@ tree of files (#198).
 - **One paste, distinct names:** a name taken by an earlier file of the same
   paste counts as taken, and each taken file gets its own suggestion.
 - **Copy name** (Ctrl/Cmd+C or the context menu on a database, schema, table,
-  view, column, index or constraint) copies the bare name. It is quoted when the
+  view, function, procedure, sequence, column, index, constraint or trigger)
+  copies the bare name. It is quoted when the
   connection's dialect needs it, by the same rules as completion.
 
 ## Consequences
