@@ -431,6 +431,11 @@ describe("ConnectionTree", () => {
     expect(acts.onPasteFiles).toHaveBeenLastCalledWith("local");
     key({ key: "F2" });
     expect(acts.onRenameFile).toHaveBeenLastCalledWith("local", "report.sql");
+    // A held key does it once.
+    key({ key: "F2", repeat: true });
+    key({ key: "v", ctrlKey: true, repeat: true });
+    expect(acts.onRenameFile).toHaveBeenCalledTimes(1);
+    expect(acts.onPasteFiles).toHaveBeenCalledTimes(1);
     key({ key: "Delete" });
     expect(acts.onDeleteFile).toHaveBeenLastCalledWith("local", "report.sql");
     // The same from the context menu.

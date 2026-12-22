@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   type ActiveBuffer,
   copyObjectName,
@@ -137,7 +137,14 @@ export function ConnectionsPane({
     tree.reload();
   };
   const failed = (err: unknown) => setError(describeError(err));
+  // One paste at a time: a second one would plan with files the first is
+  // still pasting (false clashes, a cut file already moved).
+  const pasting = useRef(false);
   const pasteFiles = async (id: string) => {
+    if (pasting.current) {
+      return;
+    }
+    pasting.current = true;
     setError(null);
     try {
       const plan = await fileBackend.pastePlan(id);
@@ -151,6 +158,8 @@ export function ConnectionsPane({
       }
     } catch (err) {
       failed(err);
+    } finally {
+      pasting.current = false;
     }
   };
   /** The next file to name after one was pasted or skipped. */

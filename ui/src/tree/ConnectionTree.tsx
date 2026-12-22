@@ -401,6 +401,10 @@ export function ConnectionTree({
         break;
       default: {
         const shortcut = treeShortcut(event, isMac);
+        if (shortcut && event.repeat) {
+          // A held key does it once (one paste, one dialog).
+          break;
+        }
         if (shortcut) {
           const action = current && shortcutAction(current, shortcut);
           if (!action) {

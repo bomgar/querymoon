@@ -414,6 +414,33 @@ describe("ConnectionsPane", () => {
     expect(pastePlan).toHaveBeenCalledWith("local");
   });
 
+  it("pastes once at a time", async () => {
+    let planned: (plan: { files: never[]; skipped: string[] }) => void = () => {};
+    const pastePlan = vi.fn(
+      () =>
+        new Promise<{ files: never[]; skipped: string[] }>((resolve) => {
+          planned = resolve;
+        }),
+    );
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+        fileBackend={fileBackend({ pastePlan })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("treeitem", { name: /local/ }));
+    const tree = screen.getByRole("tree");
+    fireEvent.keyDown(tree, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(tree, { key: "v", ctrlKey: true });
+    expect(pastePlan).toHaveBeenCalledTimes(1);
+    planned({ files: [], skipped: ["n.txt"] });
+    expect(await screen.findByRole("alert")).toHaveTextContent("n.txt");
+    // Done: the next paste runs.
+    fireEvent.keyDown(tree, { key: "v", ctrlKey: true });
+    expect(pastePlan).toHaveBeenCalledTimes(2);
+  });
+
   it("copies the names of database objects", async () => {
     const copyName = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce("no clipboard");
     render(
