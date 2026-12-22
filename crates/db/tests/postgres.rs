@@ -1856,6 +1856,7 @@ async fn shows_ddl_that_recreates_the_objects() {
          create table measures (at date not null, v int) partition by range (at);
          create table measures_2026 partition of measures
            for values from ('2026-01-01') to ('2027-01-01');
+         create index measures_at on measures (at);
          create table base (a int);
          create table derived (b int) inherits (base);
          alter table parent enable row level security;
@@ -1946,6 +1947,11 @@ async fn shows_ddl_that_recreates_the_objects() {
             arguments: "m mood".into(),
         },
         relation("ticket"),
+        DdlObject::Index {
+            schema: schema.clone(),
+            relation: "measures".into(),
+            name: "measures_at".into(),
+        },
     ];
     let ddl_of = |objects: &[DdlObject]| {
         let session = &session;
@@ -2028,6 +2034,40 @@ async fn shows_ddl_that_recreates_the_objects() {
              ALTER TABLE emp ADD CONSTRAINT emp_code_ref FOREIGN KEY (boss) REFERENCES emp(code);\n"
         ),
         "{emp}"
+    );
+    // A partitioned table's index is created on its partitions too (not `ON
+    // ONLY` the table, which would leave it invalid where partitions exist).
+    let partitioned_index = "CREATE INDEX measures_at ON measures USING btree (at);\n";
+    assert!(
+        unqualified(&before[4]).ends_with(partitioned_index),
+        "{}",
+        before[4]
+    );
+    assert_eq!(unqualified(&before[21]), partitioned_index);
+    run_script(
+        &session,
+        &format!("drop index {schema}.measures_at; {}", before[21]),
+    )
+    .await;
+    let valid = session
+        .execute(
+            &format!(
+                "select count(*) from pg_index i join pg_class c on c.oid = i.indexrelid \
+                 join pg_namespace n on n.oid = c.relnamespace \
+                 where n.nspname = '{schema}' and i.indisvalid \
+                   and c.relname in ('measures_at', 'measures_2026_at_idx')"
+            ),
+            10,
+        )
+        .await
+        .unwrap();
+    let Outcome::Rows { page, .. } = valid else {
+        panic!("{valid:?}")
+    };
+    assert_eq!(
+        cells(&page.rows[0]),
+        [Some("2")],
+        "valid, also on the partition"
     );
     assert!(
         unqualified(&before[19])

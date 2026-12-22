@@ -153,17 +153,37 @@ const ADDED_LATER: &str = "select format('ALTER TABLE %s ADD CONSTRAINT %I ', $2
        and (con.contype = 'f' or not con.convalidated) \
      order by position(con.contype::text in 'pucxf'), con.conname";
 
+/// SQL for the `CREATE INDEX` of index `i` (`pg_index`, its `pg_class` as
+/// `ic`), from `pg_get_indexdef` as `def.d`. A partitioned table's index is
+/// printed `ON ONLY` the table, as `pg_dump` attaches each partition's index
+/// after; without `ONLY` it is created on the partitions too, so it also works
+/// on a table that has partitions already.
+macro_rules! index_def {
+    () => {
+        "case when ic.relkind = 'I' \
+              then overlay(def.d placing ' ON ' \
+                           from strpos(def.d, quote_ident(ic.relname) || ' ON ONLY ') \
+                                + length(quote_ident(ic.relname)) for 9) \
+              else def.d end"
+    };
+}
+
 /// `CREATE INDEX` of a relation's indexes (`$1` = oid) that no constraint
 /// creates, and that are not an index of a parent's partitioned index.
-const INDEXES: &str = "select pg_catalog.pg_get_indexdef(i.indexrelid) || ';' \
+const INDEXES: &str = concat!(
+    "select ",
+    index_def!(),
+    " || ';' \
      from pg_catalog.pg_index i \
      join pg_catalog.pg_class ic on ic.oid = i.indexrelid \
+     cross join lateral (select pg_catalog.pg_get_indexdef(i.indexrelid) d) def \
      where i.indrelid = $1 \
        and not exists (select 1 from pg_catalog.pg_constraint con \
                        where con.conindid = i.indexrelid and con.conrelid = i.indrelid \
                          and con.contype in ('p', 'u', 'x')) \
        and not ic.relispartition \
-     order by ic.relname";
+     order by ic.relname"
+);
 
 /// Triggers of a relation (`$1` = oid): `CREATE TRIGGER`, quoted name,
 /// `tgenabled`, `COMMENT ON TRIGGER` (`$2` = the quoted relation).
@@ -532,7 +552,10 @@ impl PgSession {
         // An index a constraint created is shown as that constraint.
         let rows = self
             .strings(
-                "select case when con.oid is null then pg_catalog.pg_get_indexdef(i.indexrelid) \
+                concat!(
+                    "select case when con.oid is null then ",
+                    index_def!(),
+                    " \
                         else format('ALTER TABLE %I.%I ADD CONSTRAINT %I ', \
                                     n.nspname, c.relname, con.conname) \
                              || pg_catalog.pg_get_constraintdef(con.oid, true) end || ';', \
@@ -542,12 +565,14 @@ impl PgSession {
                   where ds.objoid = ic.oid and ds.classoid = 'pg_catalog.pg_class'::regclass) \
                  from pg_catalog.pg_index i \
                  join pg_catalog.pg_class ic on ic.oid = i.indexrelid \
+                 cross join lateral (select pg_catalog.pg_get_indexdef(i.indexrelid) d) def \
                  join pg_catalog.pg_class c on c.oid = i.indrelid \
                  join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
                  left join pg_catalog.pg_constraint con \
                    on con.conindid = i.indexrelid and con.conrelid = c.oid \
                   and con.contype in ('p', 'u', 'x') \
-                 where n.nspname = $1 and c.relname = $2 and ic.relname = $3",
+                 where n.nspname = $1 and c.relname = $2 and ic.relname = $3"
+                ),
                 &[&schema, &relation, &name],
             )
             .await?;
