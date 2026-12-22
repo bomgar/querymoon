@@ -347,6 +347,7 @@ export function EditorCanvas({
     justComposedRef.current = false;
     const key = {
       key: event.key,
+      code: event.code,
       ctrlKey: event.ctrlKey,
       altKey: event.altKey,
       metaKey: event.metaKey,
@@ -362,6 +363,7 @@ export function EditorCanvas({
     const keys = toNvimKey(key, isMac);
     if (keys === null) {
       // Dead keys and IME: the text arrives via composition / input events.
+      // macOS menu shortcuts (Cmd+Q): not prevented, so the menu gets them.
       return;
     }
     event.preventDefault();

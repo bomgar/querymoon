@@ -44,6 +44,36 @@ describe("toNvimKey", () => {
     expect(toNvimKey(key("ArrowLeft", { altKey: true }), true)).toBe("<M-Left>");
   });
 
+  it("leaves the app menu's shortcuts to the menu on macOS", () => {
+    for (const k of ["q", "Q", "h", "m"]) {
+      expect(toNvimKey(key(k, { metaKey: true }), true)).toBeNull();
+    }
+    const hideOthers = key("˙", { code: "KeyH", metaKey: true, altKey: true });
+    expect(toNvimKey(hideOthers, true)).toBeNull();
+    const fullScreen = key("f", { code: "KeyF", metaKey: true, ctrlKey: true });
+    expect(toNvimKey(fullScreen, true)).toBeNull();
+  });
+
+  it("sends other Cmd keys and plain letters to Neovim on macOS", () => {
+    expect(toNvimKey(key("s", { metaKey: true }), true)).toBe("<D-s>");
+    expect(toNvimKey(key("w", { metaKey: true }), true)).toBe("<D-w>");
+    expect(toNvimKey(key("q", { metaKey: true, ctrlKey: true }), true)).toBe("<C-D-q>");
+    expect(toNvimKey(key("f", { code: "KeyF", metaKey: true }), true)).toBe("<D-f>");
+    expect(toNvimKey(key("f", { code: "KeyF", ctrlKey: true }), true)).toBe("<C-f>");
+    expect(toNvimKey(key("q"), true)).toBe("q");
+    expect(toNvimKey(key("q", { ctrlKey: true }), true)).toBe("<C-q>");
+  });
+
+  it("sends the same keys to Neovim on other platforms", () => {
+    for (const k of ["q", "h", "m"]) {
+      expect(toNvimKey(key(k, { metaKey: true }))).toBe(`<D-${k}>`);
+    }
+    const altH = key("h", { code: "KeyH", metaKey: true, altKey: true });
+    expect(toNvimKey(altH)).toBe("<M-D-h>");
+    const ctrlF = key("f", { code: "KeyF", metaKey: true, ctrlKey: true });
+    expect(toNvimKey(ctrlF)).toBe("<C-D-f>");
+  });
+
   it("ignores modifiers alone, composition and unknown named keys", () => {
     for (const k of ["Shift", "Control", "Meta", "Dead", "Process"]) {
       expect(toNvimKey(key(k))).toBeNull();
