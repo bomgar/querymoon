@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import * as Menu from "@radix-ui/react-menu";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { describeError } from "../errorForwarding";
 import { useRestoreFocus } from "../focus";
 
@@ -17,26 +18,18 @@ export type MenuItem = {
 /** Items that belong together; a menu draws a line between its groups. */
 export type MenuGroup = MenuItem[];
 
-/** A submenu's state: which item opened it, where, and its items. */
-type Open = {
-  label: string;
-  x: number;
-  y: number;
-  items: MenuItem[] | null;
-  /** Move focus into it once loaded (opened with a click or the keyboard). */
-  focus: boolean;
-};
+const placement = {
+  className: "context-menu",
+  collisionPadding: 5,
+  sticky: "always",
+  loop: true,
+} as const;
 
-/**
- * A small context menu at a screen position; closes on outside click or Escape
- * and gives focus back to where it was (so a dialog opened from it returns
- * focus there too). Its items come in groups, separated by a line (empty
- * groups are left out). Items may open a submenu to their right.
- *
- * Outside clicks are seen as `pointerdown` in the capture phase: the editor
- * cancels its `pointerdown`, which suppresses the `mousedown` that would follow,
- * and a handler stopping propagation must not keep the menu open either.
- */
+function focusFirst(menu: HTMLElement | null) {
+  menu?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus();
+}
+
+/** One controlled menu per view. The anchor can be a pointer or a virtual row. */
 export function ContextMenu({
   x,
   y,
@@ -48,135 +41,163 @@ export function ContextMenu({
   groups: MenuGroup[];
   onClose: () => void;
 }) {
-  const shown = groups.filter((group) => group.length > 0);
-  const items = shown.flat();
-  const ref = useRef<HTMLDivElement>(null);
-  const submenuRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<Open | null>(null);
+  const anchor = useMemo(
+    () => ({
+      current: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) },
+    }),
+    [x, y],
+  );
+  const content = useRef<HTMLDivElement>(null);
   useRestoreFocus();
   useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onPointer = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) {
-        onClose();
-      }
+    // The editor cancels pointerdown and can stop it before Radix sees it.
+    const outside = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.closest(".context-menu"))) onClose();
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    document.addEventListener("pointerdown", onPointer, true);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer, true);
-      document.removeEventListener("keydown", onKey);
-    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
   }, [onClose]);
-  useEffect(() => {
-    if (open?.focus && open.items) {
-      submenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-    }
-  }, [open]);
-
-  const openSubmenu = (item: MenuItem, button: HTMLElement, focus: boolean) => {
-    if (!item.submenu) {
-      setOpen(null);
-      return;
-    }
-    if (open?.label === item.label) {
-      if (focus && !open.focus) {
-        setOpen({ ...open, focus });
-      }
-      return;
-    }
-    const rect = button.getBoundingClientRect();
-    const label = item.label;
-    setOpen({ label, x: rect.right, y: rect.top, items: null, focus });
-    item.submenu().then(
-      (loaded) => setOpen((o) => (o?.label === label ? { ...o, items: loaded } : o)),
-      (err: unknown) =>
-        setOpen((o) =>
-          o?.label === label ? { ...o, items: [{ label: describeError(err), disabled: true }] } : o,
-        ),
-    );
-  };
-
-  const button = (item: MenuItem, parent: MenuItem | null) => (
-    <button
-      key={item.label}
-      type="button"
-      role="menuitem"
-      disabled={item.disabled}
-      aria-haspopup={item.submenu ? "menu" : undefined}
-      aria-expanded={item.submenu ? open?.label === item.label : undefined}
-      className={[
-        "context-menu-item",
-        item.danger ? "danger" : "",
-        item.submenu ? "has-submenu" : "",
-      ]
-        .filter((c) => c !== "")
-        .join(" ")}
-      onMouseEnter={(event) => {
-        if (parent === null) {
-          openSubmenu(item, event.currentTarget, false);
-        }
-      }}
-      onKeyDown={(event) => {
-        if (item.submenu && event.key === "ArrowRight") {
-          event.preventDefault();
-          openSubmenu(item, event.currentTarget, true);
-        } else if (parent !== null && event.key === "ArrowLeft") {
-          event.preventDefault();
-          setOpen(null);
-          ref.current
-            ?.querySelector<HTMLButtonElement>(":scope > button[aria-expanded='true']")
-            ?.focus();
-        }
-      }}
-      onClick={(event) => {
-        if (item.submenu) {
-          openSubmenu(item, event.currentTarget, true);
-          return;
-        }
-        onClose();
-        item.onSelect?.();
-      }}
-    >
-      {item.label}
-      {item.shortcut && (
-        <span className="context-menu-shortcut" aria-hidden="true">
-          {item.shortcut}
-        </span>
-      )}
-    </button>
-  );
 
   return (
-    <div ref={ref} className="context-menu" role="menu" style={{ left: x, top: y }}>
-      {shown.map((group, i) => (
-        <Fragment key={group[0]?.label}>
-          {i > 0 && <hr className="context-menu-separator" />}
-          {group.map((item) => button(item, null))}
-        </Fragment>
-      ))}
-      {open && (
-        <div
-          ref={submenuRef}
-          className="context-menu"
-          role="menu"
-          aria-label={open.label}
-          style={{ left: open.x, top: open.y }}
+    <Menu.Root open modal={false} onOpenChange={(open) => !open && onClose()}>
+      <Menu.Anchor virtualRef={anchor} />
+      <Menu.Portal>
+        <Menu.Content
+          {...placement}
+          ref={content}
+          side="right"
+          align="start"
+          onEntryFocus={(event) => {
+            event.preventDefault();
+            focusFirst(content.current);
+          }}
+          onPointerDownOutside={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
         >
-          {open.items === null ? (
-            <span className="context-menu-item disabled">Loading…</span>
-          ) : (
-            open.items.map((item) =>
-              button(item, items.find((i) => i.label === open.label) ?? null),
-            )
+          {groups
+            .filter((group) => group.length)
+            .map((group, i) => (
+              <Fragment key={group[0]?.label}>
+                {i > 0 && <Menu.Separator className="context-menu-separator" />}
+                <Items items={group} onClose={onClose} />
+              </Fragment>
+            ))}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+  return items.map((item) =>
+    item.submenu ? (
+      <Submenu
+        key={item.label}
+        label={item.label}
+        disabled={item.disabled}
+        load={item.submenu}
+        onClose={onClose}
+      />
+    ) : (
+      <Menu.Item
+        asChild
+        key={item.label}
+        disabled={item.disabled}
+        textValue={item.label}
+        onSelect={(event) => {
+          // Unmount in the same commit that opens a dialog so it inherits our focus target.
+          event.preventDefault();
+          onClose();
+          item.onSelect?.();
+        }}
+      >
+        <button
+          type="button"
+          disabled={item.disabled}
+          className={item.danger ? "context-menu-item danger" : "context-menu-item"}
+        >
+          {item.label}
+          {item.shortcut && (
+            <span className="context-menu-shortcut" aria-hidden="true">
+              {item.shortcut}
+            </span>
           )}
-        </div>
-      )}
-    </div>
+        </button>
+      </Menu.Item>
+    ),
+  );
+}
+
+function Submenu({
+  label,
+  disabled,
+  load,
+  onClose,
+}: {
+  label: string;
+  disabled?: boolean;
+  load: () => Promise<MenuItem[]>;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<MenuItem[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  const request = useRef(0);
+  const clicked = useRef(false);
+
+  function change(next: boolean) {
+    if (next === open) return;
+    setOpen(next);
+    const id = ++request.current;
+    setItems(null);
+    if (!next) {
+      clicked.current = false;
+      return;
+    }
+    load().then(
+      (result) => {
+        if (id === request.current) setItems(result);
+      },
+      (error) => {
+        if (id === request.current) setItems([{ label: describeError(error), disabled: true }]);
+      },
+    );
+  }
+
+  useEffect(() => {
+    // Keyboard entry focuses the loading menu. A hover alone leaves focus outside.
+    if (open && clicked.current) content.current?.focus();
+    if (items && document.activeElement === content.current) focusFirst(content.current);
+  }, [open, items]);
+
+  return (
+    <Menu.Sub open={open} onOpenChange={change}>
+      <Menu.SubTrigger
+        className="context-menu-item has-submenu"
+        disabled={disabled}
+        onClick={(event) => {
+          if (disabled) return;
+          clicked.current = true;
+          if (open) {
+            event.preventDefault();
+            content.current?.focus();
+            focusFirst(content.current);
+          }
+        }}
+      >
+        {label}
+      </Menu.SubTrigger>
+      <Menu.Portal>
+        <Menu.SubContent {...placement} ref={content}>
+          {items ? (
+            <Items items={items} onClose={onClose} />
+          ) : (
+            <Menu.Item disabled className="context-menu-item">
+              Loading…
+            </Menu.Item>
+          )}
+        </Menu.SubContent>
+      </Menu.Portal>
+    </Menu.Sub>
   );
 }

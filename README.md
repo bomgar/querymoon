@@ -231,6 +231,12 @@ The context menu of a SQL file also has **Rename…**, **Duplicate…** and
 says if the file has unsaved changes, and deletes it permanently (not to the
 trash); its buffer is closed.
 
+Press **Shift+F10** or the **Menu** key to open the active tree row’s context
+menu. In tree and result grid menus, use **↑/↓** to cycle through actions,
+**Home/End** to jump to the first or last action, or type the start of a label.
+**→** opens a submenu and **←** returns to its parent. **Enter** or **Space**
+chooses an action. **Esc** closes the menu.
+
 The tree knows the usual **shortcuts** (Ctrl on Linux, Cmd on macOS), also listed
 in its context menus:
 

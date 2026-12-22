@@ -474,11 +474,15 @@ body,
 /* ---- Context menu ---- */
 
 .context-menu {
-  position: fixed;
+  box-sizing: border-box;
+  max-width: var(--radix-popper-available-width);
+  max-height: var(--radix-popper-available-height);
+  overflow: auto;
+  overflow-wrap: anywhere;
   z-index: 10;
   display: flex;
   flex-direction: column;
-  min-width: 160px;
+  min-width: min(160px, var(--radix-popper-available-width));
   padding: 4px 0;
   background: var(--color-menu);
   border: 1px solid var(--color-border);
@@ -487,6 +491,7 @@ body,
 }
 
 .context-menu-item {
+  flex: none;
   display: flex;
   gap: 24px;
   padding: 4px 12px;
@@ -497,8 +502,8 @@ body,
   text-align: left;
 }
 
-.context-menu-item:hover,
-.context-menu-item:focus-visible {
+.context-menu-item[data-highlighted],
+.context-menu-item[aria-expanded="true"] {
   background: var(--color-menu-selection);
   outline: none;
 }
@@ -507,13 +512,8 @@ body,
   color: var(--color-error);
 }
 
-.context-menu-item:disabled,
-.context-menu-item.disabled {
+.context-menu-item[data-disabled] {
   color: var(--color-muted);
-}
-
-.context-menu-item:disabled:hover {
-  background: none;
 }
 
 .context-menu-separator {
