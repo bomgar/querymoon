@@ -51,8 +51,12 @@ always matches `Cargo.lock` and `pnpm-lock.yaml`. Sources:
 - Frontend: `pnpm licenses list --prod --json` through
   `packaging/licenses/frontend-notices.mjs`, which copies each package's
   `LICENSE*`/`COPYING*`/`NOTICE*` files.
+- Fonts: vendored in `ui/src/assets/fonts/` (JetBrains Mono, ADR 0037); the
+  recipe appends each font's `OFL.txt`. They are not packages, so the allowlist
+  check below does not see them: a new font needs a license checked by hand.
+  When the woff2 files are replaced, update the version named in the recipe.
 
-Both fail on a license not in the `accepted` list of `about.toml`, so `just
+The Rust and frontend checks fail on a license not in the `accepted` list of `about.toml`, so `just
 notices` is also the license check (`just check` runs it). To accept a new license,
 add it to that list after checking it is compatible with Apache-2.0
 distribution; a single crate can get an exception in its own section (as

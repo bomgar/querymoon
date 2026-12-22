@@ -205,6 +205,35 @@ function M.run(mode, lines)
   client:request("workspace/executeCommand", { command = "querymoon.run", arguments = { args } }, nil, buf)
 end
 
+--- The client command `querymoon.format` of the "Format statement" / "Format
+--- selection" code actions: formats the statements touching the range in its
+--- argument. Code action requests carry no indentation settings, so this asks
+--- for range formatting with the buffer's ('shiftwidth', 'expandtab').
+function M.format_command(command, ctx)
+  local buf = ctx.bufnr
+  local client = vim.lsp.get_client_by_id(ctx.client_id)
+  if not client or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  local params = {
+    textDocument = { uri = vim.uri_from_bufnr(buf) },
+    range = command.arguments[1].range,
+    options = {
+      tabSize = vim.lsp.util.get_effective_tabstop(buf),
+      insertSpaces = vim.bo[buf].expandtab,
+    },
+  }
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  client:request("textDocument/rangeFormatting", params, function(err, edits)
+    if err then
+      vim.notify("querymoon: formatting failed: " .. tostring(err.message), vim.log.levels.WARN)
+    elseif edits and vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_changedtick(buf) == tick then
+      -- Edits for an older text would land in the wrong places.
+      vim.lsp.util.apply_text_edits(edits, buf, client.offset_encoding)
+    end
+  end, buf)
+end
+
 --- Sends a command about the current buffer's connection to the server.
 local function connection_command(command)
   local buf = vim.api.nvim_get_current_buf()
@@ -460,6 +489,7 @@ local function start_client(buf)
     cmd = vim.lsp.rpc.connect(state.socket),
     root_dir = state.working_dir,
     handlers = { ["querymoon/runState"] = signs.handler },
+    commands = { ["querymoon.format"] = M.format_command },
     on_attach = function(client, bufnr)
       request_buffer_info(client, bufnr)
       map_keys(bufnr)

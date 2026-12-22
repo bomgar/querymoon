@@ -257,9 +257,11 @@ if vim.g.querymoon then
 end
 ```
 
-- **Fonts:** taken from `guifont` (comma-separated fallbacks work). Nerd Font icons
-  are found automatically among your installed fonts, even if `guifont` names a
-  font without them.
+- **Fonts:** taken from `guifont` (comma-separated fallbacks work). Without
+  `guifont`, the editor uses JetBrains Mono, which comes with the app. The result
+  table uses the editor's font too (at its own size). Nerd Font icons are found
+  automatically among your installed fonts, even if `guifont` names a font
+  without them.
 - **Cursor:** shape and blinking follow `guicursor`, like other Neovim GUIs. A mode
   blinks only when its `blinkwait`, `blinkon` and `blinkoff` are all set and
   non-zero (Neovim's default blinks only in terminal mode), e.g.
@@ -389,6 +391,32 @@ and keymaps (`K`, `gd`, …) work as usual.
 The schema is loaded once per connection and reloaded after statements that change
 it (`CREATE`, `ALTER`, `DROP`, …). For changes made elsewhere, use **Refresh** in
 the connection's context menu.
+
+### Formatting
+
+`vim.lsp.buf.format()` formats the file, `gq{motion}` (e.g. `gqip`, or `gq` on a
+selection) the statements it touches, and the code actions "Format statement" /
+"Format selection" the statement under the cursor or the selected ones. Formatting
+only ever changes whitespace: keywords keep their case, comments stay where they
+are. Clauses start lines, lists with several items get one item per line,
+`AND` / `OR` in conditions and subqueries are indented; lines are never wrapped at a
+width. `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` and `VALUES` statements are
+laid out; others (`CREATE TABLE`, functions, ...) keep their inner layout.
+Indentation follows the buffer's `shiftwidth` and `expandtab`.
+
+`gq` formats SQL because Neovim points `formatexpr` at the language server; to
+wrap text the built-in way (e.g. a long comment), use `gw`. If your config sets
+up its own SQL formatter (e.g. conform.nvim with pg_format or sqlfluff), you can
+leave it out in querymoon:
+
+```lua
+require("conform").setup({
+  formatters_by_ft = {
+    -- querymoon formats SQL itself
+    sql = not vim.g.querymoon and { "pg_format" } or nil,
+  },
+})
+```
 
 ### Default schema (PostgreSQL) and default database (MySQL)
 

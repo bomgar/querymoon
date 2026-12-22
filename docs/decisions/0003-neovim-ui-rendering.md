@@ -43,6 +43,9 @@ speed and input fidelity in a webview are the main technical risks.
 - Latest-value pattern for status: the backend keeps the value (command) and
   pushes changes (event); the frontend subscribes first, then fetches, and ignores
   a fetch older than an event.
+- 2026-12-22: without `guifont` the editor uses the bundled JetBrains Mono; with
+  it, the bundled font follows the `guifont` families and icon fallbacks (0037,
+  #207).
 
 ## Consequences
 

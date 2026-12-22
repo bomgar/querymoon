@@ -10,6 +10,7 @@ use crate::execute::{
     DocumentArgs, EditsArgs, Executor, PlannedStatement, ROLLBACK_COMMAND, RUN_COMMAND, RunArgs,
     RunMode, RunOutcome, RunRequest, TOGGLE_AUTO_COMMIT_COMMAND, TransactionAction, plan,
 };
+use crate::format::{self, Indent, Scope};
 use crate::intelligence;
 use crate::position::Encoding;
 use crate::position::offset_of;
@@ -29,14 +30,20 @@ use tower_lsp_server::ls_types::{
     ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
 };
 use tower_lsp_server::ls_types::{
-    CompletionOptions, CompletionParams, CompletionResponse, Documentation, GotoDefinitionParams,
+    CompletionOptions, CompletionParams, CompletionResponse, DocumentFormattingParams,
+    DocumentRangeFormattingParams, Documentation, FormattingOptions, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability, Location,
-    MarkedString, OneOf, Range,
+    MarkedString, OneOf, Range, TextEdit,
 };
 use tower_lsp_server::{Client, LanguageServer, LspService};
 
 /// Name the server reports and the Neovim client uses.
 pub const SERVER_NAME: &str = "querymoon";
+
+/// Client-side command (registered by the app's Neovim plugin) that formats the
+/// range in its argument: it asks for `textDocument/rangeFormatting` with the
+/// buffer's indentation settings, which code action requests do not carry.
+pub const FORMAT_COMMAND: &str = "querymoon.format";
 
 /// Message for running SQL in a file that belongs to no connection.
 pub const NOT_BOUND: &str = "This file belongs to no connection, so there is nothing to run it \
@@ -159,6 +166,52 @@ impl Shared {
         let dialect = self.context.executor.dialect(&connection).ok()?;
         let offset = offset_of(&document.text, position, self.encoding());
         Some((document.text, connection, dialect, offset))
+    }
+
+    /// A document's dialect: its connection's; `None` without one (formatting
+    /// then checks its result against every dialect).
+    fn dialect_of(
+        &self,
+        document: &crate::documents::Document,
+    ) -> Option<querymoon_db::split::Dialect> {
+        document
+            .connection
+            .as_ref()
+            .and_then(|c| self.context.executor.dialect(c).ok())
+    }
+
+    /// Formatting edits for a document, or `None` when it is not open or the
+    /// result would change more than whitespace.
+    fn format(
+        &self,
+        uri: &str,
+        options: &FormattingOptions,
+        scope: Option<Range>,
+    ) -> Option<Vec<TextEdit>> {
+        let document = self.context.documents.get(uri)?;
+        let dialect = self.dialect_of(&document);
+        let encoding = self.encoding();
+        let text = &document.text;
+        let scope = match scope {
+            Some(range) => Scope::Range(
+                offset_of(text, range.start, encoding)..offset_of(text, range.end, encoding),
+            ),
+            None => Scope::Document,
+        };
+        let indent = Indent::new(options.tab_size, options.insert_spaces);
+        let edits = format::format(text, dialect, &indent, &scope)?;
+        Some(
+            edits
+                .into_iter()
+                .map(|edit| TextEdit {
+                    range: Range::new(
+                        crate::position::position_of(text, edit.range.start, encoding),
+                        crate::position::position_of(text, edit.range.end, encoding),
+                    ),
+                    new_text: edit.text,
+                })
+                .collect(),
+        )
     }
 
     /// Checks the document's statements once typing has paused.
@@ -509,6 +562,20 @@ async fn run(shared: Shared, args: RunArgs) {
     shared.recheck_connection(&connection);
 }
 
+/// A code action that formats the statements touching `range` (the client's
+/// [`FORMAT_COMMAND`]).
+fn format_action(title: &str, range: Range) -> CodeActionOrCommand {
+    CodeActionOrCommand::CodeAction(CodeAction {
+        title: title.to_owned(),
+        command: Some(Command {
+            title: title.to_owned(),
+            command: FORMAT_COMMAND.to_owned(),
+            arguments: Some(vec![serde_json::json!({ "range": range })]),
+        }),
+        ..CodeAction::default()
+    })
+}
+
 /// A code action that runs SQL.
 fn run_action(title: &str, args: &RunArgs) -> CodeActionOrCommand {
     CodeActionOrCommand::CodeAction(CodeAction {
@@ -609,6 +676,8 @@ impl LanguageServer for Backend {
                 }),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
+                document_formatting_provider: Some(OneOf::Left(true)),
+                document_range_formatting_provider: Some(OneOf::Left(true)),
                 execute_command_provider: Some(ExecuteCommandOptions {
                     commands: [
                         RUN_COMMAND,
@@ -788,48 +857,77 @@ impl LanguageServer for Backend {
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let uri = params.text_document.uri.as_str().to_owned();
-        let bound = self
-            .shared
-            .context
-            .documents
-            .get(&uri)
-            .is_some_and(|d| d.connection.is_some());
-        if !bound {
+        let Some(document) = self.shared.context.documents.get(&uri) else {
             return Ok(None);
-        }
+        };
         let range = params.range;
+        let cursor = range.start == range.end;
         let mut actions = Vec::new();
-        if range.start == range.end {
+        if document.connection.is_some() {
+            if cursor {
+                actions.push(run_action(
+                    "Run statement",
+                    &RunArgs {
+                        uri: uri.clone(),
+                        mode: RunMode::Statement,
+                        position: Some(range.start),
+                        range: None,
+                    },
+                ));
+            } else {
+                actions.push(run_action(
+                    "Run selection",
+                    &RunArgs {
+                        uri: uri.clone(),
+                        mode: RunMode::Selection,
+                        position: None,
+                        range: Some(range),
+                    },
+                ));
+            }
             actions.push(run_action(
-                "Run statement",
+                "Run file",
                 &RunArgs {
-                    uri: uri.clone(),
-                    mode: RunMode::Statement,
-                    position: Some(range.start),
+                    uri,
+                    mode: RunMode::Buffer,
+                    position: None,
                     range: None,
                 },
             ));
-        } else {
-            actions.push(run_action(
-                "Run selection",
-                &RunArgs {
-                    uri: uri.clone(),
-                    mode: RunMode::Selection,
-                    position: None,
-                    range: Some(range),
+        }
+        let encoding = self.shared.encoding();
+        let text = &document.text;
+        let offsets = offset_of(text, range.start, encoding)..offset_of(text, range.end, encoding);
+        let dialect = self.shared.dialect_of(&document);
+        let dialect = dialect.unwrap_or(querymoon_db::split::Dialect::Postgres);
+        if format::has_statement(text, dialect, &Scope::Range(offsets)) {
+            actions.push(format_action(
+                if cursor {
+                    "Format statement"
+                } else {
+                    "Format selection"
                 },
+                range,
             ));
         }
-        actions.push(run_action(
-            "Run file",
-            &RunArgs {
-                uri,
-                mode: RunMode::Buffer,
-                position: None,
-                range: None,
-            },
-        ));
-        Ok(Some(actions))
+        Ok((!actions.is_empty()).then_some(actions))
+    }
+
+    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        Ok(self
+            .shared
+            .format(params.text_document.uri.as_str(), &params.options, None))
+    }
+
+    async fn range_formatting(
+        &self,
+        params: DocumentRangeFormattingParams,
+    ) -> Result<Option<Vec<TextEdit>>> {
+        Ok(self.shared.format(
+            params.text_document.uri.as_str(),
+            &params.options,
+            Some(params.range),
+        ))
     }
 
     async fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<LSPAny>> {

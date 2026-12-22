@@ -1,5 +1,5 @@
 //! The welcome page, messages for running SQL where it cannot run, and the run
-//! requests sent to the language server, against a real headless Neovim
+//! and format requests sent to the language server, against a real headless Neovim
 //! (0.13+). The user's config, data and state are isolated in a temporary
 //! directory.
 
@@ -422,6 +422,85 @@ async fn run_with_the_selection_range_keeps_a_characterwise_selection() {
     assert_eq!(
         run_range(&session, "2,3QuerymoonRun").await,
         ("selection".to_owned(), 1, 3)
+    );
+    session.kill().await;
+}
+
+#[tokio::test]
+async fn format_command_asks_with_the_buffers_indentation_and_applies_edits() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let (mut session, cwd) = start(sandbox.path(), "vim.g.querymoon_welcome = false").await;
+    let file = cwd.join("q.sql");
+    std::fs::write(&file, "select a, b from t;\n").unwrap();
+    // A stub client: records the request, answers with an edit when asked to.
+    let got = session
+        .nvim
+        .exec_lua(
+            r#"vim.cmd.edit(vim.fn.fnameescape(...))
+               vim.bo.shiftwidth = 2
+               vim.bo.expandtab = false
+               local client = { offset_encoding = "utf-16" }
+               function client:request(method, params, callback)
+                 _G.request = { method = method, params = params }
+                 _G.answer = callback
+               end
+               vim.lsp.get_client_by_id = function(id) return id == 7 and client or nil end
+               local range = { start = { line = 0, character = 2 }, ["end"] = { line = 0, character = 2 } }
+               local buf = vim.api.nvim_get_current_buf()
+               require("querymoon").format_command({ arguments = { { range = range } } }, { bufnr = buf, client_id = 7 })
+               local edit = { range = { start = { line = 0, character = 6 }, ["end"] = { line = 0, character = 7 } }, newText = "\n\t" }
+               _G.answer(nil, { edit })
+               local p = _G.request.params
+               return {
+                 _G.request.method, p.textDocument.uri == vim.uri_from_bufnr(buf),
+                 p.range.start.character, p.options.tabSize, p.options.insertSpaces,
+                 table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "|"),
+               }"#,
+            vec![Value::from(file.display().to_string())],
+        )
+        .await
+        .unwrap();
+    let got: Vec<_> = got.as_array().unwrap().iter().collect();
+    assert_eq!(got[0].as_str(), Some("textDocument/rangeFormatting"));
+    assert_eq!(got[1].as_bool(), Some(true));
+    assert_eq!(got[2].as_u64(), Some(2));
+    assert_eq!(got[3].as_u64(), Some(2), "tabSize from 'shiftwidth'");
+    assert_eq!(
+        got[4].as_bool(),
+        Some(false),
+        "insertSpaces from 'expandtab'"
+    );
+    assert_eq!(got[5].as_str(), Some("select|\ta, b from t;"));
+
+    // Answers for an older text, errors and unknown clients change nothing.
+    let got = lua(
+        &session,
+        r#"local buf = vim.api.nvim_get_current_buf()
+           local range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } }
+           require("querymoon").format_command({ arguments = { { range = range } } }, { bufnr = buf, client_id = 7 })
+           vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "-- typed meanwhile" })
+           local edit = { range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } }, newText = "  " }
+           _G.answer(nil, { edit })
+           require("querymoon").format_command({ arguments = { { range = range } } }, { bufnr = buf, client_id = 7 })
+           _G.answer({ message = "boom" }, nil)
+           _G.request = nil
+           require("querymoon").format_command({ arguments = { { range = range } } }, { bufnr = buf, client_id = 8 })
+           return { table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "|"), _G.request == nil }"#,
+    )
+    .await;
+    let got: Vec<_> = got.as_array().unwrap().iter().collect();
+    assert_eq!(
+        got[0].as_str(),
+        Some("select|\ta, b from t;|-- typed meanwhile")
+    );
+    assert_eq!(got[1].as_bool(), Some(true));
+    assert!(
+        notes(&session)
+            .await
+            .iter()
+            .any(|n| n.contains("formatting failed: boom")),
+        "{:?}",
+        notes(&session).await
     );
     session.kill().await;
 }

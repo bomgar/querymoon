@@ -46,4 +46,6 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0034 | [Renaming, duplicating and deleting SQL files from the tree](0034-sql-file-actions.md) | Accepted |
 | 0035 | [TypeScript types generated from the Rust types (ts-rs, not committed)](0035-typescript-types-from-rust.md) | Accepted |
 | 0036 | [The tree's expanded and selected nodes, remembered per working directory](0036-remembered-tree-state.md) | Accepted |
-| 0037 | [OS shortcuts in the tree: SQL files on the system clipboard](0037-tree-clipboard-shortcuts.md) | Accepted |
+| 0037 | [Bundled JetBrains Mono; the result grid uses the editor's font](0037-bundled-editor-font.md) | Accepted |
+| 0038 | [SQL formatting: whitespace only, line breaks by syntax](0038-sql-formatting.md) | Accepted |
+| 0039 | [OS shortcuts in the tree: SQL files on the system clipboard](0039-tree-clipboard-shortcuts.md) | Accepted |

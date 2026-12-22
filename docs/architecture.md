@@ -26,7 +26,7 @@ result panel").
 |---|---|
 | `crates/app` (`querymoon`) | Tauri app: startup glue, Tauri commands (thin wrappers), editor lifecycle, connection manager, execution (runs, paging, cancel), editing result cells, exports, theme, settings, file watcher |
 | `crates/nvim` (`querymoon-nvim`) | Find and version-check Neovim, spawn it, UI session (nvim-rs), redraw parsing and grid model; the embedded Lua plugin in `runtime/` |
-| `crates/lsp` (`querymoon-lsp`) | In-process language server (tower-lsp-server): documents, connection binding, `querymoon.run`/`querymoon.cancel`/commit/rollback/apply or abort edits, diagnostics, SQL analysis, completion/hover/definition; the app implements its `Executor` trait |
+| `crates/lsp` (`querymoon-lsp`) | In-process language server (tower-lsp-server): documents, connection binding, `querymoon.run`/`querymoon.cancel`/commit/rollback/apply or abort edits, diagnostics, SQL analysis, completion/hover/definition, formatting; the app implements its `Executor` trait |
 | `crates/db` (`querymoon-db`) | `connection.toml` schema, working-directory store, keychain secrets, drivers (PostgreSQL, MySQL / MariaDB, SQLite), statement splitter, paged execution (result columns know their table column), checks, schema catalog, CSV/TSV/JSON Lines writers |
 | `ui/` | React frontend: editor canvas, connection tree and dialogs, result panel, theme as CSS variables. `ui/src/backend.ts` is the only place that calls Tauri commands; the types it exchanges are generated from the Rust types (below) |
 
@@ -90,6 +90,9 @@ cursor, modes). Changed rows (full content as highlight runs) go to the frontend
 through a Tauri `Channel`; the frontend draws them on a canvas 2D. Input goes
 through a hidden textarea (keys, IME) and pointer events (mouse). The frontend
 measures the pane and asks Neovim to resize the grid when the cell count changes.
+The font comes from `guifont`, else the bundled JetBrains Mono (`ui/src/fonts.css`,
+loaded before measuring); the editor's font list is also the CSS variable
+`--font-mono` that the result grid uses (ADR 0037).
 Keys, pastes, mouse and resize enter one ordered queue per Neovim session that a
 single task drains, so they arrive in the order they were sent. The terminal paste
 shortcuts and (Linux) middle click are caught in the frontend (`keys.ts`,
@@ -141,7 +144,7 @@ Paste is two steps: `sql_files_paste_plan` reads the clipboard's files and says
 which are SQL files and which names are taken in the target `sql/`. Then
 `sql_file_paste` copies or moves one file, with the name the user chose for a
 taken one (`sql_files::paste`). A move makes the buffer follow like a rename
-(ADR 0037).
+(ADR 0039).
 
 A connection session has **two database connections**: a *metadata* connection
 (tree, live checks, catalog) and an *execution* connection (runs). Metadata work
@@ -294,6 +297,13 @@ frontend calls `app_quit` once the transactions are ended.
   finds the completion context and the reference under the cursor in incomplete
   SQL (aliases, CTEs, subqueries, DML targets, `CREATE INDEX … ON` and
   `REFERENCES` tables for their column lists, the `ALTER TABLE` table).
+- **Formatting** (`format/`): the lexer's layout mode (comments as tokens,
+  PostgreSQL dollar quotes whole), statements from the splitter, a layout pass per
+  statement (line breaks and indentation by syntax), then a check that the tokens
+  are unchanged; the result is minimal whitespace edits. "Format statement" /
+  "Format selection" code actions run the plugin's client command
+  `querymoon.format`, which asks for `rangeFormatting` with the buffer's
+  indentation (decision record 0038).
 - **Catalog:** schemas, tables/views with columns, functions and the search path,
   loaded at once per connection, cached by the app, reloaded after DDL, on
   Refresh and when the connection's session closes. Completion, hover and definition combine analysis and catalog;

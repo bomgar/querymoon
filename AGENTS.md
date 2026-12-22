@@ -128,6 +128,7 @@ crates/lsp/         # querymoon-lsp: in-process language server (tower-lsp-serve
                     #   the `SqlAnalysis` trait (analysis/, tolerant token-based impl), completion/
                     #   hover/definition from analysis + catalog (intelligence.rs),
                     #   reserved words per dialect for quoting (reserved.rs),
+                    #   whitespace-only formatting (format/),
                     #   per-statement run state for the sign column (run_state.rs);
                     #   the app implements its `Executor` trait
 crates/nvim/        # querymoon-nvim: find/version-check/spawn Neovim, UI session (nvim-rs)
@@ -146,6 +147,7 @@ ui/                 # React + TypeScript frontend (Vite root)
   src/session/      # connection header above the editor, transaction guard (ask before
                     #   a session with an open transaction ends)
   src/theme/        # applies theme tokens as CSS variables (live)
+  src/fonts.css     # bundled JetBrains Mono (woff2 + OFL.txt in src/assets/fonts/)
   src/test/         # test setup and fixtures
 docs/product.md     # what querymoon is: principles, features, non-goals
 docs/architecture.md # components, flows, paths, testing

@@ -401,6 +401,12 @@ async fn initialize_reports_capabilities() {
     );
     assert_eq!(result["capabilities"]["hoverProvider"], true);
     assert_eq!(result["capabilities"]["definitionProvider"], true);
+    assert_eq!(result["capabilities"]["documentFormattingProvider"], true);
+    assert_eq!(
+        result["capabilities"]["documentRangeFormattingProvider"],
+        true
+    );
+    // The format command is the client's (it knows the indentation settings).
     assert_eq!(
         result["capabilities"]["executeCommandProvider"]["commands"],
         json!([
@@ -813,14 +819,15 @@ async fn unbound_files_cannot_run() {
             .contains("belongs to no connection"),
         "{message}"
     );
-    // No code actions either.
+    // No run code actions either; formatting works without a connection.
     let actions = client
         .request(
             "textDocument/codeAction",
             json!({"textDocument": {"uri": uri}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "context": {"diagnostics": []}}),
         )
         .await;
-    assert_eq!(actions, Value::Null);
+    assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
+    assert_eq!(actions[0]["title"], "Format statement");
     client
         .request(
             "workspace/executeCommand",
@@ -961,7 +968,7 @@ async fn offers_run_code_actions() {
         .iter()
         .map(|a| a["title"].as_str().unwrap())
         .collect();
-    assert_eq!(titles, ["Run statement", "Run file"]);
+    assert_eq!(titles, ["Run statement", "Run file", "Format statement"]);
     let command = &at_cursor[0]["command"];
     assert_eq!(command["command"], "querymoon.run");
     assert_eq!(
@@ -980,6 +987,107 @@ async fn offers_run_code_actions() {
     assert_eq!(
         selected[1]["command"]["arguments"][0],
         json!({"uri": f.uri, "mode": "buffer"})
+    );
+    // Formatting runs on the client, with the request's range.
+    assert_eq!(selected[2]["title"], "Format selection");
+    assert_eq!(
+        selected[2]["command"],
+        json!({
+            "title": "Format selection",
+            "command": "querymoon.format",
+            "arguments": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 4}}}]
+        })
+    );
+    // Between statements there is nothing to format.
+    f.client
+        .notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": f.uri, "version": 2}, "contentChanges": [{"text": "select 1;\n\n\nselect 2;"}]}),
+        )
+        .await;
+    let between = f
+        .client
+        .request(
+            "textDocument/codeAction",
+            json!({"textDocument": {"uri": f.uri}, "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}}, "context": {"diagnostics": []}}),
+        )
+        .await;
+    let titles: Vec<&str> = between
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Run statement", "Run file"]);
+}
+
+#[tokio::test]
+async fn formats_documents_and_ranges_with_whitespace_edits() {
+    let mut f = fixture("pg", "select 'ä',b from t;\nselect  1").await;
+    let options = json!({"tabSize": 2, "insertSpaces": true});
+    let edits = f
+        .client
+        .request(
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": f.uri}, "options": options}),
+        )
+        .await;
+    // UTF-8 positions (negotiated): `ä` counts two.
+    assert_eq!(
+        edits,
+        json!([
+            {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": "\n  "},
+            {"range": {"start": {"line": 0, "character": 12}, "end": {"line": 0, "character": 12}}, "newText": "\n  "},
+            {"range": {"start": {"line": 0, "character": 13}, "end": {"line": 0, "character": 14}}, "newText": "\n"},
+            {"range": {"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 8}}, "newText": " "},
+        ])
+    );
+    // A range formats only the statements it touches.
+    let edits = f
+        .client
+        .request(
+            "textDocument/rangeFormatting",
+            json!({"textDocument": {"uri": f.uri}, "options": options, "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}}),
+        )
+        .await;
+    assert_eq!(
+        edits,
+        json!([{"range": {"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 8}}, "newText": " "}])
+    );
+    // Unknown documents: nothing.
+    let none = f
+        .client
+        .request(
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": "file:///nope.sql"}, "options": options}),
+        )
+        .await;
+    assert_eq!(none, Value::Null);
+}
+
+#[tokio::test]
+async fn formats_unbound_files_in_utf16_with_tabs() {
+    let (mut client, uri, _dir) = fixture_unbound().await;
+    client
+        .notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": "select '😀', b from t"}]}),
+        )
+        .await;
+    let edits = client
+        .request(
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": uri}, "options": {"tabSize": 8, "insertSpaces": false}}),
+        )
+        .await;
+    // UTF-16: the emoji counts two.
+    assert_eq!(
+        edits,
+        json!([
+            {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": "\n\t"},
+            {"range": {"start": {"line": 0, "character": 12}, "end": {"line": 0, "character": 13}}, "newText": "\n\t"},
+            {"range": {"start": {"line": 0, "character": 14}, "end": {"line": 0, "character": 15}}, "newText": "\n"},
+        ])
     );
 }
 

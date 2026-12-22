@@ -1,5 +1,6 @@
 //! A forgiving SQL tokenizer: never fails, unterminated strings and comments run to
-//! the end. Comments and whitespace are dropped.
+//! the end. Whitespace is dropped; comments too, except for the formatter
+//! ([`tokenize_layout`]).
 
 use querymoon_db::split::Dialect;
 use std::ops::Range;
@@ -20,6 +21,10 @@ pub enum Kind {
     Semicolon,
     /// Any other operator or symbol.
     Symbol,
+    /// A `--` (MySQL also `#`) comment, without its line break.
+    LineComment,
+    /// A `/* ... */` comment.
+    BlockComment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +51,12 @@ impl Token {
 
 fn ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Part of a name when laying out: like the databases (and the statement
+/// splitter), any non-ASCII character, Unicode spaces such as U+00A0 included.
+fn layout_ident_char(c: char) -> bool {
+    ident_char(c) || !c.is_ascii()
 }
 
 /// The end (char index) and name of a quoted identifier opening at `i`;
@@ -89,17 +100,125 @@ fn string_end(chars: &[(usize, char)], i: usize, backslash: bool) -> usize {
     chars.len()
 }
 
+/// The end (char index) of a PostgreSQL dollar-quoted string opening at `i`
+/// (`$$...$$`, `$tag$...$tag$`), or `None` if no tag opens there (`$1` is a
+/// parameter).
+fn dollar_quoted_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    if chars.get(j).is_some_and(|p| p.1.is_ascii_digit()) {
+        return None;
+    }
+    while j < chars.len()
+        && chars[j].1 != '$'
+        && (chars[j].1.is_alphanumeric() || chars[j].1 == '_')
+    {
+        j += 1;
+    }
+    if chars.get(j).map(|p| p.1) != Some('$') {
+        return None;
+    }
+    let tag: Vec<char> = chars[i..=j].iter().map(|p| p.1).collect();
+    let body = j + 1;
+    Some(
+        (body..chars.len())
+            .find(|&k| {
+                chars.len() - k >= tag.len()
+                    && chars[k..k + tag.len()]
+                        .iter()
+                        .map(|p| p.1)
+                        .eq(tag.iter().copied())
+            })
+            .map_or(chars.len(), |k| k + tag.len()),
+    )
+}
+
+/// The end (char index) of a block comment opening at `i`; PostgreSQL nests them
+/// when `nested`.
+fn block_comment_end(chars: &[(usize, char)], i: usize, nested: bool) -> usize {
+    let mut depth = 0;
+    let mut j = i;
+    while j < chars.len() {
+        let next = chars.get(j + 1).map(|p| p.1);
+        if chars[j].1 == '/' && next == Some('*') && (nested || depth == 0) {
+            depth += 1;
+            j += 2;
+        } else if chars[j].1 == '*' && next == Some('/') {
+            depth -= 1;
+            j += 2;
+            if depth == 0 {
+                return j;
+            }
+        } else {
+            j += 1;
+        }
+    }
+    chars.len()
+}
+
+/// The end (char index) and kind of a comment starting at `i`, if one does: `--`
+/// (in MySQL only before whitespace), MySQL's `#`, and `/* ... */` (nested in
+/// PostgreSQL when laying out).
+fn comment_at(
+    chars: &[(usize, char)],
+    i: usize,
+    dialect: Dialect,
+    layout: bool,
+) -> Option<(usize, Kind)> {
+    let mysql = dialect == Dialect::Mysql;
+    let c = chars[i].1;
+    let next = chars.get(i + 1).map(|p| p.1);
+    if (c == '-'
+        && next == Some('-')
+        && (!mysql || chars.get(i + 2).is_none_or(|p| p.1.is_whitespace())))
+        || (mysql && c == '#')
+    {
+        let end = (i..chars.len())
+            .find(|&j| chars[j].1 == '\n')
+            .unwrap_or(chars.len());
+        Some((end, Kind::LineComment))
+    } else if c == '/' && next == Some('*') {
+        let nested = layout && dialect == Dialect::Postgres;
+        Some((block_comment_end(chars, i, nested), Kind::BlockComment))
+    } else {
+        None
+    }
+}
+
 /// Tokenizes `sql` with the quoting and comment rules of `dialect`: SQLite
 /// quotes names with `[x]` and backticks too; MySQL quotes them with backticks
 /// only, `"..."` is a string there, strings take backslash escapes, and `#`
 /// starts a comment. PostgreSQL escape strings (`E'...'`) take backslash escapes.
+/// Comments are dropped.
 #[must_use]
 pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
+    scan(sql, dialect, false)
+}
+
+/// Like [`tokenize`], but for laying out text: keeps comments as tokens, and in
+/// PostgreSQL reads dollar-quoted strings (`$$...$$`) as one literal and nests
+/// block comments, so nothing inside them is ever taken apart.
+#[must_use]
+pub fn tokenize_layout(sql: &str, dialect: Dialect) -> Vec<Token> {
+    scan(sql, dialect, true)
+}
+
+/// A test on one character.
+type CharClass = fn(char) -> bool;
+
+fn scan(sql: &str, dialect: Dialect, layout: bool) -> Vec<Token> {
     let mysql = dialect == Dialect::Mysql;
+    let postgres = dialect == Dialect::Postgres;
     let brackets_quote = dialect == Dialect::Sqlite;
     let mut tokens = Vec::new();
     let chars: Vec<(usize, char)> = sql.char_indices().collect();
     let end_of = |i: usize| chars.get(i).map_or(sql.len(), |&(at, _)| at);
+    // Laying out must not split what the database reads as one name, so only
+    // ASCII whitespace separates there.
+    let (is_space, is_ident): (CharClass, CharClass) = if layout {
+        (|c: char| c.is_ascii_whitespace(), layout_ident_char)
+    } else {
+        (char::is_whitespace, ident_char)
+    };
     let mut i = 0;
     while i < chars.len() {
         let (start, c) = chars[i];
@@ -111,24 +230,25 @@ pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
                 text,
             });
         };
-        if c.is_whitespace() {
+        if is_space(c) {
             i += 1;
-        } else if (c == '-'
-            && next == Some('-')
-            && (!mysql || chars.get(i + 2).is_none_or(|p| p.1.is_whitespace())))
-            || (mysql && c == '#')
+        } else if let Some((j, kind)) = comment_at(&chars, i, dialect, layout) {
+            if layout {
+                push(&mut tokens, kind, j, sql[start..end_of(j)].to_owned());
+            }
+            i = j;
+        } else if layout
+            && postgres
+            && c == '$'
+            && let Some(j) = dollar_quoted_end(&chars, i)
         {
-            while i < chars.len() && chars[i].1 != '\n' {
-                i += 1;
-            }
-        } else if c == '/' && next == Some('*') {
-            i += 2;
-            while i < chars.len()
-                && !(chars[i].1 == '*' && chars.get(i + 1).map(|p| p.1) == Some('/'))
-            {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
+            push(
+                &mut tokens,
+                Kind::Literal,
+                j,
+                sql[start..end_of(j)].to_owned(),
+            );
+            i = j;
         } else if (c == '"' && !mysql)
             || (c == '`' && dialect != Dialect::Postgres)
             || (brackets_quote && c == '[')
@@ -166,9 +286,9 @@ pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
                 sql[start..end_of(j)].to_owned(),
             );
             i = j;
-        } else if ident_char(c) {
+        } else if is_ident(c) {
             let mut j = i + 1;
-            while j < chars.len() && ident_char(chars[j].1) {
+            while j < chars.len() && is_ident(chars[j].1) {
                 j += 1;
             }
             push(&mut tokens, Kind::Word, j, sql[start..end_of(j)].to_owned());
@@ -319,5 +439,59 @@ mod tests {
             kinds(r"E'a\'"),
             [(Kind::Word, "E".into()), (Kind::Literal, r"'a\'".into())]
         );
+    }
+
+    #[test]
+    fn layout_keeps_comments_and_reads_dollar_quotes_whole() {
+        let layout = |sql, dialect| -> Vec<(Kind, String)> {
+            tokenize_layout(sql, dialect)
+                .into_iter()
+                .map(|t| (t.kind, t.text))
+                .collect()
+        };
+        assert_eq!(
+            layout("a -- x\n/* y */ b", Dialect::Sqlite),
+            [
+                (Kind::Word, "a".into()),
+                (Kind::LineComment, "-- x".into()),
+                (Kind::BlockComment, "/* y */".into()),
+                (Kind::Word, "b".into()),
+            ]
+        );
+        assert_eq!(
+            layout("# m\nb", Dialect::Mysql)[0],
+            (Kind::LineComment, "# m".into())
+        );
+        // PostgreSQL: dollar quotes are one literal; `$1` stays a parameter.
+        assert_eq!(
+            layout("as $f$ select 1; $x$ $f$ $1 $$a$$", Dialect::Postgres),
+            [
+                (Kind::Word, "as".into()),
+                (Kind::Literal, "$f$ select 1; $x$ $f$".into()),
+                (Kind::Word, "$1".into()),
+                (Kind::Literal, "$$a$$".into()),
+            ]
+        );
+        assert_eq!(
+            layout("$$ open", Dialect::Postgres),
+            [(Kind::Literal, "$$ open".into())]
+        );
+        // Not a tag: `$a b`.
+        assert_eq!(layout("$a b", Dialect::Postgres)[0].1, "$a");
+        // Nested block comments in PostgreSQL only.
+        assert_eq!(
+            layout("/* a /* b */ c */ d", Dialect::Postgres),
+            [
+                (Kind::BlockComment, "/* a /* b */ c */".into()),
+                (Kind::Word, "d".into()),
+            ]
+        );
+        assert_eq!(layout("/* a /* b */ c", Dialect::Sqlite)[1].1, "c");
+        assert_eq!(layout("/* open", Dialect::Sqlite)[0].1, "/* open");
+        // Only ASCII whitespace separates: U+00A0 is part of the name.
+        assert_eq!(layout("a\u{a0}b c", Dialect::Sqlite)[0].1, "a\u{a0}b");
+        assert_eq!(tokenize("a\u{a0}b", Dialect::Sqlite).len(), 2);
+        // Analysis never sees comments, nor reads dollar quotes.
+        assert_eq!(tokenize("$$ a $$", Dialect::Postgres)[1].text, "a");
     }
 }

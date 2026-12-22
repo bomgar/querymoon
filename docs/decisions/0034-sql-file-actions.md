@@ -22,7 +22,7 @@ diagnostics and run state.
   not by path. An existing file only needs to be a name as the tree lists it, so
   every listed file can be renamed or deleted. Moving a file to another connection
   is out of scope (#14). 2026-12-22: cut and paste in the tree moves files between
-  connections (0037).
+  connections (0039).
 - **The app changes the disk, Neovim follows.** After a rename, the plugin
   renames the buffer (`:file`, then re-reads it, because `:file` marks the buffer
   as not edited and `:write` would refuse with E13). Unsaved changes are put back

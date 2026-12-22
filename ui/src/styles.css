@@ -8,6 +8,9 @@
   font-family: system-ui, sans-serif;
   font-size: 13px;
 
+  /* The editor's font list; the editor sets it once it knows `guifont`. */
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
   --color-bg: #f5f5f4;
   --color-surface: #ffffff;
   --color-fg: #1c1917;
@@ -753,7 +756,7 @@ button.danger {
   margin: 8px;
   padding: 8px;
   white-space: pre-wrap;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
   color: var(--color-error);
   border: 1px solid var(--color-error);
   border-radius: 4px;
@@ -788,7 +791,7 @@ button.danger {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   /* The grid has its own selection and copy; native text selection would
      highlight the text of rows selected with Shift+click. */
@@ -1040,7 +1043,7 @@ button.danger {
   margin: 2px 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
