@@ -68,6 +68,7 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<connections::ConnectionSummary>();
     v.visit::<connections::NodeRef>();
     v.visit::<connections::TreeNode>();
+    v.visit::<querymoon_db::driver::DdlObject>();
     v.visit::<connections::ConnectionDetails>();
     v.visit::<connections::PasswordChange>();
     v.visit::<connections::PasswordAnswer>();

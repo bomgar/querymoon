@@ -245,6 +245,17 @@ A pasted file whose name is taken in the connection gets a new name you choose
 (`<name>-copy.sql` is suggested); nothing is replaced. A moved file open in Neovim
 follows, keeps unsaved changes and runs against its new connection.
 
+**DDL**: the context menu of a table, view, function, procedure, sequence,
+index, constraint or trigger has **Show DDL** (a read-only floating window in
+Neovim; `q` or Escape closes it), **Copy DDL**, **Save DDL to new SQL file…**
+and **Append DDL to SQL file ▸**, which lists the connection's SQL files. The
+DDL is appended after a blank line; if the file is open in Neovim it goes into
+the buffer (unsaved, `u` undoes it), else into the file. A table's DDL comes
+with its indexes and triggers (PostgreSQL: also its constraints, owned
+sequences, policies and comments). PostgreSQL's DDL is put together from the
+catalog; owners, grants and tablespaces are left out. SQLite keeps constraints
+in the table's statement, so they have none of their own.
+
 ## Neovim integration
 
 Your normal Neovim config is loaded. Before it runs, the app sets

@@ -1,9 +1,9 @@
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
-import type { ActiveBuffer } from "../backend";
+import type { ActiveBuffer, DdlObject } from "../backend";
 import { isMac as onMac } from "../platform";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { ContextMenu, type MenuGroup, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
-import type { Row } from "./model";
+import { ddlTargetOf, type Row } from "./model";
 import { scrollParent, subtreeScroll } from "./scroll";
 import { matchedRows, typeAhead } from "./search";
 import { shortcutLabel, type TreeShortcut, treeShortcut } from "./shortcuts";
@@ -32,6 +32,13 @@ export type ConnectionActions = {
   onCopyName: (connectionId: string, name: string) => void;
   /** Makes a schema the connection's default (`null` clears it). */
   onSetDefaultSchema: (connectionId: string, schema: string | null) => void;
+  /** The DDL of a database object: shown in Neovim, copied, saved, appended. */
+  onShowDdl: (connectionId: string, object: DdlObject) => void;
+  onCopyDdl: (connectionId: string, object: DdlObject) => void;
+  onNewDdlFile: (connectionId: string, object: DdlObject) => void;
+  onAppendDdl: (connectionId: string, object: DdlObject, name: string) => void;
+  /** The names of a connection's SQL files (to append to). */
+  sqlFiles: (connectionId: string) => Promise<string[]>;
 };
 
 /** The schema node of a row, if it is one. */
@@ -328,30 +335,72 @@ export function ConnectionTree({
     shortcut: shortcutLabel(shortcut, isMac),
   });
 
-  const menuItems = (row: Row): MenuItem[] => {
+  /** The engine tag of a connection (`postgres`, ...), if known. */
+  const engineOf = (id: string | null): string | null => {
+    const connection = rows.find(
+      (r) => r.item.type === "connection" && r.item.connection.id === id,
+    );
+    return connection?.item.type === "connection" ? connection.item.connection.engine : null;
+  };
+
+  /** Show, copy, save or append the DDL of a database object (empty for other rows). */
+  const ddlItems = (row: Row, id: string): MenuItem[] => {
+    const parent = rows.find((r) => r.key === row.parentKey);
+    const target = ddlTargetOf(row, parent, engineOf(id));
+    if (!target) {
+      return [];
+    }
+    const { object } = target;
+    return [
+      { label: "Show DDL", onSelect: () => actions.onShowDdl(id, object) },
+      { label: "Copy DDL", onSelect: () => actions.onCopyDdl(id, object) },
+      { label: "Save DDL to new SQL file…", onSelect: () => actions.onNewDdlFile(id, object) },
+      {
+        label: "Append DDL to SQL file",
+        submenu: () =>
+          actions.sqlFiles(id).then((names) =>
+            names.length === 0
+              ? [{ label: "No SQL files yet", disabled: true }]
+              : names.map((name) => ({
+                  label: name,
+                  onSelect: () => actions.onAppendDdl(id, object, name),
+                })),
+          ),
+      },
+    ];
+  };
+
+  /** The context menu of a row, in groups (none for rows without one). */
+  const menuGroups = (row: Row): MenuGroup[] => {
     const id = connectionIdOf(row, rows);
     if (!id || (row.item.type === "node" && row.item.node.kind === "message")) {
       return [];
     }
     if (row.item.type !== "connection") {
-      const refresh = { label: "Refresh connection", onSelect: () => tree.refreshConnection(id) };
+      const refresh = [{ label: "Refresh connection", onSelect: () => tree.refreshConnection(id) }];
       const file = sqlFileNodeOf(row);
       if (file) {
         return [
-          { label: "Open", onSelect: () => actions.onOpenFile(file.path) },
-          { ...shortcutItem(row, "cut"), label: "Cut" },
-          { ...shortcutItem(row, "copy"), label: "Copy" },
-          { ...shortcutItem(row, "paste"), label: "Paste" },
-          { ...shortcutItem(row, "rename"), label: "Rename…" },
-          { label: "Duplicate…", onSelect: () => actions.onDuplicateFile(id, file.name) },
+          [{ label: "Open", onSelect: () => actions.onOpenFile(file.path) }],
+          [
+            { ...shortcutItem(row, "cut"), label: "Cut" },
+            { ...shortcutItem(row, "copy"), label: "Copy" },
+            { ...shortcutItem(row, "paste"), label: "Paste" },
+          ],
+          [
+            { ...shortcutItem(row, "rename"), label: "Rename…" },
+            { label: "Duplicate…", onSelect: () => actions.onDuplicateFile(id, file.name) },
+          ],
           refresh,
-          { ...shortcutItem(row, "delete"), label: "Delete…", danger: true },
+          [{ ...shortcutItem(row, "delete"), label: "Delete…", danger: true }],
         ];
       }
       if (row.item.node.kind === "sqlFolder") {
         return [
-          { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
-          { ...shortcutItem(row, "paste"), label: "Paste" },
+          [
+            { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
+            { ...shortcutItem(row, "paste"), label: "Paste" },
+          ],
           refresh,
         ];
       }
@@ -360,57 +409,65 @@ export function ConnectionTree({
       const database = databaseOf(row);
       if (database && !database.active) {
         return [
-          {
-            label: "Switch to database",
-            onSelect: () => void tree.switchDatabase(id, database.name),
-          },
-          ...copyName,
+          [
+            {
+              label: "Switch to database",
+              onSelect: () => void tree.switchDatabase(id, database.name),
+            },
+          ],
+          copyName,
           refresh,
         ];
       }
       const schema = schemaOf(row);
-      const engine = rows.find((r) => r.item.type === "connection" && r.item.connection.id === id);
-      const kind = engine?.item.type === "connection" ? engine.item.connection.engine : null;
+      const kind = engineOf(id);
       // A MySQL server's databases are its schemas.
       const level = kind === "mysql" ? "database" : "schema";
       if (schema && (kind === "postgres" || kind === "mysql")) {
         return [
-          schema.isDefault
-            ? {
-                label: `Clear default ${level}`,
-                onSelect: () => actions.onSetDefaultSchema(id, null),
-              }
-            : {
-                label: `Use as default ${level}`,
-                onSelect: () => actions.onSetDefaultSchema(id, schema.name),
-              },
-          ...copyName,
+          [
+            schema.isDefault
+              ? {
+                  label: `Clear default ${level}`,
+                  onSelect: () => actions.onSetDefaultSchema(id, null),
+                }
+              : {
+                  label: `Use as default ${level}`,
+                  onSelect: () => actions.onSetDefaultSchema(id, schema.name),
+                },
+          ],
+          copyName,
           refresh,
         ];
       }
-      return [...copyName, refresh];
+      return [ddlItems(row, id), copyName, refresh];
     }
     const { status, configError } = row.item.connection;
-    const items: MenuItem[] = [];
-    if (!configError) {
-      items.push(
-        status.state === "connected"
-          ? { label: "Disconnect", onSelect: () => tree.disconnect(id) }
-          : { label: "Connect", onSelect: () => expand(row) },
-        { label: "Refresh", onSelect: () => tree.refreshConnection(id) },
-        { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
-        { ...shortcutItem(row, "paste"), label: "Paste" },
-      );
-    }
-    items.push(
-      { label: "Edit…", onSelect: () => actions.onEdit(id) },
-      { label: "Delete…", onSelect: () => actions.onDelete(id), danger: true },
-    );
-    return items;
+    const usable: MenuGroup[] = configError
+      ? []
+      : [
+          [
+            status.state === "connected"
+              ? { label: "Disconnect", onSelect: () => tree.disconnect(id) }
+              : { label: "Connect", onSelect: () => expand(row) },
+            { label: "Refresh", onSelect: () => tree.refreshConnection(id) },
+          ],
+          [
+            { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
+            { ...shortcutItem(row, "paste"), label: "Paste" },
+          ],
+        ];
+    return [
+      ...usable,
+      [
+        { label: "Edit…", onSelect: () => actions.onEdit(id) },
+        { label: "Delete…", onSelect: () => actions.onDelete(id), danger: true },
+      ],
+    ];
   };
 
   const openMenu = (row: Row, x: number, y: number) => {
-    if (menuItems(row).length > 0) {
+    if (menuGroups(row).some((group) => group.length > 0)) {
       tree.select(row.key);
       setMenu({ x, y, row });
     }
@@ -656,7 +713,7 @@ export function ConnectionTree({
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={menuItems(menu.row)}
+          groups={menuGroups(menu.row)}
           onClose={() => setMenu(null)}
         />
       )}

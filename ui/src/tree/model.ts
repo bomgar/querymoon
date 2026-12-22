@@ -2,6 +2,7 @@ import type {
   ConnectionSummary,
   ConstraintInfo,
   ConstraintKind,
+  DdlObject,
   FolderKind,
   GroupKind,
   IndexInfo,
@@ -326,4 +327,71 @@ export function flatten(
     }
   }
   return rows;
+}
+
+/**
+ * The object whose DDL a row shows (decision record 0040), with its
+ * connection: tables, views, routines, sequences, indexes, named constraints,
+ * triggers. Leaves take their schema (and relation) from their parent row.
+ * SQLite keeps constraints, and the indexes it makes for them, in the
+ * table's statement: they have none of their own.
+ */
+export function ddlTargetOf(
+  row: Row,
+  parent: Row | undefined,
+  engine: string | null,
+): { connectionId: string; object: DdlObject } | null {
+  if (row.item.type !== "node") {
+    return null;
+  }
+  const node = row.item.node;
+  if (node.kind === "relation") {
+    return {
+      connectionId: node.connectionId,
+      object: { kind: "relation", schema: node.schema, name: node.name },
+    };
+  }
+  const ref = parent?.ref;
+  if (ref?.kind === "group") {
+    const { connectionId, schema } = ref;
+    if (node.kind === "routine") {
+      const { name, routineKind, arguments: args } = node;
+      return {
+        connectionId,
+        object: { kind: "routine", schema, name, routineKind, arguments: args },
+      };
+    }
+    if (node.kind === "sequence") {
+      return { connectionId, object: { kind: "sequence", schema, name: node.name } };
+    }
+    return null;
+  }
+  if (ref?.kind !== "folder") {
+    return null;
+  }
+  const { connectionId, schema, relation } = ref;
+  const sqlite = engine === "sqlite";
+  switch (node.kind) {
+    case "index":
+      return sqlite && node.constraint
+        ? null
+        : { connectionId, object: { kind: "index", schema, relation, name: node.name } };
+    case "constraint":
+      return sqlite || node.name === null
+        ? null
+        : {
+            connectionId,
+            object: {
+              kind: "constraint",
+              schema,
+              relation,
+              name: node.name,
+              constraintKind: node.constraintKind,
+            },
+          };
+    case "trigger":
+      return { connectionId, object: { kind: "trigger", schema, relation, name: node.name } };
+    default:
+      return null;
+  }
 }

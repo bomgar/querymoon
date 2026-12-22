@@ -180,6 +180,17 @@ checks (and their `CONSTRAINT` names) are found by a small tokenizer over the
 table's `CREATE TABLE` SQL. Columns carry `foreign_key` from the same sources. "Reveal in tree" (go to definition) expands
 down to the relation and selects it; its folders stay closed.
 
+**DDL of tree objects** (ADR 0040): the menu names the object as a
+`DdlObject` (`ddlTargetOf` in `ui/src/tree/model.ts`: leaves take schema and
+relation from their parent row). `Session::ddl` returns statements per engine
+(`driver/ddl.rs`; `pg_ddl.rs` builds PostgreSQL's from the catalog,
+`my_ddl.rs` uses `SHOW CREATE`, `sqlite_ddl.rs` reads `sqlite_schema`).
+`crates/app/src/ddl.rs` and the `ddl_*` commands show it (the plugin's
+`show_sql`, a float like the edit preview), copy it, write a new SQL file, or
+append: the plugin's `append_to_file` changes a loaded buffer and reports
+whether it did; otherwise the app appends to the file. The submenu of SQL
+files loads them when it opens (`ContextMenu` submenus).
+
 **Tree search** (`ui/src/tree/search.ts`, `useTreeSearch.ts`) is frontend-side
 over a list of entries in tree order, built when a search starts and whenever the
 connection list changes: every connection's name, and for connected ones their

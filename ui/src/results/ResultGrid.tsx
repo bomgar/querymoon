@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
-import { ContextMenu, type MenuItem } from "../tree/ContextMenu";
+import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu";
 import {
   type Cursor,
   cellClass,
@@ -370,20 +370,17 @@ export function ResultGrid({
     />
   );
 
-  /** The context menu of a cell (display position `col`). */
-  const cellMenu = (row: number, col: number): MenuItem[] => {
+  /** The context menu of a cell (display position `col`): editing, then viewing. */
+  const cellMenu = (row: number, col: number): MenuGroup[] => {
     const column = shown[col] ?? 0;
-    const items: MenuItem[] = [
+    const edit: MenuItem[] = [
       { label: "Edit cell (i)", onSelect: () => startEdit(row, col, true) },
       { label: "Set NULL (x)", onSelect: () => setNull(row, col) },
     ];
     if (editing?.changes[row]?.[column] !== undefined) {
-      items.push({ label: "Revert cell (u)", onSelect: () => editing.onRevert(row, column) });
+      edit.push({ label: "Revert cell (u)", onSelect: () => editing.onRevert(row, column) });
     }
-    if (onOpen) {
-      items.push({ label: "Show row (o)", onSelect: () => onOpen(row) });
-    }
-    return items;
+    return [edit, onOpen ? [{ label: "Show row (o)", onSelect: () => onOpen(row) }] : []];
   };
 
   return (
@@ -595,7 +592,7 @@ export function ResultGrid({
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={cellMenu(menu.row, menu.col)}
+          groups={cellMenu(menu.row, menu.col)}
           onClose={() => setMenu(null)}
         />
       )}

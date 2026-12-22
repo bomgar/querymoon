@@ -16,6 +16,7 @@ import type {
   ConstraintKind,
   CursorBlink,
   CursorShape,
+  DdlObject,
   DefaultColors,
   Editability,
   EditorConfig as EditorSettings,
@@ -82,6 +83,7 @@ export type {
   ConstraintKind,
   CursorBlink,
   CursorShape,
+  DdlObject,
   DefaultColors,
   Editability,
   EditorSettings,
@@ -335,6 +337,31 @@ export function sqlFileModified(id: string, name: string): Promise<boolean> {
 /** Deletes a SQL file of a connection permanently (its buffer is wiped). */
 export function deleteSqlFile(id: string, name: string): Promise<void> {
   return invoke<void>("sql_file_delete", { id, name });
+}
+
+// ---- DDL of tree objects ----------------------------------------------------------
+
+/** Shows the DDL of an object of connection `id` in a floating window in Neovim. */
+export function showDdl(id: string, object: DdlObject): Promise<void> {
+  return invoke<void>("ddl_show", { id, object });
+}
+
+/** Copies the DDL of an object to the clipboard. */
+export function copyDdl(id: string, object: DdlObject): Promise<void> {
+  return invoke<void>("ddl_copy", { id, object });
+}
+
+/** Writes the DDL of an object to a new SQL file of its connection; resolves to its path. */
+export function newDdlFile(id: string, object: DdlObject, name: string): Promise<string> {
+  return invoke<string>("ddl_new_file", { id, object, name });
+}
+
+/**
+ * Appends the DDL of an object to a SQL file (its buffer, when Neovim has it
+ * loaded); resolves to the file's path.
+ */
+export function appendDdl(id: string, object: DdlObject, name: string): Promise<string> {
+  return invoke<string>("ddl_append", { id, object, name });
 }
 
 // ---- Query results --------------------------------------------------------------

@@ -13,11 +13,13 @@ import {
   childKey,
   connectionKey,
   constraintDetail,
+  ddlTargetOf,
   detailOf,
   flatten,
   indexDetail,
   isWithin,
   labelOf,
+  type Row,
   refOf,
   routineDetail,
   triggerDetail,
@@ -360,5 +362,137 @@ describe("tree model", () => {
     expect(rows[0]?.detail).toBe("sqlite");
     expect(rows[4]?.ref).toBeNull();
     expect(rows[1]?.parentKey).toBe("c:a");
+  });
+});
+
+describe("ddlTargetOf", () => {
+  const row = (node: TreeNode, ref: Row["ref"] = null): Row => ({
+    key: "k",
+    parentKey: "p",
+    level: 1,
+    item: { type: "node", node },
+    ref,
+    expanded: false,
+    label: "",
+    detail: null,
+  });
+  const group = row(
+    { kind: "group", connectionId: "c", schema: "s", group: "function", count: 1 },
+    { kind: "group", connectionId: "c", schema: "s", group: "function" },
+  );
+  const folder = (name: "indexes" | "constraints" | "triggers" | "columns") =>
+    row(
+      { kind: "folder", connectionId: "c", schema: "s", relation: "t", folder: name },
+      { kind: "folder", connectionId: "c", schema: "s", relation: "t", folder: name },
+    );
+  const index: TreeNode & { kind: "index" } = {
+    kind: "index",
+    name: "i",
+    columns: ["a"],
+    unique: true,
+    primaryKey: false,
+    constraint: true,
+    method: null,
+    partial: false,
+    predicate: null,
+  };
+  const constraint: TreeNode & { kind: "constraint" } = {
+    kind: "constraint",
+    name: "k",
+    constraintKind: "unique",
+    columns: ["a"],
+    references: null,
+    definition: null,
+  };
+
+  it("names relations, routines and sequences with their schema", () => {
+    const relation = row({
+      kind: "relation",
+      connectionId: "c",
+      schema: "s",
+      name: "t",
+      relationKind: "view",
+      indexable: false,
+      materialized: false,
+    });
+    expect(ddlTargetOf(relation, undefined, "postgres")).toEqual({
+      connectionId: "c",
+      object: { kind: "relation", schema: "s", name: "t" },
+    });
+    const routine = row({
+      kind: "routine",
+      name: "f",
+      routineKind: "function",
+      arguments: "a integer",
+      result: "integer",
+    });
+    expect(ddlTargetOf(routine, group, "postgres")).toEqual({
+      connectionId: "c",
+      object: {
+        kind: "routine",
+        schema: "s",
+        name: "f",
+        routineKind: "function",
+        arguments: "a integer",
+      },
+    });
+    const sequence = row({ kind: "sequence", name: "q", dataType: "bigint" });
+    expect(ddlTargetOf(sequence, group, "postgres")?.object).toEqual({
+      kind: "sequence",
+      schema: "s",
+      name: "q",
+    });
+    // Without its parent row, a leaf has no schema.
+    expect(ddlTargetOf(sequence, undefined, "postgres")).toBeNull();
+    expect(ddlTargetOf(row({ kind: "message", text: "x", error: false }), group, null)).toBeNull();
+  });
+
+  it("names indexes, constraints and triggers with their table", () => {
+    expect(ddlTargetOf(row(index), folder("indexes"), "mysql")).toEqual({
+      connectionId: "c",
+      object: { kind: "index", schema: "s", relation: "t", name: "i" },
+    });
+    expect(ddlTargetOf(row(constraint), folder("constraints"), "mysql")?.object).toEqual({
+      kind: "constraint",
+      schema: "s",
+      relation: "t",
+      name: "k",
+      constraintKind: "unique",
+    });
+    const trigger = row({
+      kind: "trigger",
+      name: "g",
+      timing: "before",
+      events: ["insert"],
+      statement: false,
+      enabled: true,
+    });
+    expect(ddlTargetOf(trigger, folder("triggers"), "sqlite")?.object).toEqual({
+      kind: "trigger",
+      schema: "s",
+      relation: "t",
+      name: "g",
+    });
+    const column = row({
+      kind: "column",
+      name: "a",
+      dataType: "int",
+      nullable: true,
+      primaryKey: false,
+      foreignKey: false,
+    });
+    expect(ddlTargetOf(column, folder("columns"), "mysql")).toBeNull();
+    expect(ddlTargetOf(row(index), group, "mysql")).toBeNull();
+  });
+
+  it("has none for unnamed constraints and SQLite's constraints", () => {
+    expect(
+      ddlTargetOf(row({ ...constraint, name: null }), folder("constraints"), "postgres"),
+    ).toBeNull();
+    expect(ddlTargetOf(row(constraint), folder("constraints"), "sqlite")).toBeNull();
+    expect(ddlTargetOf(row(index), folder("indexes"), "sqlite")).toBeNull();
+    expect(
+      ddlTargetOf(row({ ...index, constraint: false }), folder("indexes"), "sqlite"),
+    ).not.toBeNull();
   });
 });

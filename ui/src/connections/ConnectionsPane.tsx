@@ -1,11 +1,15 @@
 import { useMemo, useRef, useState } from "react";
 import {
   type ActiveBuffer,
+  appendDdl,
+  copyDdl,
   copyObjectName,
   copySqlFile,
+  type DdlObject,
   deleteConnection,
   deleteSqlFile,
   duplicateSqlFile,
+  newDdlFile,
   newSqlFile,
   openFile,
   type PasteFile,
@@ -13,6 +17,7 @@ import {
   pasteSqlFile,
   renameSqlFile,
   setDefaultSchema,
+  showDdl,
   sqlFileModified,
   sqlFilesPastePlan,
 } from "../backend";
@@ -40,6 +45,7 @@ type Dialog =
   | { kind: "delete"; id: string }
   | { kind: "newFile"; id: string }
   | { kind: "renameFile" | "duplicateFile" | "deleteFile"; id: string; name: string }
+  | { kind: "ddlFile"; id: string; object: DdlObject }
   /** Pasted files whose names are taken, named one after another. */
   | { kind: "pasteFiles"; id: string; queue: PasteFile[] }
   | null;
@@ -69,6 +75,23 @@ const defaultFileBackend: FileBackend = {
   paste: pasteSqlFile,
 };
 
+/** The DDL of a tree object (decision record 0040). */
+export type DdlBackend = {
+  show: (id: string, object: DdlObject) => Promise<void>;
+  copy: (id: string, object: DdlObject) => Promise<void>;
+  /** Resolves to the new file's path. */
+  newFile: (id: string, object: DdlObject, name: string) => Promise<string>;
+  /** Resolves to the file's path. */
+  append: (id: string, object: DdlObject, name: string) => Promise<string>;
+};
+
+const defaultDdlBackend: DdlBackend = {
+  show: showDdl,
+  copy: copyDdl,
+  newFile: newDdlFile,
+  append: appendDdl,
+};
+
 /** Why a save or delete did not happen: the open transaction was kept. */
 export const NOT_DONE = "Not done: the open transaction was kept (commit or roll it back first)";
 
@@ -77,6 +100,7 @@ export function ConnectionsPane({
   treeBackend = defaultTreeBackend,
   connectionBackend = defaultConnectionBackend,
   fileBackend = defaultFileBackend,
+  ddlBackend = defaultDdlBackend,
   remove = deleteConnection,
   changeDefaultSchema = setDefaultSchema,
   copyName = copyObjectName,
@@ -85,6 +109,7 @@ export function ConnectionsPane({
   treeBackend?: TreeBackend;
   connectionBackend?: ConnectionBackend;
   fileBackend?: FileBackend;
+  ddlBackend?: DdlBackend;
   remove?: (id: string) => Promise<void>;
   changeDefaultSchema?: (id: string, schema: string | null) => Promise<void>;
   /** Copies a database object's name (quoted as its connection needs). */
@@ -176,6 +201,11 @@ export function ConnectionsPane({
     setError(null);
     fileBackend.open(path).then(focusEditor, (err: unknown) => setError(describeError(err)));
   };
+  /** Runs an action, showing its failure above the tree. */
+  const report = (action: Promise<unknown>, then?: () => void) => {
+    setError(null);
+    action.then(then, (err: unknown) => setError(describeError(err)));
+  };
   return (
     <Pane
       title="Connections"
@@ -233,6 +263,19 @@ export function ConnectionsPane({
               (err: unknown) => setError(describeError(err)),
             );
           },
+          onShowDdl: (id, object) => report(ddlBackend.show(id, object), focusEditor),
+          onCopyDdl: (id, object) => report(ddlBackend.copy(id, object)),
+          onNewDdlFile: (id, object) => setDialog({ kind: "ddlFile", id, object }),
+          onAppendDdl: (id, object, name) => {
+            setError(null);
+            ddlBackend
+              .append(id, object, name)
+              .then(open, (err: unknown) => setError(describeError(err)));
+          },
+          sqlFiles: (id) =>
+            treeBackend
+              .children({ kind: "sqlFolder", connectionId: id })
+              .then((nodes) => nodes.flatMap((n) => (n.kind === "sqlFile" ? [n.name] : []))),
         }}
       />
       {dialog?.kind === "create" && (
@@ -281,6 +324,20 @@ export function ConnectionsPane({
           initial={`${stem(dialog.name)}-copy.sql`}
           action="Duplicate"
           submit={(name) => fileBackend.duplicate(dialog.id, dialog.name, name)}
+          onClose={close}
+          onDone={(path) => {
+            done();
+            open(path);
+          }}
+        />
+      )}
+      {dialog?.kind === "ddlFile" && (
+        <SqlFileNameDialog
+          title={`Save the DDL of ${dialog.object.name}`}
+          hint={`Created in connections/${dialog.id}/sql/ and opened in the editor.`}
+          initial={`${dialog.object.name}.sql`}
+          action="Save"
+          submit={(name) => ddlBackend.newFile(dialog.id, dialog.object, name)}
           onClose={close}
           onDone={(path) => {
             done();

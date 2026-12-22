@@ -395,6 +395,56 @@ pub async fn close_edit_preview(nvim: &Nvim) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Lua for [`show_sql`]: scheduled, like [`OPEN_LUA`], so a pending prompt
+/// does not block the request.
+pub const SHOW_SQL_LUA: &str = "local querymoon = require('querymoon') \
+     local title, lines = ... \
+     vim.schedule(function() querymoon.show_sql(title, lines) end)";
+
+/// Shows SQL to read in a floating window titled `title` (see the plugin's
+/// `show_sql`).
+///
+/// # Errors
+///
+/// The RPC call fails or the plugin is not loaded.
+pub async fn show_sql(nvim: &Nvim, title: &str, lines: &[String]) -> Result<(), String> {
+    nvim.exec_lua(
+        SHOW_SQL_LUA,
+        vec![
+            Value::from(title),
+            Value::Array(lines.iter().map(|l| Value::from(l.as_str())).collect()),
+        ],
+    )
+    .await
+    .map(drop)
+    .map_err(|e| e.to_string())
+}
+
+/// Appends `lines` to the loaded buffer of the file `path`, after a blank line
+/// (see the plugin's `append_to_file`). `false` when the file has no loaded
+/// buffer.
+///
+/// # Errors
+///
+/// The RPC call fails (e.g. the buffer is not modifiable) or the plugin is
+/// not loaded.
+pub async fn append_to_file(
+    nvim: &Nvim,
+    path: &std::path::Path,
+    lines: &[String],
+) -> Result<bool, String> {
+    nvim.exec_lua(
+        "return require('querymoon').append_to_file(...)",
+        vec![
+            Value::from(path.display().to_string()),
+            Value::Array(lines.iter().map(|l| Value::from(l.as_str())).collect()),
+        ],
+    )
+    .await
+    .map(|v| v.as_bool() == Some(true))
+    .map_err(|e| e.to_string())
+}
+
 /// How long saving and quitting may take before the app gives up on Neovim.
 pub const SAVE_TIMEOUT: Duration = Duration::from_secs(5);
 

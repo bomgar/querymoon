@@ -190,7 +190,7 @@ impl PgSession {
         })
     }
 
-    fn schema(&self) -> Option<String> {
+    pub(super) fn schema(&self) -> Option<String> {
         self.default_schema
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -506,7 +506,7 @@ impl PgSession {
         page
     }
 
-    async fn strings(
+    pub(super) async fn strings(
         &self,
         sql: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],

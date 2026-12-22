@@ -120,7 +120,7 @@ fn classify(err: &mysql_async::Error, sql: &str) -> Result<Option<Problem>, DbEr
 }
 
 /// A string literal that cannot break out of its quotes, whatever the SQL mode.
-fn literal(text: &str) -> String {
+pub(super) fn literal(text: &str) -> String {
     use std::fmt::Write as _;
     let mut hex = String::with_capacity(text.len() * 2 + 24);
     hex.push_str("convert(X'");
@@ -323,7 +323,7 @@ impl MySession {
     }
 
     /// Rows of a metadata query, every value as text.
-    async fn rows(&self, sql: &str) -> Result<Vec<Vec<Option<String>>>, DbError> {
+    pub(super) async fn rows(&self, sql: &str) -> Result<Vec<Vec<Option<String>>>, DbError> {
         let rows: Vec<mysql_async::Row> = self
             .meta()
             .await?

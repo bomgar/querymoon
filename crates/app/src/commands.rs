@@ -13,7 +13,7 @@ use crate::passwords::PasswordRequest;
 use crate::search::CatalogOutline;
 use crate::workspace::WorkspaceInfo;
 use querymoon_db::config::{ConnectionConfig, ConnectionId};
-use querymoon_db::driver::Page;
+use querymoon_db::driver::{DdlObject, Page};
 use querymoon_nvim::grid::Frame;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -552,6 +552,81 @@ pub async fn sql_file_delete(
         tracing::warn!("the editor could not close the deleted {name}: {err}");
     }
     Ok(())
+}
+
+/// Shows the DDL of a tree object in a floating window in Neovim.
+///
+/// # Errors
+///
+/// The object has no DDL (or is gone), or Neovim is not running.
+#[tauri::command]
+pub async fn ddl_show(
+    connections: tauri::State<'_, Arc<Connections>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    id: String,
+    object: DdlObject,
+) -> Result<(), String> {
+    let statements = crate::ddl::statements(&connections, &id, &object).await?;
+    editor
+        .show_sql(&crate::ddl::title(&object), &statements)
+        .await
+}
+
+/// Copies the DDL of a tree object to the clipboard.
+///
+/// # Errors
+///
+/// The object has no DDL (or is gone), or the clipboard is not available.
+#[tauri::command]
+pub async fn ddl_copy(
+    app: tauri::AppHandle,
+    connections: tauri::State<'_, Arc<Connections>>,
+    id: String,
+    object: DdlObject,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let statements = crate::ddl::statements(&connections, &id, &object).await?;
+    app.clipboard()
+        .write_text(querymoon_db::driver::ddl_text(&statements))
+        .map_err(|e| e.to_string())
+}
+
+/// Writes the DDL of a tree object to a new SQL file of its connection;
+/// returns the file's path.
+///
+/// # Errors
+///
+/// The object has no DDL (or is gone), invalid or taken name, I/O errors.
+#[tauri::command]
+pub async fn ddl_new_file(
+    connections: tauri::State<'_, Arc<Connections>>,
+    id: String,
+    object: DdlObject,
+    name: String,
+) -> Result<String, String> {
+    let statements = crate::ddl::statements(&connections, &id, &object).await?;
+    crate::ddl::new_file(&connections, &id, &name, &statements).map(|p| p.display().to_string())
+}
+
+/// Appends the DDL of a tree object to a SQL file of its connection (to its
+/// buffer when Neovim has it loaded); returns the file's path.
+///
+/// # Errors
+///
+/// The object has no DDL (or is gone), missing file, the buffer cannot be
+/// changed, I/O errors.
+#[tauri::command]
+pub async fn ddl_append(
+    connections: tauri::State<'_, Arc<Connections>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    id: String,
+    object: DdlObject,
+    name: String,
+) -> Result<String, String> {
+    let statements = crate::ddl::statements(&connections, &id, &object).await?;
+    crate::ddl::append(&connections, &editor, &id, &name, &statements)
+        .await
+        .map(|p| p.display().to_string())
 }
 
 /// Forwards a frontend log message (e.g. an uncaught error) to the backend log.
