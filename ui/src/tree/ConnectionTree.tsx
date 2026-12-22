@@ -291,7 +291,11 @@ export function ConnectionTree({
                 })),
           ),
       },
-      { label: "Refresh connection", onSelect: () => tree.refreshConnection(id) },
+      {
+        label: "Refresh connection",
+        onSelect: () => tree.refreshConnection(id),
+        separated: true,
+      },
     ];
   };
 

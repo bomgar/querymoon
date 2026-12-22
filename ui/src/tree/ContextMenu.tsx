@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { describeError } from "../errorForwarding";
 import { useRestoreFocus } from "../focus";
 
@@ -8,6 +8,8 @@ export type MenuItem = {
   danger?: boolean;
   /** Shown but not choosable (e.g. "no SQL files"). */
   disabled?: boolean;
+  /** A line above it, setting it apart from the items before. */
+  separated?: boolean;
   /** Items of a submenu, loaded when it opens (on hover or click). */
   submenu?: () => Promise<MenuItem[]>;
 };
@@ -141,7 +143,16 @@ export function ContextMenu({
 
   return (
     <div ref={ref} className="context-menu" role="menu" style={{ left: x, top: y }}>
-      {items.map((item) => button(item, null))}
+      {items.map((item) =>
+        item.separated ? (
+          <Fragment key={item.label}>
+            <hr className="context-menu-separator" />
+            {button(item, null)}
+          </Fragment>
+        ) : (
+          button(item, null)
+        ),
+      )}
       {open && (
         <div
           ref={submenuRef}

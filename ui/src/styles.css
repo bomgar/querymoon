@@ -510,6 +510,12 @@ body,
   background: none;
 }
 
+.context-menu-separator {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
 .context-menu-item.has-submenu {
   display: flex;
   gap: 16px;

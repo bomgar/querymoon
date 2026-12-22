@@ -119,3 +119,22 @@ describe("ContextMenu submenus", () => {
     expect(await screen.findByRole("menuitem", { name: "no connection" })).toBeDisabled();
   });
 });
+
+describe("ContextMenu separators", () => {
+  it("draws a line above a separated item", () => {
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        items={[
+          { label: "Show", onSelect: vi.fn() },
+          { label: "Refresh", onSelect: vi.fn(), separated: true },
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    const separator = screen.getByRole("separator");
+    expect(separator.nextElementSibling).toBe(screen.getByRole("menuitem", { name: "Refresh" }));
+    expect(separator.previousElementSibling).toBe(screen.getByRole("menuitem", { name: "Show" }));
+  });
+});

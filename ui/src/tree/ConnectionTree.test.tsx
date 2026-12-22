@@ -603,6 +603,10 @@ describe("ConnectionTree", () => {
     const users = await screen.findByRole("treeitem", { name: /users/ });
     const table = { kind: "relation", schema: "main", name: "users" };
     fireEvent.contextMenu(users);
+    // Refreshing is set apart from the DDL entries.
+    expect(screen.getByRole("separator").nextElementSibling).toHaveTextContent(
+      "Refresh connection",
+    );
     fireEvent.click(screen.getByRole("menuitem", { name: "Show DDL" }));
     expect(a.onShowDdl).toHaveBeenCalledWith("pg", table);
     fireEvent.contextMenu(users);
