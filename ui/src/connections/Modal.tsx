@@ -15,12 +15,27 @@ export function Modal({
   children: ReactNode;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  const lastControl = useRef<HTMLElement | null>(null);
   useRestoreFocus();
-  // Radix focuses the container when the form is still loading. Once controls
-  // arrive, hand it off without stealing focus from a user or a stacked prompt.
   useEffect(() => {
     const dialog = content.current;
-    if (dialog && document.activeElement === dialog) {
+    if (!dialog || dialog.closest('[aria-hidden="true"]')) {
+      return;
+    }
+    const active = document.activeElement;
+    const last = lastControl.current;
+    // A disabled control can drop focus to the body, outside Radix's Tab
+    // handler. Keep focus in the dialog until the control is available again.
+    if (last && dialog.contains(last)) {
+      if (last.matches(":disabled")) {
+        if (active === last || active === document.body) {
+          dialog.focus();
+        }
+      } else if (active === dialog) {
+        last.focus();
+      }
+    } else if (active === dialog) {
+      // The form may arrive after Radix focused the loading container.
       dialog
         .querySelector<HTMLElement>(
           "input:enabled, select:enabled, textarea:enabled, button:enabled",
@@ -46,6 +61,11 @@ export function Modal({
             className="modal"
             aria-modal="true"
             aria-describedby={undefined}
+            onFocusCapture={(event) => {
+              if (event.target !== event.currentTarget) {
+                lastControl.current = event.target;
+              }
+            }}
             onOpenAutoFocus={onOpenAutoFocus}
             onPointerDownOutside={(event) => event.preventDefault()}
           >
