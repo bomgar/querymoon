@@ -69,6 +69,10 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 - Open SQL files from the tree; the tree follows the active buffer; new SQL files
   per connection; rename, duplicate and delete SQL files from the tree (an open
   buffer follows a rename, keeping unsaved changes, and is closed on delete).
+- The DDL of a table, view, routine, sequence, index, constraint or trigger from
+  the tree: shown read-only in a floating window in Neovim, copied, saved to a
+  new SQL file, or appended to one of the connection's SQL files (into its
+  buffer when it is open, as one change to undo).
 - Search above the tree (`/`, Ctrl+F): fuzzy, finds connections and, in connected
   connections, SQL files, schemas, tables and views (also not yet loaded ones from
   the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).

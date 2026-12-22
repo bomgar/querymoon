@@ -113,11 +113,13 @@ crates/app/         # Tauri app crate (binary `querymoon`, lib `querymoon_lib`)
   src/export.rs     # export to a file: re-run on a separate session, stream pages
   src/result_settings.rs # copy format/header: [results] defaults + state.toml
   src/tree_state.rs # tree's expanded/selected nodes: <working-dir>/.querymoon/tree.json
+  src/ddl.rs        # DDL of tree objects: show in Neovim, copy, new SQL file, append (buffer or file)
 crates/db/          # querymoon-db: connection.toml schema, working-dir store, keychain secrets,
                     #   drivers (PostgreSQL via tokio-postgres, MySQL/MariaDB via mysql_async,
                     #   SQLite via rusqlite),
                     #   statement splitter (split.rs), paged execution on a separate connection,
-                    #   schema catalog (driver/catalog.rs), CSV/TSV/JSON Lines writers (export.rs)
+                    #   schema catalog (driver/catalog.rs), DDL of objects (driver/ddl.rs,
+                    #   {pg,my,sqlite}_ddl.rs), CSV/TSV/JSON Lines writers (export.rs)
 crates/lsp/         # querymoon-lsp: in-process language server (tower-lsp-server), document store,
                     #   connection binding from file location, Unix socket listener,
                     #   querymoon.run/querymoon.cancel commands, code actions (execute.rs), live checks
