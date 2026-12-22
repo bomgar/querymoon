@@ -54,6 +54,16 @@ notices:
         cat target/notices/rust.txt
         echo
         cat target/notices/frontend.txt
+        echo
+        echo "Fonts"
+        echo
+        echo "The app bundles the following fonts (vendored in ui/src/assets/fonts/)."
+        echo
+        printf '=%.0s' {1..80}; echo
+        echo "JetBrains Mono 2.304 (OFL-1.1)"
+        echo "https://github.com/JetBrains/JetBrainsMono"
+        echo
+        cat ui/src/assets/fonts/jetbrains-mono/OFL.txt
     } > target/notices/THIRD-PARTY-NOTICES.txt
     echo "target/notices/THIRD-PARTY-NOTICES.txt"
 
