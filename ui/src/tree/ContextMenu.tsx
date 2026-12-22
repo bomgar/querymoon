@@ -7,6 +7,10 @@ export type MenuItem = { label: string; onSelect: () => void; danger?: boolean }
  * A small context menu at a screen position; closes on outside click or Escape
  * and gives focus back to where it was (so a dialog opened from it returns
  * focus there too).
+ *
+ * Outside clicks are seen as `pointerdown` in the capture phase: the editor
+ * cancels its `pointerdown`, which suppresses the `mousedown` that would follow,
+ * and a handler stopping propagation must not keep the menu open either.
  */
 export function ContextMenu({
   x,
@@ -23,7 +27,7 @@ export function ContextMenu({
   useRestoreFocus();
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const onPointer = (event: MouseEvent) => {
+    const onPointer = (event: PointerEvent) => {
       if (!ref.current?.contains(event.target as Node)) {
         onClose();
       }
@@ -33,10 +37,10 @@ export function ContextMenu({
         onClose();
       }
     };
-    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("pointerdown", onPointer, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("pointerdown", onPointer, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
