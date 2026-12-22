@@ -196,6 +196,9 @@ describe("ConnectionDialog", () => {
       screen.getByRole("button", { name: "Test connection" }),
       screen.getByRole("button", { name: "Save" }),
     ];
+    // The modal focuses its first control in an effect, which may run after
+    // the form shows (slow CI): wait for it, or it takes the focus later.
+    await waitFor(() => expect(input("Display name")).toHaveFocus());
     const testButton = screen.getByRole("button", { name: "Test connection" });
     testButton.focus();
     fireEvent.click(testButton);
