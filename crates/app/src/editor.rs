@@ -2635,6 +2635,121 @@ mod tests {
         editor.set_session(None).await;
     }
 
+    #[tokio::test]
+    async fn shows_sql_and_appends_to_loaded_buffers() {
+        let home = tempfile::tempdir().unwrap();
+        let wd = home.path().join("work");
+        let sql_dir = wd.join("connections/local/sql");
+        std::fs::create_dir_all(&sql_dir).unwrap();
+        let open = sql_dir.join("open.sql");
+        std::fs::write(&open, "select 1;").unwrap();
+        let empty = sql_dir.join("empty.sql");
+        std::fs::write(&empty, "").unwrap();
+        let closed = sql_dir.join("closed.sql");
+        std::fs::write(&closed, "select 2;\n").unwrap();
+        let runtime = crate::runtime_dir::RuntimeDir::create_in(home.path()).unwrap();
+        let documents = querymoon_lsp::Documents::new(&wd);
+        let _socket =
+            querymoon_lsp::socket::LspSocket::bind(&runtime.socket(), test_context(&documents))
+                .unwrap();
+        let editor = Arc::new(Editor::default());
+        let mut launch_input = input(&wd, home.path());
+        launch_input.plugin = Some(PluginSetup {
+            runtime: runtime.runtime(),
+            socket: runtime.socket(),
+            keymaps: Vec::new(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
+        });
+        editor.configure(launch_input, Arc::new(|_| {}));
+        editor.start().await.unwrap();
+        let nvim = editor.nvim().await.unwrap();
+        let ddl = [
+            "create table t (\n  id int\n);".to_owned(),
+            "create index i on t (id);".into(),
+        ];
+
+        // Shown read-only with focus, a window at a time; q closes it.
+        editor.show_sql("DDL of t", &ddl).await.unwrap();
+        wait_for_lua(&nvim, "return require('querymoon')._state().shown ~= nil").await;
+        editor.show_sql("DDL of u", &ddl[1..]).await.unwrap();
+        wait_for_lua(
+            &nvim,
+            "local s = require('querymoon')._state().shown \
+             return s ~= nil and vim.api.nvim_win_get_config(s.win).title[1][1] == ' DDL of u '",
+        )
+        .await;
+        let checks = nvim
+            .exec_lua(
+                "local s = require('querymoon')._state().shown \
+                 local floats = 0 \
+                 for _, w in ipairs(vim.api.nvim_list_wins()) do \
+                   if vim.api.nvim_win_get_config(w).relative ~= '' then floats = floats + 1 end \
+                 end \
+                 return { vim.api.nvim_get_current_win() == s.win, vim.bo[s.buf].modifiable, \
+                   vim.bo[s.buf].filetype, floats, \
+                   vim.api.nvim_buf_get_lines(s.buf, 0, -1, false)[2] }",
+                vec![],
+            )
+            .await
+            .unwrap();
+        let checks = checks.as_array().unwrap();
+        assert_eq!(checks[0].as_bool(), Some(true), "focused");
+        assert_eq!(checks[1].as_bool(), Some(false), "read-only");
+        assert_eq!(checks[2].as_str(), Some("sql"));
+        assert_eq!(checks[3].as_u64(), Some(1), "the first window was replaced");
+        assert_eq!(checks[4].as_str(), Some("create index i on t (id);"));
+        nvim.input("q").await.unwrap();
+        wait_for_lua(&nvim, "return require('querymoon')._state().shown == nil").await;
+
+        // A loaded buffer gets the DDL (unsaved, one undo step); others do not.
+        editor.open_file(&open).await.unwrap();
+        wait_for_lua(&nvim, "return vim.fn.expand('%:t') == 'open.sql'").await;
+        assert_eq!(editor.append_to_file(&open, &ddl).await, Ok(true));
+        assert_eq!(editor.append_to_file(&closed, &ddl).await, Ok(false));
+        let lines = nvim
+            .exec_lua(
+                "local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false) \
+                 local modified = vim.bo.modified \
+                 vim.cmd('silent undo') \
+                 return { lines, modified, vim.api.nvim_buf_get_lines(0, 0, -1, false) }",
+                vec![],
+            )
+            .await
+            .unwrap();
+        let lines: serde_json::Value = serde_json::from_str(&lines.to_string()).unwrap();
+        assert_eq!(
+            lines,
+            serde_json::json!([
+                [
+                    "select 1;",
+                    "",
+                    "create table t (",
+                    "  id int",
+                    ");",
+                    "",
+                    "create index i on t (id);"
+                ],
+                true,
+                ["select 1;"]
+            ])
+        );
+        editor.open_file(&empty).await.unwrap();
+        wait_for_lua(&nvim, "return vim.fn.expand('%:t') == 'empty.sql'").await;
+        assert_eq!(editor.append_to_file(&empty, &ddl[1..]).await, Ok(true));
+        let lines = nvim
+            .exec_lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)", vec![])
+            .await
+            .unwrap();
+        assert_eq!(lines.to_string(), r#"["create index i on t (id);"]"#);
+        drop(nvim);
+        editor.set_session(None).await;
+        assert_eq!(editor.append_to_file(&open, &ddl).await, Ok(false));
+        assert_eq!(
+            editor.show_sql("x", &ddl).await,
+            Err(NOT_RUNNING.to_owned())
+        );
+    }
+
     #[test]
     fn preview_lines_separate_statements() {
         assert_eq!(
