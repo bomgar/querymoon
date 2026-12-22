@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Modal } from "./Modal";
 
 function tab(shift = false) {
-  fireEvent.keyDown(document, { key: "Tab", shiftKey: shift });
+  fireEvent.keyDown(document.activeElement ?? document, { key: "Tab", shiftKey: shift });
 }
 
 /** A button that opens a modal; its content is "loading" until `loaded`. */
@@ -40,8 +40,8 @@ describe("Modal", () => {
     fireEvent.click(opener);
     expect(screen.getByText("Loading…")).toBeInTheDocument();
     // Nothing to reach yet: Tab stays put.
-    const blocked = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
-    document.dispatchEvent(blocked);
+    const blocked = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    screen.getByRole("dialog").dispatchEvent(blocked);
     expect(blocked.defaultPrevented).toBe(true);
     rerender(<Harness loaded />);
     expect(screen.getByLabelText("First")).toHaveFocus();
@@ -69,12 +69,11 @@ describe("Modal", () => {
     tab();
     expect(first).toHaveFocus();
     // Within the dialog, the browser moves focus.
-    const inside = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
-    document.dispatchEvent(inside);
+    const inside = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    first.dispatchEvent(inside);
     expect(inside.defaultPrevented).toBe(false);
-    // Focus outside is pulled back in.
+    // Even programmatic focus outside is pulled back in immediately.
     opener.focus();
-    tab();
     expect(first).toHaveFocus();
     opener.focus();
     tab(true);
@@ -88,7 +87,7 @@ describe("Modal", () => {
     expect(opener).toHaveFocus();
   });
 
-  it("does not take focus back from where it was moved on purpose", () => {
+  it("does not take focus back from where it was moved on purpose", async () => {
     const before = document.createElement("button");
     const after = document.createElement("button");
     document.body.append(before, after);
@@ -98,8 +97,10 @@ describe("Modal", () => {
         <input aria-label="Field" />
       </Modal>,
     );
-    after.focus();
     unmount();
+    after.focus();
+    // Radix runs close autofocus in a timer.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(after).toHaveFocus();
     before.remove();
     after.remove();

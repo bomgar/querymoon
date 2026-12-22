@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { describeError } from "../errorForwarding";
 import { Modal } from "./Modal";
 
@@ -34,9 +34,6 @@ export function SqlFileNameDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    input.current?.setSelectionRange(0, stem(initial).length);
-  }, [initial]);
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim()) {
@@ -51,7 +48,16 @@ export function SqlFileNameDialog({
     });
   };
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal
+      title={title}
+      onClose={onClose}
+      onOpenAutoFocus={(event) => {
+        // Keep the extension outside the selection when replacing a file name.
+        event.preventDefault();
+        input.current?.focus();
+        input.current?.setSelectionRange(0, stem(initial).length);
+      }}
+    >
       <form className="form" onSubmit={onSubmit} noValidate>
         <label className="form-field">
           <span className="form-label">File name (.sql is added)</span>
