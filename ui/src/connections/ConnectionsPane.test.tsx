@@ -202,6 +202,9 @@ describe("ConnectionsPane", () => {
   it("creates a new SQL file and opens it", async () => {
     const open = vi.fn().mockResolvedValue(undefined);
     const create = vi.fn().mockResolvedValue("/w/connections/local/sql/new.sql");
+    const editor = document.createElement("textarea");
+    document.body.append(editor);
+    window.addEventListener(FOCUS_EDITOR_EVENT, () => editor.focus(), { once: true });
     render(
       <ConnectionsPane
         treeBackend={fakeTreeBackend([summary("local")]).backend}
@@ -214,6 +217,8 @@ describe("ConnectionsPane", () => {
     fireEvent.change(screen.getByLabelText(/File name/), { target: { value: "new" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith("/w/connections/local/sql/new.sql"));
+    await waitFor(() => expect(editor).toHaveFocus());
+    editor.remove();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -408,7 +413,6 @@ describe("ConnectionsPane", () => {
     // A cut file is moved.
     expect(await screen.findByRole("dialog", { name: "Move b.sql" })).toBeInTheDocument();
     expect(paste).toHaveBeenCalledWith("local", "/x/a.sql", "a.sql");
-    expect(screen.getByRole("alert")).toHaveTextContent("Not pasted (not SQL files): notes.txt");
     expect(screen.getByLabelText(/File name/)).toHaveValue("b-copy.sql");
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
     expect(await screen.findByRole("dialog", { name: "Paste c.sql" })).toBeInTheDocument();
@@ -416,6 +420,7 @@ describe("ConnectionsPane", () => {
     // Cancel skips the file.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("alert")).toHaveTextContent("Not pasted (not SQL files): notes.txt");
     expect(paste).toHaveBeenCalledTimes(2);
   });
 

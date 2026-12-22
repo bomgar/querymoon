@@ -207,8 +207,13 @@ describe("ConnectionDialog", () => {
       expect(control).toBeDisabled();
     }
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-    // A disabled button loses focus; it gets it back once the test settled.
-    testButton.blur();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveFocus();
+    const background = document.createElement("button");
+    document.body.append(background);
+    background.focus();
+    expect(dialog).toHaveFocus();
+    background.remove();
 
     await act(async () => settle("PostgreSQL 17.2"));
     expect(screen.getByRole("status")).toHaveTextContent("Connected: PostgreSQL 17.2");
@@ -218,6 +223,18 @@ describe("ConnectionDialog", () => {
     expect(testButton).toHaveFocus();
     expect(fake.test).toHaveBeenCalledTimes(1);
     expect(fake.test.mock.calls[0]?.[1]).toMatchObject({ engine: { host: "db" } });
+
+    // A user who tabbed to Cancel keeps focus there when the test finishes.
+    fake.test.mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    fireEvent.click(testButton);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    await act(async () => settle("PostgreSQL 17.2"));
+    expect(cancel).toHaveFocus();
 
     // Cancel works while a test runs.
     fake.test.mockReturnValueOnce(new Promise(() => {}));

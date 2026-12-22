@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import {
   type ConnectionConfig,
   type ConnectionDetails,
@@ -82,18 +82,6 @@ export function ConnectionDialog({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ state: "idle" });
   const testing = test.state === "running";
-  // The form is locked while a test runs, which drops the focus from the Test
-  // button: give it back once the test settled, unless the user moved it.
-  const testButton = useRef<HTMLButtonElement>(null);
-  const wasTesting = useRef(false);
-  useEffect(() => {
-    const active = document.activeElement;
-    if (wasTesting.current && !testing && (active === null || active === document.body)) {
-      testButton.current?.focus();
-    }
-    wasTesting.current = testing;
-  }, [testing]);
-
   useEffect(() => {
     if (editId === undefined) {
       return;
@@ -338,7 +326,7 @@ export function ConnectionDialog({
           </p>
         )}
         <div className="modal-actions">
-          <button type="button" ref={testButton} onClick={runTest} disabled={testing}>
+          <button type="button" onClick={runTest} disabled={testing}>
             Test connection
           </button>
           <span className="modal-actions-spacer" />

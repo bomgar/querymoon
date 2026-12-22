@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   type ActiveBuffer,
   appendDdl,
@@ -201,6 +202,11 @@ export function ConnectionsPane({
     setError(null);
     fileBackend.open(path).then(focusEditor, (err: unknown) => setError(describeError(err)));
   };
+  const openCreated = (path: string) => {
+    // Release the dialog's focus trap before even a fast open can focus Neovim.
+    flushSync(done);
+    open(path);
+  };
   /** Runs an action, showing its failure above the tree. */
   const report = (action: Promise<unknown>, then?: () => void) => {
     setError(null);
@@ -300,10 +306,7 @@ export function ConnectionsPane({
           connectionId={dialog.id}
           create={fileBackend.create}
           onClose={close}
-          onCreated={(path) => {
-            done();
-            open(path);
-          }}
+          onCreated={openCreated}
         />
       )}
       {dialog?.kind === "renameFile" && (
@@ -325,10 +328,7 @@ export function ConnectionsPane({
           action="Duplicate"
           submit={(name) => fileBackend.duplicate(dialog.id, dialog.name, name)}
           onClose={close}
-          onDone={(path) => {
-            done();
-            open(path);
-          }}
+          onDone={openCreated}
         />
       )}
       {dialog?.kind === "ddlFile" && (
@@ -339,10 +339,7 @@ export function ConnectionsPane({
           action="Save"
           submit={(name) => ddlBackend.newFile(dialog.id, dialog.object, name)}
           onClose={close}
-          onDone={(path) => {
-            done();
-            open(path);
-          }}
+          onDone={openCreated}
         />
       )}
       {dialog?.kind === "pasteFiles" && dialog.queue[0] && (

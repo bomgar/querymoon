@@ -1,87 +1,79 @@
-import { type ReactNode, useEffect, useId, useRef } from "react";
-import { focusableIn, trapTab, useRestoreFocus } from "../focus";
+import * as Dialog from "@radix-ui/react-dialog";
+import { type ReactNode, useEffect, useRef } from "react";
+import { useRestoreFocus } from "../focus";
 
-/** Open modals, innermost last: only the topmost one handles keys. */
-const openModals: object[] = [];
-
-/**
- * A centered modal dialog; Escape or the backdrop closes it. Like a native
- * dialog, its first control gets focus (once its content is shown, e.g. after
- * loading), Tab stays inside, and focus returns to where it was on close.
- * Modals may stack (e.g. a question while a dialog is open): keys go to the
- * topmost.
- */
+/** Controlled by the caller, including prompts without a persistent trigger. */
 export function Modal({
   title,
   onClose,
+  onOpenAutoFocus,
   children,
 }: {
   title: string;
   onClose: () => void;
+  onOpenAutoFocus?: (event: Event) => void;
   children: ReactNode;
 }) {
-  const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const focused = useRef(false);
+  const content = useRef<HTMLDivElement>(null);
+  const lastControl = useRef<HTMLElement | null>(null);
   useRestoreFocus();
-  useEffect(
-    () => () => {
-      focused.current = false;
-    },
-    [],
-  );
-  // After every render until a control got focus: the content may arrive later.
   useEffect(() => {
-    if (!focused.current && dialogRef.current) {
-      const first = focusableIn(dialogRef.current)[0];
-      if (first) {
-        first.focus();
-        focused.current = true;
+    const dialog = content.current;
+    if (!dialog || dialog.closest('[aria-hidden="true"]')) {
+      return;
+    }
+    const active = document.activeElement;
+    const last = lastControl.current;
+    // A disabled control can drop focus to the body, outside Radix's Tab
+    // handler. Keep focus in the dialog until the control is available again.
+    if (last && dialog.contains(last)) {
+      if (last.matches(":disabled")) {
+        if (active === last || active === document.body) {
+          dialog.focus();
+        }
+      } else if (active === dialog) {
+        last.focus();
       }
+    } else if (active === dialog) {
+      // The form may arrive after Radix focused the loading container.
+      dialog
+        .querySelector<HTMLElement>(
+          "input:enabled, select:enabled, textarea:enabled, button:enabled",
+        )
+        ?.focus();
     }
   });
-  // Registered once, so a re-rendered modal keeps its place in the stack.
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const self = {};
-    openModals.push(self);
-    const onKey = (event: KeyboardEvent) => {
-      if (openModals[openModals.length - 1] !== self) {
-        return;
-      }
-      if (event.key === "Escape") {
-        close.current();
-      } else if (dialogRef.current) {
-        trapTab(event, dialogRef.current);
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      openModals.splice(openModals.indexOf(self), 1);
-    };
-  }, []);
+
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a mouse shortcut; Escape closes too
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape is handled on the document
-    <div
-      className="modal-backdrop"
-      data-testid="modal-backdrop"
-      onClick={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <div
-        ref={dialogRef}
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
-        <h2 id={titleId} className="modal-title">
-          {title}
-        </h2>
-        {children}
-      </div>
-    </div>
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        {/* Keep our backdrop so dismissal happens on click, and avoid injecting
+            scroll-lock styles under the app's strict content security policy. */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape also closes the dialog */}
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: Radix handles Escape */}
+        <div
+          className="modal-backdrop"
+          data-testid="modal-backdrop"
+          onClick={(event) => event.target === event.currentTarget && onClose()}
+        >
+          <Dialog.Content
+            ref={content}
+            className="modal"
+            aria-modal="true"
+            aria-describedby={undefined}
+            onFocusCapture={(event) => {
+              if (event.target !== event.currentTarget) {
+                lastControl.current = event.target;
+              }
+            }}
+            onOpenAutoFocus={onOpenAutoFocus}
+            onPointerDownOutside={(event) => event.preventDefault()}
+          >
+            <Dialog.Title className="modal-title">{title}</Dialog.Title>
+            {children}
+          </Dialog.Content>
+        </div>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
