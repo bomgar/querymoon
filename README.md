@@ -206,6 +206,11 @@ clearing. Connections that are not connected are not searched beyond their names
 (searching never connects); the status next to the box counts them. In the tree
 itself, typing letters jumps to the next row starting with them.
 
+The tree **remembers** what was expanded and selected across restarts, per
+working directory (in `.querymoon/tree.json` there, which git ignores). Starting
+the app never connects: under a connection, the tree comes back as you left it
+once you connect it.
+
 **Double-click a SQL file** to open it in Neovim; **New SQL file…** (context menu of
 a connection or its SQL files) creates one and opens it. The file shown in Neovim
 and its connection are highlighted in the tree, however you opened it.

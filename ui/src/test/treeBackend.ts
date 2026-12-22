@@ -4,6 +4,7 @@ import type {
   NodeRef,
   RevealTarget,
   TreeNode,
+  TreeState,
 } from "../backend";
 import type { TreeBackend } from "../tree/useConnectionTree";
 
@@ -131,7 +132,9 @@ export function fakeTreeBackend(
   connections: ConnectionSummary[] = [summary("local")],
   children: (ref: NodeRef) => Promise<TreeNode[]> = (ref) => Promise.resolve(defaultChildren(ref)),
   outline: (id: string) => Promise<CatalogOutline | null> = () => Promise.resolve(null),
+  remembered: Promise<TreeState> = Promise.resolve({ expanded: [], selected: null }),
 ) {
+  const saved: TreeState[] = [];
   const outlined: string[] = [];
   let onChanged: (() => void) | undefined;
   let onReveal: ((target: RevealTarget) => void) | undefined;
@@ -175,6 +178,11 @@ export function fakeTreeBackend(
       outlined.push(id);
       return outline(id);
     },
+    loadState: () => remembered,
+    saveState: (state) => {
+      saved.push(state);
+      return Promise.resolve();
+    },
   };
   return {
     backend,
@@ -194,5 +202,7 @@ export function fakeTreeBackend(
     refreshed,
     /** Connections whose catalog outline was asked for. */
     outlined,
+    /** Tree states saved, oldest first. */
+    saved,
   };
 }

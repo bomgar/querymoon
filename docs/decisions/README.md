@@ -45,3 +45,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0033 | [Run state of statements in the sign column](0033-run-state-signs.md) | Accepted |
 | 0034 | [Renaming, duplicating and deleting SQL files from the tree](0034-sql-file-actions.md) | Accepted |
 | 0035 | [TypeScript types generated from the Rust types (ts-rs, not committed)](0035-typescript-types-from-rust.md) | Accepted |
+| 0036 | [The tree's expanded and selected nodes, remembered per working directory](0036-remembered-tree-state.md) | Accepted |

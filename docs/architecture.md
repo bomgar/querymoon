@@ -326,6 +326,7 @@ The plugin reads Neovim highlight groups (`Normal`, `NormalFloat`, `Comment`,
 | Config (read once at startup) | `$XDG_CONFIG_HOME/querymoon/config.toml` |
 | Working directory (connections, SQL files) | `working_dir`, default `$XDG_DATA_HOME/querymoon`; `QUERYMOON_WORKING_DIR` overrides it for one run |
 | Remembered UI settings (copy format, header) | `$XDG_STATE_HOME/querymoon/state.toml` |
+| Remembered tree (expanded and selected nodes), per working directory | `<working-dir>/.querymoon/tree.json` (folder ignored by git) |
 | Runtime (LSP socket, Lua runtime) | `$XDG_RUNTIME_DIR/querymoon-<random>/` |
 | Secrets | OS keychain (service `querymoon`, account = connection directory), an env var, or memory only (`prompt`) |
 | Webview data | `$XDG_DATA_HOME/dev.querymoon.app` |

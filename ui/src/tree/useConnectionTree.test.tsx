@@ -1,9 +1,9 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
 import type { Row } from "./model";
-import { revealKeys, useConnectionTree } from "./useConnectionTree";
+import { revealKeys, SAVE_DELAY_MS, useConnectionTree } from "./useConnectionTree";
 
 function row(rows: Row[], key: string): Row {
   const found = rows.find((r) => r.key === key);
@@ -212,5 +212,141 @@ describe("useConnectionTree", () => {
     act(() => result.current.refreshConnection("local"));
     await waitFor(() => expect(fake.calls).toHaveLength(2));
     expect(fake.refreshed).toEqual(["local"]);
+  });
+});
+
+describe("remembered tree state", () => {
+  const connected = { status: { state: "connected" } } as const;
+  const remembered = Promise.resolve({
+    expanded: ["c:local", "c:local/s:main", "c:local/s:gone", "c:deleted"],
+    selected: "c:local/s:main/g:table",
+  });
+
+  it("restores a connection's nodes only once it is connected", async () => {
+    const fake = fakeTreeBackend([summary("local")], undefined, undefined, remembered);
+    const { result } = renderHook(() => useConnectionTree(fake.backend));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    // Startup never connects.
+    expect(result.current.rows.map((r) => r.key)).toEqual(["c:local"]);
+    expect(fake.calls).toEqual([]);
+
+    fake.setList([summary("local", connected)]);
+    act(() => result.current.expand(row(result.current.rows, "c:local")));
+    await waitFor(() =>
+      expect(result.current.rows.map((r) => r.key)).toContain("c:local/s:main/g:table"),
+    );
+    expect(result.current.selected).toBe("c:local/s:main/g:table");
+    expect(result.current.revealing).toBe("c:local/s:main/g:table");
+    // A schema that is gone and a deleted connection are forgotten.
+    await waitFor(() => expect(fake.saved.length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(fake.saved.at(-1)).toEqual({
+        expanded: ["c:local", "c:local/s:main"],
+        selected: "c:local/s:main/g:table",
+      }),
+    );
+  });
+
+  it("keeps waiting state when saving and lets a new selection win", async () => {
+    const fake = fakeTreeBackend([summary("local")], undefined, undefined, remembered);
+    const { result } = renderHook(() => useConnectionTree(fake.backend));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    act(() => result.current.select("c:local"));
+    await waitFor(() =>
+      expect(fake.saved.at(-1)).toEqual({
+        expanded: ["c:local", "c:local/s:gone", "c:local/s:main"],
+        selected: "c:local",
+      }),
+    );
+    fake.setList([summary("local", connected)]);
+    act(() => result.current.expand(row(result.current.rows, "c:local")));
+    await waitFor(() => expect(result.current.rows.map((r) => r.key)).toContain("c:local/s:main"));
+    expect(result.current.selected).toBe("c:local");
+  });
+
+  it("does not write unchanged state, and saves what waits when it goes away", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fake = fakeTreeBackend(
+        [summary("local")],
+        undefined,
+        undefined,
+        Promise.resolve({ expanded: ["c:local"], selected: null }),
+      );
+      const { result, unmount } = renderHook(() => useConnectionTree(fake.backend));
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 2));
+      expect(fake.saved).toEqual([]);
+      act(() => result.current.select("c:local"));
+      unmount();
+      expect(fake.saved).toEqual([{ expanded: ["c:local"], selected: "c:local" }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps what is expanded when connecting fails", async () => {
+    let fail = false;
+    const fake = fakeTreeBackend([summary("local", connected)], (ref) =>
+      Promise.resolve(
+        fail && ref.kind === "connection"
+          ? [
+              { kind: "sqlFolder", connectionId: "local", count: 0 },
+              { kind: "message", text: "refused", error: true },
+            ]
+          : defaultChildren(ref),
+      ),
+    );
+    const { result } = renderHook(() => useConnectionTree(fake.backend));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    act(() => result.current.expand(row(result.current.rows, "c:local")));
+    await waitFor(() => expect(result.current.rows.map((r) => r.key)).toContain("c:local/s:main"));
+    act(() => result.current.expand(row(result.current.rows, "c:local/s:main")));
+    act(() => result.current.select("c:local/s:main"));
+    await waitFor(() =>
+      expect(result.current.rows.map((r) => r.key)).toContain("c:local/s:main/g:table"),
+    );
+    fail = true;
+    act(() => result.current.refreshConnection("local"));
+    await waitFor(() => expect(result.current.rows.map((r) => r.key)).toContain("c:local/m:1"));
+    expect(result.current.selected).toBe("c:local/s:main");
+    await waitFor(() => expect(fake.saved.at(-1)?.expanded).toEqual(["c:local", "c:local/s:main"]));
+  });
+
+  it("does not restore a selection below a node that is gone, nor wait for a hidden one", async () => {
+    const gone = fakeTreeBackend(
+      [summary("local")],
+      undefined,
+      undefined,
+      Promise.resolve({ expanded: ["c:local"], selected: "c:local/s:gone" }),
+    );
+    const first = renderHook(() => useConnectionTree(gone.backend));
+    await waitFor(() => expect(first.result.current.loaded).toBe(true));
+    // Expanding connects: its children load before the tree sees it connected.
+    gone.setList([summary("local", connected)]);
+    act(() => first.result.current.expand(row(first.result.current.rows, "c:local")));
+    await waitFor(() =>
+      expect(gone.saved.at(-1)).toEqual({ expanded: ["c:local"], selected: null }),
+    );
+    expect(first.result.current.selected).toBeNull();
+
+    const hidden = fakeTreeBackend(
+      [summary("local", connected)],
+      undefined,
+      undefined,
+      Promise.resolve({ expanded: ["c:local"], selected: "c:local/s:main/g:table" }),
+    );
+    const second = renderHook(() => useConnectionTree(hidden.backend));
+    await waitFor(() => expect(second.result.current.selected).toBe("c:local/s:main/g:table"));
+    // Its schema stays collapsed: nothing waits to be revealed.
+    await waitFor(() => expect(second.result.current.revealing).toBeNull());
+  });
+
+  it("starts empty when the state cannot be read", async () => {
+    const fake = fakeTreeBackend([summary("local")], undefined, undefined, Promise.reject("io"));
+    const { result } = renderHook(() => useConnectionTree(fake.backend));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    act(() => result.current.select("c:local"));
+    await waitFor(() => expect(fake.saved).toEqual([{ expanded: [], selected: "c:local" }]));
   });
 });
