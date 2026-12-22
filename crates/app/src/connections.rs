@@ -3,7 +3,10 @@
 
 use crate::passwords::{NO_PASSWORD, PasswordRequest, Passwords, Purpose};
 use querymoon_db::config::{ConnectionConfig, ConnectionId, Engine, PasswordSource};
-use querymoon_db::driver::{ConnectTarget, Constraint, Index, RelationKind, Session};
+use querymoon_db::driver::{
+    ConnectTarget, Constraint, Index, RelationKind, Routine, RoutineKind, Sequence, Session,
+    Trigger,
+};
 use querymoon_db::secrets::{self, SecretStore};
 use querymoon_db::store::{Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -69,7 +72,7 @@ pub enum NodeRef {
     Group {
         connection_id: String,
         schema: String,
-        relation_kind: RelationKind,
+        group: GroupKind,
     },
     #[serde(rename_all = "camelCase")]
     Relation {
@@ -91,6 +94,29 @@ pub enum NodeRef {
     },
 }
 
+/// A group of objects under a schema, in the order the tree lists them. The
+/// names are those of [`RelationKind`] for tables and views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum GroupKind {
+    Table,
+    View,
+    Function,
+    Procedure,
+    Sequence,
+}
+
+impl GroupKind {
+    const ALL: [Self; 5] = [
+        Self::Table,
+        Self::View,
+        Self::Function,
+        Self::Procedure,
+        Self::Sequence,
+    ];
+}
+
 /// A folder under a relation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -99,6 +125,8 @@ pub enum FolderKind {
     Columns,
     Indexes,
     Constraints,
+    /// Tables only.
+    Triggers,
 }
 
 /// A child node in the tree.
@@ -136,7 +164,7 @@ pub enum TreeNode {
     Group {
         connection_id: String,
         schema: String,
-        relation_kind: RelationKind,
+        group: GroupKind,
         count: usize,
     },
     #[serde(rename_all = "camelCase")]
@@ -147,8 +175,14 @@ pub enum TreeNode {
         relation_kind: RelationKind,
         /// Tables and materialized views: shows an Indexes folder.
         indexable: bool,
+        /// A materialized view (listed with the views, its own icon).
+        materialized: bool,
     },
-    /// Columns, Indexes or Constraints of a relation, loaded when expanded.
+    /// A function or procedure (a leaf).
+    Routine(Routine),
+    /// A sequence (a leaf).
+    Sequence(Sequence),
+    /// Columns, Indexes, Constraints or Triggers of a relation, loaded when expanded.
     #[serde(rename_all = "camelCase")]
     Folder {
         connection_id: String,
@@ -166,6 +200,7 @@ pub enum TreeNode {
     },
     Index(Index),
     Constraint(Constraint),
+    Trigger(Trigger),
     /// Informational leaf, e.g. "no tables" or a connection error.
     Message {
         text: String,
@@ -972,21 +1007,21 @@ impl Connections {
                 schema,
             } => {
                 let session = self.session(connection_id).await?;
-                let relations = session.relations(schema).await.map_err(|e| e.0)?;
-                let groups: Vec<TreeNode> = [RelationKind::Table, RelationKind::View]
+                let objects = SchemaObjects::load(&session, schema).await?;
+                let groups: Vec<TreeNode> = GroupKind::ALL
                     .into_iter()
-                    .filter_map(|kind| {
-                        let count = relations.iter().filter(|r| r.kind == kind).count();
+                    .filter_map(|group| {
+                        let count = objects.nodes(connection_id, schema, group).len();
                         (count > 0).then(|| TreeNode::Group {
                             connection_id: connection_id.clone(),
                             schema: schema.clone(),
-                            relation_kind: kind,
+                            group,
                             count,
                         })
                     })
                     .collect();
                 Ok(if groups.is_empty() {
-                    vec![message("no tables or views")]
+                    vec![message("empty schema")]
                 } else {
                     groups
                 })
@@ -994,21 +1029,11 @@ impl Connections {
             NodeRef::Group {
                 connection_id,
                 schema,
-                relation_kind,
+                group,
             } => {
                 let session = self.session(connection_id).await?;
-                let relations = session.relations(schema).await.map_err(|e| e.0)?;
-                Ok(relations
-                    .into_iter()
-                    .filter(|r| r.kind == *relation_kind)
-                    .map(|r| TreeNode::Relation {
-                        connection_id: connection_id.clone(),
-                        schema: schema.clone(),
-                        name: r.name,
-                        relation_kind: r.kind,
-                        indexable: r.indexable,
-                    })
-                    .collect())
+                let objects = SchemaObjects::load_group(&session, schema, *group).await?;
+                Ok(objects.nodes(connection_id, schema, *group))
             }
             NodeRef::Relation {
                 connection_id: id,
@@ -1293,7 +1318,7 @@ fn same_server(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
 }
 
 /// The folders under a relation: Columns, Indexes if it can have any, and
-/// Constraints for tables.
+/// Constraints and Triggers for tables.
 fn relation_folders(
     connection_id: &str,
     schema: &str,
@@ -1305,6 +1330,7 @@ fn relation_folders(
         Some(FolderKind::Columns),
         indexable.then_some(FolderKind::Indexes),
         (relation_kind == RelationKind::Table).then_some(FolderKind::Constraints),
+        (relation_kind == RelationKind::Table).then_some(FolderKind::Triggers),
     ];
     folders
         .into_iter()
@@ -1318,7 +1344,87 @@ fn relation_folders(
         .collect()
 }
 
-/// The columns, indexes or constraints of a relation.
+/// The objects of a schema that its groups list.
+#[derive(Default)]
+struct SchemaObjects {
+    relations: Vec<querymoon_db::driver::Relation>,
+    routines: Vec<Routine>,
+    sequences: Vec<Sequence>,
+}
+
+impl SchemaObjects {
+    /// Everything (to count the groups).
+    async fn load(session: &Session, schema: &str) -> Result<Self, String> {
+        let (relations, routines, sequences) = tokio::try_join!(
+            session.relations(schema),
+            session.routines(schema),
+            session.sequences(schema),
+        )
+        .map_err(|e| e.0)?;
+        Ok(Self {
+            relations,
+            routines,
+            sequences,
+        })
+    }
+
+    /// Only what one group lists.
+    async fn load_group(session: &Session, schema: &str, group: GroupKind) -> Result<Self, String> {
+        let mut objects = Self::default();
+        match group {
+            GroupKind::Table | GroupKind::View => {
+                objects.relations = session.relations(schema).await.map_err(|e| e.0)?;
+            }
+            GroupKind::Function | GroupKind::Procedure => {
+                objects.routines = session.routines(schema).await.map_err(|e| e.0)?;
+            }
+            GroupKind::Sequence => {
+                objects.sequences = session.sequences(schema).await.map_err(|e| e.0)?;
+            }
+        }
+        Ok(objects)
+    }
+
+    /// The nodes of one group.
+    fn nodes(&self, connection_id: &str, schema: &str, group: GroupKind) -> Vec<TreeNode> {
+        let relations = |kind: RelationKind| {
+            self.relations
+                .iter()
+                .filter(|r| r.kind == kind)
+                .map(|r| TreeNode::Relation {
+                    connection_id: connection_id.to_owned(),
+                    schema: schema.to_owned(),
+                    name: r.name.clone(),
+                    relation_kind: r.kind,
+                    indexable: r.indexable,
+                    materialized: r.materialized,
+                })
+                .collect()
+        };
+        let routines = |kind: RoutineKind| {
+            self.routines
+                .iter()
+                .filter(|r| r.kind == kind)
+                .cloned()
+                .map(TreeNode::Routine)
+                .collect()
+        };
+        match group {
+            GroupKind::Table => relations(RelationKind::Table),
+            GroupKind::View => relations(RelationKind::View),
+            GroupKind::Function => routines(RoutineKind::Function),
+            GroupKind::Procedure => routines(RoutineKind::Procedure),
+            GroupKind::Sequence => self
+                .sequences
+                .iter()
+                .cloned()
+                .map(TreeNode::Sequence)
+                .collect(),
+        }
+    }
+}
+
+/// The columns, indexes, constraints or triggers of a relation.
 async fn folder_children(
     session: &Session,
     schema: &str,
@@ -1356,6 +1462,14 @@ async fn folder_children(
                 vec![message("no constraints")]
             } else {
                 constraints.into_iter().map(TreeNode::Constraint).collect()
+            })
+        }
+        FolderKind::Triggers => {
+            let triggers = session.triggers(schema, relation).await.map_err(|e| e.0)?;
+            Ok(if triggers.is_empty() {
+                vec![message("no triggers")]
+            } else {
+                triggers.into_iter().map(TreeNode::Trigger).collect()
             })
         }
     }
@@ -1525,7 +1639,9 @@ mod tests {
         conn.execute_batch(
             "create table users (id integer primary key, name text not null);
              create unique index users_name on users (name);
-             create view names as select name from users;",
+             create view names as select name from users;
+             create trigger users_lower after insert on users
+               begin update users set name = lower(name) where id = new.id; end;",
         )
         .unwrap();
     }
@@ -1667,7 +1783,7 @@ mod tests {
         assert!(matches!(
             groups[0],
             TreeNode::Group {
-                relation_kind: RelationKind::Table,
+                group: GroupKind::Table,
                 count: 1,
                 ..
             }
@@ -1678,13 +1794,13 @@ mod tests {
             .children(&NodeRef::Group {
                 connection_id: "local".into(),
                 schema: "main".into(),
-                relation_kind: RelationKind::View,
+                group: GroupKind::View,
             })
             .await
             .unwrap();
         assert!(matches!(
             &views[..],
-            [TreeNode::Relation { name, indexable: false, .. }] if name == "names"
+            [TreeNode::Relation { name, indexable: false, materialized: false, .. }] if name == "names"
         ));
         let local = ConnectionId::new("local").unwrap();
         assert!(f.connections.is_connected(&local).await);
@@ -1697,7 +1813,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relations_have_column_index_and_constraint_folders() {
+    async fn relations_have_column_index_constraint_and_trigger_folders() {
         let f = fixture();
         add_sqlite(&f, "local");
         let tables = f
@@ -1705,7 +1821,7 @@ mod tests {
             .children(&NodeRef::Group {
                 connection_id: "local".into(),
                 schema: "main".into(),
-                relation_kind: RelationKind::Table,
+                group: GroupKind::Table,
             })
             .await
             .unwrap();
@@ -1738,7 +1854,8 @@ mod tests {
             vec![
                 folder("users", FolderKind::Columns),
                 folder("users", FolderKind::Indexes),
-                folder("users", FolderKind::Constraints)
+                folder("users", FolderKind::Constraints),
+                folder("users", FolderKind::Triggers),
             ]
         );
         assert_eq!(
@@ -1796,6 +1913,43 @@ mod tests {
         assert!(
             matches!(&constraints[..], [TreeNode::Constraint(c)] if c.kind == ConstraintKind::PrimaryKey && c.columns == ["id"]),
             "{constraints:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tables_list_their_triggers() {
+        let f = fixture();
+        add_sqlite(&f, "local");
+        let folder_ref = |relation: &str, folder| NodeRef::Folder {
+            connection_id: "local".into(),
+            schema: "main".into(),
+            relation: relation.into(),
+            folder,
+        };
+        let triggers = f
+            .connections
+            .children(&folder_ref("users", FolderKind::Triggers))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&triggers[..], [TreeNode::Trigger(t)] if t.name == "users_lower" && t.timing == "after" && t.events == ["insert"]),
+            "{triggers:?}"
+        );
+        rusqlite::Connection::open(
+            f.connections
+                .store
+                .dir(&ConnectionId::new("local").unwrap())
+                .join("db.sqlite"),
+        )
+        .unwrap()
+        .execute_batch("drop trigger users_lower;")
+        .unwrap();
+        assert_eq!(
+            f.connections
+                .children(&folder_ref("users", FolderKind::Triggers))
+                .await
+                .unwrap(),
+            vec![message("no triggers")]
         );
     }
 
@@ -1880,7 +2034,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(groups, vec![message("no tables or views")]);
+        assert_eq!(groups, vec![message("empty schema")]);
     }
 
     #[tokio::test]
@@ -2244,7 +2398,7 @@ mod tests {
     #[test]
     fn wire_formats() {
         let node: NodeRef = serde_json::from_str(
-            r#"{"kind":"group","connectionId":"a","schema":"s","relationKind":"view"}"#,
+            r#"{"kind":"group","connectionId":"a","schema":"s","group":"view"}"#,
         )
         .unwrap();
         assert_eq!(
@@ -2252,8 +2406,20 @@ mod tests {
             NodeRef::Group {
                 connection_id: "a".into(),
                 schema: "s".into(),
-                relation_kind: RelationKind::View
+                group: GroupKind::View
             }
+        );
+        let json = serde_json::to_value(TreeNode::Routine(Routine {
+            name: "f".into(),
+            kind: RoutineKind::Procedure,
+            arguments: "a int".into(),
+            result: None,
+        }))
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "routine", "name": "f", "routineKind": "procedure",
+                "arguments": "a int", "result": null})
         );
         let node: NodeRef = serde_json::from_str(
             r#"{"kind":"relation","connectionId":"a","schema":"s","relation":"t","relationKind":"table"}"#,
@@ -2815,6 +2981,43 @@ mod tests {
         Some((config, password.to_owned()))
     }
 
+    /// The groups of a MySQL database with a table and a procedure `p`.
+    async fn assert_mysql_groups(f: &Fixture, database: &str) {
+        let database = database.to_owned();
+        // A schema lists the groups that have something in them.
+        let groups = f
+            .connections
+            .children(&NodeRef::Schema {
+                connection_id: "my".into(),
+                schema: database.clone(),
+            })
+            .await
+            .unwrap();
+        let group = |group, count| TreeNode::Group {
+            connection_id: "my".into(),
+            schema: database.clone(),
+            group,
+            count,
+        };
+        assert_eq!(
+            groups,
+            [group(GroupKind::Table, 1), group(GroupKind::Procedure, 1)]
+        );
+        let procedures = f
+            .connections
+            .children(&NodeRef::Group {
+                connection_id: "my".into(),
+                schema: database.clone(),
+                group: GroupKind::Procedure,
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(&procedures[..], [TreeNode::Routine(r)] if r.name == "p"),
+            "{procedures:?}"
+        );
+    }
+
     #[tokio::test]
     async fn browses_a_mysql_server_and_asks_again_for_rejected_passwords() {
         let Some((config, right)) = mysql_server(PasswordSource::Prompt, None) else {
@@ -2838,6 +3041,7 @@ mod tests {
             format!("drop database if exists {database}"),
             format!("create database {database}"),
             format!("create table {database}.t (id int primary key)"),
+            format!("create procedure {database}.p() begin end"),
         ] {
             session.execute(&sql, 1).await.unwrap();
         }
@@ -2853,12 +3057,13 @@ mod tests {
             name: database.clone(),
             is_default: true,
         }));
+        assert_mysql_groups(&f, &database).await;
         let tables = f
             .connections
             .children(&NodeRef::Group {
                 connection_id: "my".into(),
                 schema: database.clone(),
-                relation_kind: RelationKind::Table,
+                group: GroupKind::Table,
             })
             .await
             .unwrap();

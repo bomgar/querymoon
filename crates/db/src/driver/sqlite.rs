@@ -4,7 +4,7 @@ use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
 use super::sqlite_exec::SqliteExec;
 use super::{
     Column, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation, RelationKind,
-    TransactionState, referential_action,
+    TransactionState, Trigger, referential_action,
 };
 use rusqlite::{Connection, InterruptHandle, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -238,6 +238,7 @@ impl SqliteSession {
                         RelationKind::View
                     },
                     indexable: table,
+                    materialized: false,
                 })
             })?
             .collect()
@@ -434,6 +435,31 @@ impl SqliteSession {
                     .then_with(|| a.name.cmp(&b.name))
             });
             Ok(indexes)
+        })
+        .await
+    }
+
+    pub async fn triggers(&self, schema: &str, relation: &str) -> Result<Vec<Trigger>, DbError> {
+        let sql = format!(
+            "select name, sql from {}.sqlite_schema \
+             where type = 'trigger' and tbl_name = ?1 collate nocase order by name",
+            quote_ident(schema)
+        );
+        let relation = relation.to_owned();
+        self.with_conn(move |c| {
+            let mut stmt = c.prepare(&sql)?;
+            stmt.query_map([&relation], |r| {
+                let sql: Option<String> = r.get(1)?;
+                let (timing, event) = trigger_timing(sql.as_deref().unwrap_or_default());
+                Ok(Trigger {
+                    name: r.get(0)?,
+                    timing: timing.to_owned(),
+                    events: vec![event.to_owned()],
+                    statement: false,
+                    enabled: true,
+                })
+            })?
+            .collect()
         })
         .await
     }
@@ -668,6 +694,45 @@ fn tokens(sql: &str) -> Vec<Token> {
     tokens
 }
 
+/// The timing and event of a `CREATE TRIGGER` statement, e.g. `("after",
+/// "update")`. Without a timing, SQLite fires before.
+fn trigger_timing(sql: &str) -> (&'static str, &'static str) {
+    // Quoted words never match a keyword.
+    let words: Vec<String> = tokens(sql)
+        .into_iter()
+        .filter_map(|t| match t {
+            Token::Word {
+                name,
+                quoted: false,
+            } => Some(name.to_ascii_lowercase()),
+            Token::Word { quoted: true, .. } => Some(String::new()),
+            _ => None,
+        })
+        .collect();
+    let mut rest = words
+        .iter()
+        .skip_while(|w| *w != "trigger")
+        .skip(1)
+        .peekable();
+    if rest.peek().is_some_and(|w| *w == "if") {
+        rest.nth(2); // if not exists
+    }
+    rest.next(); // the name (or its schema)
+    let mut timing = "before";
+    for word in rest {
+        match word.as_str() {
+            "before" => timing = "before",
+            "after" => timing = "after",
+            "instead" => timing = "instead of",
+            "insert" => return (timing, "insert"),
+            "update" => return (timing, "update"),
+            "delete" => return (timing, "delete"),
+            _ => {}
+        }
+    }
+    (timing, "")
+}
+
 /// The `CHECK` constraints of a `CREATE TABLE` statement, column or table
 /// level: the name of a `CONSTRAINT <name> CHECK` and the parenthesized
 /// condition as written.
@@ -727,6 +792,9 @@ mod tests {
              create view active_users as select id, name from users;
              create table tags (a text, b text, primary key (a, b), unique (b)) without rowid;
              create index tags_lower on tags (lower(a), b desc) where a is not null;
+             create trigger users_stamp after update of name on users
+               begin update users set note = 'changed' where id = new.id; end;
+             create trigger \"users guard\" before delete on USERS begin select 1; end;
              create table orders (
                id integer primary key,
                user_id int references users on delete cascade,
@@ -739,6 +807,25 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    #[test]
+    fn reads_trigger_timing_and_event() {
+        assert_eq!(
+            trigger_timing("CREATE TRIGGER t AFTER UPDATE OF a ON x BEGIN SELECT 1; END"),
+            ("after", "update")
+        );
+        assert_eq!(
+            trigger_timing(
+                "create temp trigger if not exists main.\"insert\" delete on x begin end"
+            ),
+            ("before", "delete")
+        );
+        assert_eq!(
+            trigger_timing("create trigger \"after\" instead of insert on v begin end"),
+            ("instead of", "insert")
+        );
+        assert_eq!(trigger_timing("garbage"), ("before", ""));
     }
 
     #[test]
@@ -769,26 +856,31 @@ mod tests {
                     name: "active_users".into(),
                     kind: RelationKind::View,
                     indexable: false,
+                    materialized: false,
                 },
                 Relation {
                     name: "odd \"name".into(),
                     kind: RelationKind::Table,
                     indexable: true,
+                    materialized: false,
                 },
                 Relation {
                     name: "orders".into(),
                     kind: RelationKind::Table,
                     indexable: true,
+                    materialized: false,
                 },
                 Relation {
                     name: "tags".into(),
                     kind: RelationKind::Table,
                     indexable: true,
+                    materialized: false,
                 },
                 Relation {
                     name: "users".into(),
                     kind: RelationKind::Table,
                     indexable: true,
+                    materialized: false,
                 },
             ]
         );
@@ -843,6 +935,33 @@ mod tests {
             session.indexes("main", "active_users").await.unwrap(),
             vec![]
         );
+        session.close().await;
+    }
+
+    #[tokio::test]
+    async fn reads_triggers_and_has_no_routines_or_sequences() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = sample_db(dir.path());
+        let session = Session::connect(&ConnectTarget::Sqlite { path })
+            .await
+            .unwrap();
+        let trigger = |name: &str, timing: &str, event: &str| Trigger {
+            name: name.into(),
+            timing: timing.into(),
+            events: vec![event.into()],
+            statement: false,
+            enabled: true,
+        };
+        assert_eq!(
+            session.triggers("main", "users").await.unwrap(),
+            vec![
+                trigger("users guard", "before", "delete"),
+                trigger("users_stamp", "after", "update"),
+            ]
+        );
+        assert_eq!(session.triggers("main", "tags").await.unwrap(), vec![]);
+        assert_eq!(session.routines("main").await.unwrap(), vec![]);
+        assert_eq!(session.sequences("main").await.unwrap(), vec![]);
         session.close().await;
     }
 

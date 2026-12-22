@@ -8,8 +8,8 @@ use querymoon_db::config::{PasswordSource, PostgresConfig, SslMode};
 use querymoon_db::driver::{
     COMMIT_OUTCOME_UNKNOWN, CellValues, Column, ColumnKind, ConnectTarget, Constraint,
     ConstraintKind, FAILED_TRANSACTION, ForeignKeyTarget, Index, LOST_TRANSACTION, MAX_CELL_CHARS,
-    MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn, Session,
-    TransactionState, test_connection,
+    MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn, Routine, RoutineKind,
+    Sequence, Session, TransactionState, Trigger, test_connection,
 };
 use std::str::FromStr;
 use std::time::Duration;
@@ -89,11 +89,13 @@ async fn reads_metadata() {
                 name: "active".into(),
                 kind: RelationKind::View,
                 indexable: false,
+                materialized: false,
             },
             Relation {
                 name: "users".into(),
                 kind: RelationKind::Table,
                 indexable: true,
+                materialized: false,
             },
         ]
     );
@@ -161,8 +163,8 @@ async fn reads_indexes() {
         .find(|r| r.name == "snapshot")
         .unwrap();
     assert_eq!(
-        (snapshot.kind, snapshot.indexable),
-        (RelationKind::View, true)
+        (snapshot.kind, snapshot.indexable, snapshot.materialized),
+        (RelationKind::View, true, true)
     );
     let index = |name: &str, columns: &[&str]| Index {
         name: name.into(),
@@ -327,6 +329,103 @@ async fn reads_exclusion_constraints() {
             references: None,
             definition: Some("USING gist (during WITH &&)".into()),
         }]
+    );
+    session
+        .execute(&format!("drop schema {schema} cascade"), 10)
+        .await
+        .unwrap();
+    session.close().await;
+}
+
+#[tokio::test]
+async fn reads_routines_sequences_and_triggers() {
+    let (config, password) = require_postgres!();
+    let target = ConnectTarget::Postgres { config, password };
+    let schema = format!("querymoon_test_obj_{}", std::process::id());
+    let session = Session::connect(&target).await.unwrap();
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+        format!("create table {schema}.users (id serial primary key, name text)"),
+        format!("create sequence {schema}.tickets as integer"),
+        format!(
+            "create function {schema}.add(a integer, b integer) returns integer language sql as 'select a + b'"
+        ),
+        format!(
+            "create function {schema}.add(a text, b text) returns text language sql as 'select a || b'"
+        ),
+        format!("create procedure {schema}.reset(keep boolean) language sql as 'select 1'"),
+        format!(
+            "create function {schema}.stamp() returns trigger language plpgsql \
+             as 'begin return new; end'"
+        ),
+        format!(
+            "create trigger users_stamp before insert or update on {schema}.users \
+             for each row execute function {schema}.stamp()"
+        ),
+        format!(
+            "create trigger users_audit after truncate on {schema}.users \
+             for each statement execute function {schema}.stamp()"
+        ),
+        format!("alter table {schema}.users disable trigger users_audit"),
+    ] {
+        session.execute(&sql, 10).await.unwrap();
+    }
+    let function = |arguments: &str, result: &str| Routine {
+        name: "add".into(),
+        kind: RoutineKind::Function,
+        arguments: arguments.into(),
+        result: Some(result.into()),
+    };
+    assert_eq!(
+        session.routines(&schema).await.unwrap(),
+        vec![
+            function("a integer, b integer", "integer"),
+            function("a text, b text", "text"),
+            Routine {
+                name: "reset".into(),
+                kind: RoutineKind::Procedure,
+                arguments: "IN keep boolean".into(),
+                result: None,
+            },
+            Routine {
+                name: "stamp".into(),
+                arguments: String::new(),
+                ..function("", "trigger")
+            },
+        ]
+    );
+    assert_eq!(
+        session.sequences(&schema).await.unwrap(),
+        vec![
+            Sequence {
+                name: "tickets".into(),
+                data_type: Some("integer".into()),
+            },
+            Sequence {
+                name: "users_id_seq".into(),
+                data_type: Some("integer".into()),
+            },
+        ]
+    );
+    assert_eq!(
+        session.triggers(&schema, "users").await.unwrap(),
+        vec![
+            Trigger {
+                name: "users_audit".into(),
+                timing: "after".into(),
+                events: vec!["truncate".into()],
+                statement: true,
+                enabled: false,
+            },
+            Trigger {
+                name: "users_stamp".into(),
+                timing: "before".into(),
+                events: vec!["insert".into(), "update".into()],
+                statement: false,
+                enabled: true,
+            },
+        ]
     );
     session
         .execute(&format!("drop schema {schema} cascade"), 10)

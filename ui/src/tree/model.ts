@@ -3,9 +3,12 @@ import type {
   ConstraintInfo,
   ConstraintKind,
   FolderKind,
+  GroupKind,
   IndexInfo,
   NodeRef,
+  RoutineInfo,
   TreeNode,
+  TriggerInfo,
 } from "../backend";
 
 /** What a row shows: a connection or one of its descendants. */
@@ -47,9 +50,14 @@ export function childKey(parentKey: string, node: TreeNode, index: number): stri
     case "schema":
       return `${parentKey}/s:${node.name}`;
     case "group":
-      return `${parentKey}/g:${node.relationKind}`;
+      return `${parentKey}/g:${node.group}`;
     case "relation":
       return `${parentKey}/r:${node.name}`;
+    case "routine":
+      // PostgreSQL functions are overloaded: the arguments tell them apart.
+      return `${parentKey}/fn:${node.name}(${node.arguments})`;
+    case "sequence":
+      return `${parentKey}/seq:${node.name}`;
     case "folder":
       return `${parentKey}/d:${node.folder}`;
     case "column":
@@ -58,6 +66,8 @@ export function childKey(parentKey: string, node: TreeNode, index: number): stri
       return `${parentKey}/i:${node.name}`;
     case "constraint":
       return `${parentKey}/k:${node.constraintKind}:${node.name ?? index}`;
+    case "trigger":
+      return `${parentKey}/t:${node.name}`;
     case "message":
       return `${parentKey}/m:${index}`;
   }
@@ -80,7 +90,7 @@ export function refOf(node: TreeNode): NodeRef | null {
         kind: "group",
         connectionId: node.connectionId,
         schema: node.schema,
-        relationKind: node.relationKind,
+        group: node.group,
       };
     case "relation":
       return {
@@ -100,9 +110,12 @@ export function refOf(node: TreeNode): NodeRef | null {
         folder: node.folder,
       };
     case "sqlFile":
+    case "routine":
+    case "sequence":
     case "column":
     case "index":
     case "constraint":
+    case "trigger":
     case "message":
       return null;
   }
@@ -113,7 +126,7 @@ export function labelOf(node: TreeNode): string {
     case "sqlFolder":
       return "SQL files";
     case "group":
-      return node.relationKind === "table" ? "Tables" : "Views";
+      return GROUP_LABELS[node.group];
     case "folder":
       return FOLDER_LABELS[node.folder];
     case "message":
@@ -122,18 +135,30 @@ export function labelOf(node: TreeNode): string {
     case "database":
     case "schema":
     case "relation":
+    case "routine":
+    case "sequence":
     case "column":
     case "index":
+    case "trigger":
       return node.name;
     case "constraint":
       return node.name ?? CONSTRAINT_WORDS[node.constraintKind];
   }
 }
 
+const GROUP_LABELS: Record<GroupKind, string> = {
+  table: "Tables",
+  view: "Views",
+  function: "Functions",
+  procedure: "Procedures",
+  sequence: "Sequences",
+};
+
 const FOLDER_LABELS: Record<FolderKind, string> = {
   columns: "Columns",
   indexes: "Indexes",
   constraints: "Constraints",
+  triggers: "Triggers",
 };
 
 const CONSTRAINT_WORDS: Record<ConstraintKind, string> = {
@@ -155,7 +180,14 @@ export function detailOf(node: TreeNode): string | null {
       return node.active ? "active" : null;
     case "schema":
       return node.isDefault ? "default" : null;
-
+    case "relation":
+      return node.materialized ? "materialized" : null;
+    case "routine":
+      return routineDetail(node);
+    case "sequence":
+      return node.dataType;
+    case "trigger":
+      return triggerDetail(node);
     case "index":
       return indexDetail(node);
     case "constraint":
@@ -163,6 +195,24 @@ export function detailOf(node: TreeNode): string | null {
     default:
       return null;
   }
+}
+
+/** A routine's arguments and result, e.g. `(a integer, b text) → integer`. */
+export function routineDetail(routine: RoutineInfo): string {
+  const args = `(${routine.arguments})`;
+  return routine.result === null || routine.result === "" ? args : `${args} → ${routine.result}`;
+}
+
+/** When a trigger fires, e.g. `before insert or update · for each statement · disabled`. */
+export function triggerDetail(trigger: TriggerInfo): string {
+  const parts = [[trigger.timing, trigger.events.join(" or ")].filter((p) => p !== "").join(" ")];
+  if (trigger.statement) {
+    parts.push("for each statement");
+  }
+  if (!trigger.enabled) {
+    parts.push("disabled");
+  }
+  return parts.join(" · ");
 }
 
 /** An index's columns and markers, e.g. `lower(name), id · unique · gin · where x > 0`. */

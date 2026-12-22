@@ -149,10 +149,22 @@ never waits behind a running query or an open result. Exports use a third,
 separate session.
 
 The tree loads children lazily, one level per expand (`Connections::children`):
-connection → (PostgreSQL: databases →) schemas (MySQL: its databases, ADR 0030) → Tables/Views groups →
-relations → Columns / Indexes / Constraints folders → columns, indexes or constraints. Relation nodes carry `indexable` (tables and
+connection → (PostgreSQL: databases →) schemas (MySQL: its databases, ADR 0030) → groups
+(`GroupKind`: tables, views, functions, procedures, sequences; a schema lists only
+non-empty groups, so it loads relations, routines and sequences at once) →
+relations, routines or sequences; relations → Columns / Indexes / Constraints /
+Triggers folders → columns, indexes, constraints or triggers. Routines and
+sequences are leaves. Relation nodes carry `indexable` (tables and
 PostgreSQL materialized views), which decides whether an Indexes folder exists
-without another query, and their kind: only tables have a Constraints folder. Indexes come from `pg_index` (key columns via
+without another query, `materialized` (listed as views, own icon), and their
+kind: only tables have Constraints and Triggers folders. Routines come from
+`pg_proc` (`pg_get_function_identity_arguments`, which tells overloads apart) and
+MySQL's `information_schema.routines` / `parameters`; sequences from
+`pg_sequence` and MariaDB's `information_schema.tables` (`SEQUENCE`, left out of
+the relations); triggers from `pg_trigger` (timing, events and level decoded from
+`tgtype`), MySQL's `information_schema.triggers` and SQLite's `sqlite_schema`
+(timing and event read from the `CREATE TRIGGER` SQL by the same tokenizer as
+its checks). Indexes come from `pg_index` (key columns via
 `pg_get_indexdef`, constraint-backed via `pg_constraint.conindid`), MySQL's
 `information_schema.statistics` (constraint-backed via `table_constraints`) and
 SQLite's `index_list` / `index_xinfo` pragmas. Constraints (primary key, foreign

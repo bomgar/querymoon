@@ -4,6 +4,7 @@ import { isMac as onMac } from "../platform";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
 import type { Row } from "./model";
+import { scrollParent, subtreeScroll } from "./scroll";
 import { matchedRows, typeAhead } from "./search";
 import { shortcutLabel, type TreeShortcut, treeShortcut } from "./shortcuts";
 import { TreeSearchBox } from "./TreeSearchBox";
@@ -191,6 +192,82 @@ export function ConnectionTree({
     }
   }, [revealing, rows, revealDone]);
 
+  // Bring a node the user expanded into view with its subtree: the "Loading…"
+  // row, its children, and what is restored below them later. Followed until
+  // the user scrolls, clicks or types in the tree's scroll area.
+  const expanding = useRef<string | null>(null);
+  const { loaded } = tree;
+  const empty = rows.length === 0;
+  useEffect(() => {
+    // The tree (and its scroll area) is shown once there are connections.
+    const shown = loaded && !empty;
+    const container = shown && treeRef.current ? scrollParent(treeRef.current) : null;
+    if (!container) {
+      return;
+    }
+    // Native listeners run before React's (on the root), so an expand by
+    // mouse or key starts following after they stopped the previous one.
+    const stop = () => {
+      expanding.current = null;
+    };
+    const events = ["wheel", "mousedown", "keydown", "touchstart"] as const;
+    for (const event of events) {
+      container.addEventListener(event, stop);
+    }
+    return () => {
+      for (const event of events) {
+        container.removeEventListener(event, stop);
+      }
+    };
+  }, [loaded, empty]);
+  useEffect(() => {
+    const key = expanding.current;
+    if (key === null) {
+      return;
+    }
+    const at = rows.findIndex((r) => r.key === key);
+    const expanded = rows[at];
+    if (!expanded?.expanded) {
+      expanding.current = null;
+      return;
+    }
+    // The subtree's rows follow the node, one level deeper or more.
+    let lastKey = key;
+    for (const row of rows.slice(at + 1)) {
+      if (row.level <= expanded.level) {
+        break;
+      }
+      lastKey = row.key;
+    }
+    const node = document.getElementById(rowDomId(key));
+    // The wrapper of the last row also holds its "Loading…" / error row.
+    const end = document.getElementById(rowDomId(lastKey))?.parentElement;
+    const container = treeRef.current && scrollParent(treeRef.current);
+    if (!node || !end || !container) {
+      return;
+    }
+    const box = container.getBoundingClientRect();
+    // The search box stays on top of the tree's scrolled rows.
+    const header = searchRef.current?.closest(".tree-search")?.getBoundingClientRect();
+    const view = { top: Math.max(box.top, header?.bottom ?? box.top), bottom: box.bottom };
+    const subtree = {
+      top: node.getBoundingClientRect().top,
+      bottom: end.getBoundingClientRect().bottom,
+    };
+    const delta = subtreeScroll(view, subtree);
+    if (delta !== 0) {
+      container.scrollTop += delta;
+    }
+  }, [rows]);
+
+  /** Expands a row and scrolls what it shows into view. */
+  const expand = (row: Row) => {
+    expanding.current = row.key;
+    tree.expand(row);
+  };
+  /** Expands or collapses a row (see `expand`). */
+  const toggle = (row: Row) => (row.expanded ? tree.collapse(row) : expand(row));
+
   if (tree.listError) {
     return (
       <p className="tree-empty tree-error" role="alert">
@@ -316,7 +393,7 @@ export function ConnectionTree({
       items.push(
         status.state === "connected"
           ? { label: "Disconnect", onSelect: () => tree.disconnect(id) }
-          : { label: "Connect", onSelect: () => tree.expand(row) },
+          : { label: "Connect", onSelect: () => expand(row) },
         { label: "Refresh", onSelect: () => tree.refreshConnection(id) },
         { label: "New SQL file…", onSelect: () => actions.onNewFile(id) },
         { ...shortcutItem(row, "paste"), label: "Paste" },
@@ -339,7 +416,7 @@ export function ConnectionTree({
   /** Double-click / Enter: expands, opens a file or switches to a database. */
   const activate = (row: Row) => {
     if (row.ref) {
-      tree.toggle(row);
+      toggle(row);
       return;
     }
     const file = sqlFileOf(row);
@@ -373,7 +450,7 @@ export function ConnectionTree({
         break;
       case "ArrowRight":
         if (current?.ref && !current.expanded) {
-          tree.expand(current);
+          expand(current);
         } else if (current?.expanded && rows[index + 1]?.parentKey === current.key) {
           move(index + 1);
         }
@@ -550,7 +627,7 @@ export function ConnectionTree({
                     event.stopPropagation();
                     tree.select(row.key);
                     if (row.ref) {
-                      tree.toggle(row);
+                      toggle(row);
                     }
                   }}
                 >

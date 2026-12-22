@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { ConstraintInfo, IndexInfo, TreeNode } from "../backend";
+import type {
+  ConstraintInfo,
+  GroupKind,
+  IndexInfo,
+  RoutineInfo,
+  TreeNode,
+  TriggerInfo,
+} from "../backend";
 import { defaultChildren, summary } from "../test/treeBackend";
 import {
   type ChildState,
@@ -12,13 +19,15 @@ import {
   isWithin,
   labelOf,
   refOf,
+  routineDetail,
+  triggerDetail,
 } from "./model";
 
 const nodes: TreeNode[] = [
   { kind: "sqlFolder", connectionId: "a", count: 2 },
   { kind: "sqlFile", connectionId: "a", name: "q.sql", path: "/q.sql" },
   { kind: "schema", connectionId: "a", name: "public", isDefault: false },
-  { kind: "group", connectionId: "a", schema: "public", relationKind: "view", count: 3 },
+  { kind: "group", connectionId: "a", schema: "public", group: "view", count: 3 },
   {
     kind: "relation",
     connectionId: "a",
@@ -26,6 +35,7 @@ const nodes: TreeNode[] = [
     name: "users",
     relationKind: "table",
     indexable: true,
+    materialized: false,
   },
   { kind: "folder", connectionId: "a", schema: "public", relation: "users", folder: "columns" },
   { kind: "folder", connectionId: "a", schema: "public", relation: "users", folder: "indexes" },
@@ -48,6 +58,23 @@ const nodes: TreeNode[] = [
   { kind: "constraint", ...constraint() },
   { kind: "constraint", ...constraint({ name: null, constraintKind: "check", columns: [] }) },
   { kind: "message", text: "nothing here", error: false },
+  {
+    kind: "routine",
+    name: "add",
+    routineKind: "function",
+    arguments: "a integer, b integer",
+    result: "integer",
+  },
+  { kind: "sequence", name: "tickets", dataType: "bigint" },
+  { kind: "folder", connectionId: "a", schema: "public", relation: "users", folder: "triggers" },
+  {
+    kind: "trigger",
+    name: "stamp",
+    timing: "before",
+    events: ["insert", "update"],
+    statement: false,
+    enabled: true,
+  },
 ];
 
 function constraint(overrides: Partial<ConstraintInfo> = {}): ConstraintInfo {
@@ -92,6 +119,10 @@ describe("tree model", () => {
       "c:a/k:primaryKey:users_pkey",
       "c:a/k:check:11",
       "c:a/m:12",
+      "c:a/fn:add(a integer, b integer)",
+      "c:a/seq:tickets",
+      "c:a/d:triggers",
+      "c:a/t:stamp",
     ]);
     expect(connectionKey("a")).toBe("c:a");
   });
@@ -101,7 +132,7 @@ describe("tree model", () => {
       { kind: "sqlFolder", connectionId: "a" },
       null,
       { kind: "schema", connectionId: "a", schema: "public" },
-      { kind: "group", connectionId: "a", schema: "public", relationKind: "view" },
+      { kind: "group", connectionId: "a", schema: "public", group: "view" },
       {
         kind: "relation",
         connectionId: "a",
@@ -124,6 +155,16 @@ describe("tree model", () => {
       null,
       null,
       null,
+      null,
+      null,
+      {
+        kind: "folder",
+        connectionId: "a",
+        schema: "public",
+        relation: "users",
+        folder: "triggers",
+      },
+      null,
     ]);
   });
 
@@ -142,10 +183,16 @@ describe("tree model", () => {
       "users_pkey",
       "check",
       "nothing here",
+      "add",
+      "tickets",
+      "Triggers",
+      "stamp",
     ]);
+    const group = (group: GroupKind) =>
+      labelOf({ kind: "group", connectionId: "a", schema: "s", group, count: 1 });
     expect(
-      labelOf({ kind: "group", connectionId: "a", schema: "s", relationKind: "table", count: 1 }),
-    ).toBe("Tables");
+      ["table", "function", "procedure", "sequence"].map((g) => group(g as GroupKind)),
+    ).toEqual(["Tables", "Functions", "Procedures", "Sequences"]);
     expect(nodes.map(detailOf)).toEqual([
       "2",
       null,
@@ -160,6 +207,10 @@ describe("tree model", () => {
       "id · primary key",
       "",
       null,
+      "(a integer, b integer) → integer",
+      "bigint",
+      null,
+      "before insert or update",
     ]);
     const column = {
       kind: "column",
@@ -181,6 +232,49 @@ describe("tree model", () => {
     expect(refOf(other)).toBeNull();
     expect([active, other].map(labelOf)).toEqual(["app", "old"]);
     expect([active, other].map(detailOf)).toEqual(["active", null]);
+  });
+
+  it("marks materialized views", () => {
+    const view: TreeNode = {
+      kind: "relation",
+      connectionId: "a",
+      schema: "s",
+      name: "v",
+      relationKind: "view",
+      indexable: true,
+      materialized: true,
+    };
+    expect(detailOf(view)).toBe("materialized");
+    expect(detailOf({ ...view, materialized: false })).toBeNull();
+  });
+
+  it("describes routines by arguments and result", () => {
+    const routine = (overrides: Partial<RoutineInfo>): RoutineInfo => ({
+      name: "f",
+      routineKind: "function",
+      arguments: "",
+      result: "void",
+      ...overrides,
+    });
+    expect(routineDetail(routine({}))).toBe("() → void");
+    expect(
+      routineDetail(routine({ routineKind: "procedure", arguments: "IN a int", result: null })),
+    ).toBe("(IN a int)");
+    expect(routineDetail(routine({ result: "" }))).toBe("()");
+  });
+
+  it("describes triggers by timing, events and markers", () => {
+    const trigger: TriggerInfo = {
+      name: "t",
+      timing: "after",
+      events: ["truncate"],
+      statement: true,
+      enabled: false,
+    };
+    expect(triggerDetail(trigger)).toBe("after truncate · for each statement · disabled");
+    expect(triggerDetail({ ...trigger, events: [], statement: false, enabled: true })).toBe(
+      "after",
+    );
   });
 
   it("describes indexes by columns and markers", () => {

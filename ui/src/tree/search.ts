@@ -73,7 +73,7 @@ export function searchEntries(
             kind: "group",
             connectionId,
             schema: schema.name,
-            relationKind: relation.kind,
+            group: relation.kind,
             count: 0,
           },
           0,
@@ -85,6 +85,7 @@ export function searchEntries(
           name: relation.name,
           relationKind: relation.kind,
           indexable: false,
+          materialized: false,
         };
         entries.push({
           key: childKey(group, node, 0),
