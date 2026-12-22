@@ -113,6 +113,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 - Run failures as diagnostics on the failing statement.
 - Schema-aware completion (aliases, CTEs, subqueries, DDL column lists), hover with column types,
   keys and comments, go to definition reveals the table in the tree.
+- Formatting (file, range, statement), whitespace only: line breaks by syntax,
+  never by width.
 
 ### Result grid
 - Virtualized grid with type-aware cells, resizable and reorderable columns,
