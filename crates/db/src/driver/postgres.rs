@@ -506,7 +506,7 @@ impl PgSession {
         page
     }
 
-    async fn strings(
+    pub(super) async fn strings(
         &self,
         sql: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],

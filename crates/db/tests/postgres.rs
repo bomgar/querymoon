@@ -7,9 +7,9 @@
 use querymoon_db::config::{PasswordSource, PostgresConfig, SslMode};
 use querymoon_db::driver::{
     COMMIT_OUTCOME_UNKNOWN, CellValues, Column, ColumnKind, ConnectTarget, Constraint,
-    ConstraintKind, FAILED_TRANSACTION, ForeignKeyTarget, Index, LOST_TRANSACTION, MAX_CELL_CHARS,
-    MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn, Routine, RoutineKind,
-    Sequence, Session, TransactionState, Trigger, test_connection,
+    ConstraintKind, DdlObject, FAILED_TRANSACTION, ForeignKeyTarget, Index, LOST_TRANSACTION,
+    MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn,
+    Routine, RoutineKind, Sequence, Session, TransactionState, Trigger, test_connection,
 };
 use std::str::FromStr;
 use std::time::Duration;
@@ -1807,4 +1807,204 @@ async fn copy_with_the_client_stream_is_refused_and_keeps_the_transaction() {
             .unwrap(),
     );
     assert_eq!(cells(&page.rows[0]), [Some("4")]);
+}
+
+/// Runs each statement of `sql`.
+async fn run_script(session: &Session, sql: &str) {
+    for statement in querymoon_db::split::split(sql, querymoon_db::split::Dialect::Postgres) {
+        let statement = statement.text(sql);
+        session
+            .execute(statement, 10)
+            .await
+            .unwrap_or_else(|e| panic!("{statement}: {e:?}"));
+    }
+}
+
+/// The DDL of every kind of object; running it in an empty schema gives
+/// objects with the same DDL.
+#[tokio::test]
+async fn shows_ddl_that_recreates_the_objects() {
+    let (config, password) = require_postgres!();
+    let target = ConnectTarget::Postgres { config, password };
+    let session = Session::connect(&target).await.unwrap();
+    let schema = format!("querymoon_ddl_{}", std::process::id());
+    let setup = format!(
+        "drop schema if exists {schema} cascade;
+         create schema {schema};
+         set search_path = {schema};
+         create table parent (id int generated always as identity primary key,
+           \"Code\" text collate \"C\" not null default 'x' unique,
+           doubled int generated always as (id * 2) stored,
+           check (id > 0));
+         comment on table parent is 'the parent''s table';
+         comment on column parent.\"Code\" is 'a code';
+         create table child (id bigserial, parent_id int references parent (id) on delete cascade,
+           note varchar(20)) with (fillfactor = 70);
+         create index child_note on child (lower(note)) where note is not null;
+         create function touch() returns trigger language plpgsql as $$ begin return new; end $$;
+         comment on function touch() is 'touches';
+         create trigger child_touch before insert or update on child
+           for each row execute function touch();
+         alter table child disable trigger child_touch;
+         create procedure p(a int, inout b text) language sql as $$ select b $$;
+         create sequence counter as int increment by 5 minvalue 10 maxvalue 1000 start with 20
+           cache 3 cycle;
+         create view parent_codes with (security_barrier) as select \"Code\" from parent;
+         create materialized view counts as select count(*) as n from child;
+         create index counts_n on counts (n);
+         create table measures (at date not null, v int) partition by range (at);
+         create table measures_2026 partition of measures
+           for values from ('2026-01-01') to ('2027-01-01');
+         create table base (a int);
+         create table derived (b int) inherits (base);
+         alter table parent enable row level security;
+         create policy own on parent for select to public using (id > 1);
+         create unlogged table scratch (x int);"
+    );
+    run_script(&session, &setup).await;
+    let relation = |name: &str| DdlObject::Relation {
+        schema: schema.clone(),
+        name: name.into(),
+    };
+    let objects = [
+        relation("parent"),
+        relation("child"),
+        relation("parent_codes"),
+        relation("counts"),
+        relation("measures"),
+        relation("measures_2026"),
+        relation("base"),
+        relation("derived"),
+        relation("scratch"),
+        DdlObject::Routine {
+            schema: schema.clone(),
+            name: "touch".into(),
+            routine_kind: RoutineKind::Function,
+            arguments: String::new(),
+        },
+        DdlObject::Routine {
+            schema: schema.clone(),
+            name: "p".into(),
+            routine_kind: RoutineKind::Procedure,
+            arguments: "IN a integer, INOUT b text".into(),
+        },
+        DdlObject::Sequence {
+            schema: schema.clone(),
+            name: "counter".into(),
+        },
+        DdlObject::Sequence {
+            schema: schema.clone(),
+            name: "child_id_seq".into(),
+        },
+        DdlObject::Index {
+            schema: schema.clone(),
+            relation: "child".into(),
+            name: "child_note".into(),
+        },
+        DdlObject::Index {
+            schema: schema.clone(),
+            relation: "parent".into(),
+            name: "parent_pkey".into(),
+        },
+        DdlObject::Constraint {
+            schema: schema.clone(),
+            relation: "child".into(),
+            name: "child_parent_id_fkey".into(),
+            constraint_kind: ConstraintKind::ForeignKey,
+        },
+        DdlObject::Trigger {
+            schema: schema.clone(),
+            relation: "child".into(),
+            name: "child_touch".into(),
+        },
+    ];
+    let ddl_of = |objects: &[DdlObject]| {
+        let session = &session;
+        let objects = objects.to_vec();
+        async move {
+            let mut ddl = Vec::new();
+            for object in &objects {
+                let statements = session
+                    .ddl(object)
+                    .await
+                    .unwrap_or_else(|e| panic!("{object:?}: {e}"));
+                ddl.push(querymoon_db::driver::ddl_text(&statements));
+            }
+            ddl
+        }
+    };
+    let before = ddl_of(&objects).await;
+    let unqualified = |text: &str| text.replace(&format!("{schema}."), "");
+    assert_eq!(
+        unqualified(&before[0]),
+        "CREATE TABLE parent (\n    \
+         id integer GENERATED ALWAYS AS IDENTITY NOT NULL,\n    \
+         \"Code\" text COLLATE \"C\" DEFAULT 'x'::text NOT NULL,\n    \
+         doubled integer GENERATED ALWAYS AS (id * 2) STORED,\n    \
+         CONSTRAINT parent_pkey PRIMARY KEY (id),\n    \
+         CONSTRAINT \"parent_Code_key\" UNIQUE (\"Code\"),\n    \
+         CONSTRAINT parent_id_check CHECK (id > 0)\n);\n\n\
+         ALTER TABLE parent ENABLE ROW LEVEL SECURITY;\n\n\
+         CREATE POLICY own ON parent AS PERMISSIVE FOR SELECT TO public\n    \
+         USING ((id > 1));\n\n\
+         COMMENT ON TABLE parent IS 'the parent''s table';\n\n\
+         COMMENT ON COLUMN parent.\"Code\" IS 'a code';\n"
+    );
+    let child = unqualified(&before[1]);
+    assert!(
+        child.starts_with("CREATE SEQUENCE child_id_seq\n"),
+        "{child}"
+    );
+    assert!(
+        child.contains(
+            "\n)\nWITH (fillfactor=70);\n\nALTER SEQUENCE child_id_seq OWNED BY child.id;\n"
+        ),
+        "{child}"
+    );
+    assert!(
+        child.ends_with("ALTER TABLE child DISABLE TRIGGER child_touch;\n"),
+        "{child}"
+    );
+    assert_eq!(
+        unqualified(&before[13]),
+        "CREATE INDEX child_note ON child USING btree (lower((note)::text)) \
+         WHERE (note IS NOT NULL);\n"
+    );
+    assert_eq!(
+        unqualified(&before[14]),
+        "ALTER TABLE parent ADD CONSTRAINT parent_pkey PRIMARY KEY (id);\n"
+    );
+    assert!(unqualified(&before[9]).ends_with("COMMENT ON FUNCTION touch() IS 'touches';\n"));
+    let aggregate = session
+        .ddl(&DdlObject::Routine {
+            schema: "pg_catalog".into(),
+            name: "count".into(),
+            routine_kind: RoutineKind::Function,
+            arguments: "\"any\"".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        aggregate.0,
+        "count is an aggregate function; its DDL cannot be shown"
+    );
+    let gone = session.ddl(&relation("gone")).await.unwrap_err();
+    assert_eq!(gone.0, "gone no longer exists (refresh the connection)");
+
+    // Running the DDL again (functions first, as the tables' triggers use
+    // them) recreates the objects as they were.
+    let replay = [9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    run_script(
+        &session,
+        &format!("drop schema {schema} cascade; create schema {schema}"),
+    )
+    .await;
+    for i in replay {
+        run_script(&session, &before[i]).await;
+    }
+    assert_eq!(ddl_of(&objects).await, before);
+    session
+        .execute(&format!("drop schema {schema} cascade"), 10)
+        .await
+        .unwrap();
 }

@@ -62,7 +62,7 @@ fn classify(err: &rusqlite::Error) -> Result<Option<Problem>, DbError> {
 }
 
 /// Quotes an SQL identifier (`"` doubled).
-fn quote_ident(name: &str) -> String {
+pub(super) fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -103,7 +103,7 @@ impl SqliteSession {
         Ok(session)
     }
 
-    async fn with_conn<T, F>(&self, f: F) -> Result<T, DbError>
+    pub(super) async fn with_conn<T, F>(&self, f: F) -> Result<T, DbError>
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,

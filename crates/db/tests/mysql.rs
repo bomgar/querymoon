@@ -6,9 +6,9 @@
 
 use querymoon_db::config::{MysqlConfig, PasswordSource, SslMode};
 use querymoon_db::driver::{
-    CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, ForeignKeyTarget,
-    Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation,
-    RelationKind, ResultColumn, Routine, RoutineKind, Sequence, Session, Severity,
+    CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, DdlObject,
+    ForeignKeyTarget, Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page,
+    Relation, RelationKind, ResultColumn, Routine, RoutineKind, Sequence, Session, Severity,
     TransactionState, Trigger, test_connection,
 };
 use querymoon_db::split::Dialect;
@@ -1351,6 +1351,158 @@ async fn a_transaction_begun_or_ended_by_sql_in_a_run_counts_when_the_connection
         assert_eq!(count().await, "1");
 
         other.close().await;
+        server.drop_database(session, &db).await;
+    }
+}
+
+/// Runs each statement of `sql`.
+async fn run_script(session: &Session, sql: &str) {
+    for statement in querymoon_db::split::split(sql, Dialect::Mysql) {
+        let statement = statement.text(sql);
+        session
+            .execute(statement, 10)
+            .await
+            .unwrap_or_else(|e| panic!("{statement}: {e:?}"));
+    }
+}
+
+/// The DDL `SHOW CREATE` prints; indexes and constraints as `ALTER TABLE`.
+#[tokio::test]
+async fn shows_ddl() {
+    for server in servers() {
+        let (session, db) = server.with_database("querymoon_ddl").await;
+        run_script(
+            &session,
+            "create table parent (id int primary key, code varchar(10), unique key code (code));
+             create table child (id int primary key, parent_id int, n int,
+               key by_n (n),
+               constraint code foreign key (parent_id) references parent (id),
+               constraint positive check (n > 0));
+             create trigger child_b before insert on child for each row set new.n = new.n;
+             create view v as select id from parent;
+             create function twice(x int) returns int deterministic return x * 2;
+             create procedure p() begin select 1; select 2; end",
+        )
+        .await;
+        let ddl = |object: DdlObject| {
+            let session = &session;
+            async move {
+                session
+                    .ddl(&object)
+                    .await
+                    .unwrap_or_else(|e| panic!("{object:?}: {e}"))
+            }
+        };
+        let relation = |name: &str| DdlObject::Relation {
+            schema: db.clone(),
+            name: name.into(),
+        };
+        let child = ddl(relation("child")).await;
+        assert_eq!(child.len(), 2, "{child:?}");
+        assert!(child[0].starts_with("CREATE TABLE `child` ("), "{child:?}");
+        assert!(child[0].ends_with(';'), "{child:?}");
+        assert!(child[1].starts_with("CREATE DEFINER="), "{child:?}");
+        assert!(
+            child[1]
+                .to_lowercase()
+                .replace('`', "")
+                .contains("trigger child_b before insert on child for each row"),
+            "{child:?}"
+        );
+        let view = ddl(relation("v")).await;
+        assert!(view[0].contains(" VIEW `v` AS select"), "{view:?}");
+        let routine = |name: &str, routine_kind| DdlObject::Routine {
+            schema: db.clone(),
+            name: name.into(),
+            routine_kind,
+            arguments: String::new(),
+        };
+        let function = ddl(routine("twice", RoutineKind::Function)).await;
+        assert!(
+            function[0].contains("FUNCTION `twice`(x int)"),
+            "{function:?}"
+        );
+        let procedure = ddl(routine("p", RoutineKind::Procedure)).await;
+        assert!(
+            procedure[0].ends_with("begin select 1; select 2; end;"),
+            "{procedure:?}"
+        );
+        let part = |relation: &str, name: &str, kind: Option<ConstraintKind>| {
+            let (schema, relation, name) = (db.clone(), relation.to_owned(), name.to_owned());
+            match kind {
+                Some(constraint_kind) => DdlObject::Constraint {
+                    schema,
+                    relation,
+                    name,
+                    constraint_kind,
+                },
+                None => DdlObject::Index {
+                    schema,
+                    relation,
+                    name,
+                },
+            }
+        };
+        let alter = format!("ALTER TABLE `{db}`.`child` ADD ");
+        assert_eq!(
+            ddl(part("child", "by_n", None)).await,
+            [format!("{alter}KEY `by_n` (`n`);")]
+        );
+        assert_eq!(
+            ddl(part("child", "PRIMARY", Some(ConstraintKind::PrimaryKey))).await,
+            [format!("{alter}PRIMARY KEY (`id`);")]
+        );
+        assert_eq!(
+            ddl(part("child", "code", Some(ConstraintKind::ForeignKey))).await,
+            [format!(
+                "{alter}CONSTRAINT `code` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`);"
+            )]
+        );
+        let check = ddl(part("child", "positive", Some(ConstraintKind::Check))).await;
+        assert!(
+            check[0].starts_with(&format!("{alter}CONSTRAINT `positive` CHECK (")),
+            "{check:?}"
+        );
+        assert_eq!(
+            ddl(part("parent", "code", Some(ConstraintKind::Unique))).await,
+            [format!(
+                "ALTER TABLE `{db}`.`parent` ADD UNIQUE KEY `code` (`code`);"
+            )]
+        );
+        let trigger = ddl(DdlObject::Trigger {
+            schema: db.clone(),
+            relation: "child".into(),
+            name: "child_b".into(),
+        })
+        .await;
+        assert_eq!(trigger, child[1..]);
+        let gone = session.ddl(&relation("gone")).await.unwrap_err();
+        assert_eq!(gone.0, "gone no longer exists (refresh the connection)");
+        let gone = session
+            .ddl(&routine("gone", RoutineKind::Function))
+            .await
+            .unwrap_err();
+        assert_eq!(gone.0, "gone no longer exists (refresh the connection)");
+
+        // The table's DDL recreates it.
+        run_script(&session, "drop table child").await;
+        for statement in &child {
+            run_script(&session, statement).await;
+        }
+        assert_eq!(ddl(relation("child")).await, child);
+
+        if server.mariadb {
+            run_script(&session, "create sequence s start with 5 increment by 2").await;
+            let sequence = ddl(DdlObject::Sequence {
+                schema: db.clone(),
+                name: "s".into(),
+            })
+            .await;
+            assert!(
+                sequence[0].starts_with("CREATE SEQUENCE `s` start with 5"),
+                "{sequence:?}"
+            );
+        }
         server.drop_database(session, &db).await;
     }
 }

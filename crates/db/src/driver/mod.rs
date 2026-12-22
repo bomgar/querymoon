@@ -3,14 +3,20 @@
 //! points at everything that needs handling.
 
 pub mod catalog;
+mod ddl;
+pub use ddl::{DdlObject, ddl_text};
+mod my_ddl;
 mod my_exec;
 mod mysql;
 pub use mysql::use_sql;
+mod pg_ddl;
 mod pg_exec;
 mod postgres;
 pub use postgres::search_path_sql;
 mod result;
 mod sqlite;
+mod sqlite_ddl;
+pub use sqlite_ddl::CONSTRAINT_IN_TABLE;
 mod sqlite_exec;
 mod watch;
 
@@ -113,7 +119,7 @@ pub struct Relation {
 }
 
 /// Kind of a routine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum RoutineKind {
@@ -214,7 +220,7 @@ pub struct Index {
 }
 
 /// Kind of a table constraint, in the order the tree lists them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ConstraintKind {
@@ -486,6 +492,19 @@ impl Session {
         }?;
         constraints.sort_by_key(|c| c.kind);
         Ok(constraints)
+    }
+
+    /// The DDL of an object, as statements (decision record 0039).
+    ///
+    /// # Errors
+    ///
+    /// The object is gone or has no DDL of its own, or a query failed.
+    pub async fn ddl(&self, object: &DdlObject) -> Result<Vec<String>, DbError> {
+        match self {
+            Self::Postgres(s) => s.ddl(object).await,
+            Self::Mysql(s) => s.ddl(object).await,
+            Self::Sqlite(s) => s.ddl(object).await,
+        }
     }
 
     /// The table columns that result columns come from, by name (on the
