@@ -18,6 +18,12 @@ fn check(sql: &str, expected: &str) {
 }
 
 #[test]
+fn incomplete_distinct_on_formats_without_a_group() {
+    check("SELECT  DISTINCT ON", "SELECT DISTINCT ON");
+    check("SELECT DISTINCT ON;", "SELECT DISTINCT ON;");
+}
+
+#[test]
 fn clauses_start_lines_and_lists_get_one_item_per_line() {
     check(
         "select id, name from users where id = 1 order by name",

@@ -149,7 +149,7 @@ impl<'a> Layout<'a> {
                     head += 1;
                     if w == "DISTINCT"
                         && self.is(head, "ON")
-                        && let Some(c) = self.tokens.get(head + 1).and(self.close[head + 1])
+                        && let Some(c) = self.close.get(head + 1).copied().flatten()
                     {
                         head = c + 1;
                     }

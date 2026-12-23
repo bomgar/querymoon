@@ -8,6 +8,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::Serialize;
 
 /// Whether `name` is a SQL file name as the tree lists them
@@ -276,16 +277,20 @@ pub fn paste(
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let from = resolved(source);
     let to = dir.join(&name);
-    if to.symlink_metadata().is_ok() {
-        return Err(format!("{name} already exists"));
-    }
     if !cut {
+        if to.symlink_metadata().is_ok() {
+            return Err(format!("{name} already exists"));
+        }
         copy_new(&from, &to, &label)?;
         return Ok((from, to));
     }
-    // Checked above; a file created in between would be replaced, as with `mv`.
-    match std::fs::rename(&from, &to) {
+    // A competing writer can take the name at any time after the paste plan.
+    match renameat_with(CWD, &from, CWD, &to, RenameFlags::NOREPLACE).map_err(std::io::Error::from)
+    {
         Ok(()) => {}
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+            return Err(format!("{name} already exists"));
+        }
         Err(err) if err.kind() == ErrorKind::CrossesDevices => {
             copy_new(&from, &to, &label)?;
             std::fs::remove_file(&from).map_err(|e| format!("cannot move {label}: {e}"))?;
@@ -595,6 +600,24 @@ mod tests {
         );
         // A directory that cannot be created.
         assert!(paste(&dir.join("a.sql"), &dir.join("a.sql/x"), "b", false).is_err());
+    }
+
+    #[test]
+    fn cut_never_replaces_a_file_created_after_planning() {
+        let (tmp, dir) = sql_dir();
+        let other = other_dir(&tmp);
+        let source = dir.join("a.sql");
+        let plan = paste_plan(std::slice::from_ref(&source), Some(&source), &other);
+        assert!(!plan.files[0].taken);
+        std::fs::create_dir_all(&other).unwrap();
+        let dest = other.join("a.sql");
+        std::fs::write(&dest, "other writer").unwrap();
+        assert_eq!(
+            paste(&source, &other, "a.sql", true).unwrap_err(),
+            "a.sql already exists"
+        );
+        assert_eq!(std::fs::read_to_string(source).unwrap(), "select 1;");
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), "other writer");
     }
 
     #[test]

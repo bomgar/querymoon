@@ -3360,6 +3360,7 @@ dependencies = [
  "fontdb",
  "gtk",
  "notify-debouncer-full",
+ "objc2-app-kit",
  "querymoon-db",
  "querymoon-lsp",
  "querymoon-nvim",
