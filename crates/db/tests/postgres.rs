@@ -2160,6 +2160,14 @@ async fn explain_join_and_lookup() {
             }
         }
     }
+    let json = capture(
+        Session::connect(&target).await.unwrap(),
+        "select '{}'::jsonb @> '{}'::jsonb",
+        Mode::Analyze,
+    )
+    .await
+    .unwrap();
+    assert_eq!(json.nodes[0].actual.as_deref(), Some("1"));
     // A real, decodable plan larger than the grid cell cap. Plain Explain
     // can plan a write without executing it.
     let marker = "x".repeat(MAX_CELL_CHARS + 100);

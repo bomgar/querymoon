@@ -87,11 +87,12 @@ impl Scanner<'_> {
                 }
                 (Token::Trivia, j)
             }
-            // MySQL runs `/*! ... */` (versioned code) and reads `/*+ ... */`
+            // Keep MySQL and MariaDB executable comments and `/*+ ... */`
             // (optimizer hints): statement text, not comments.
             b'/' if next == Some(b'*')
                 && self.dialect == Dialect::Mysql
-                && matches!(s.get(i + 2), Some(b'!' | b'+')) =>
+                && (matches!(s.get(i + 2), Some(b'!' | b'+'))
+                    || matches!(s.get(i + 2..i + 4), Some(b"M!" | b"m!"))) =>
             {
                 (Token::Atom, self.block_comment(i))
             }
@@ -673,14 +674,15 @@ pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> Result<()
     };
     let accepted = if analyze {
         matches!(head.as_str(), "SELECT" | "WITH")
-            && !tokens.iter().any(|token| match token {
+            && !tokens.iter().enumerate().any(|(i, token)| match token {
+                // REPLACE can start a write or be a scalar function.
+                Sig::Word(w) if w == "REPLACE" => tokens.get(i + 1) != Some(&Sig::Punct(b'(')),
                 Sig::Word(w) => matches!(
                     w.as_str(),
                     "INSERT"
                         | "DELETE"
                         | "UPDATE"
                         | "MERGE"
-                        | "REPLACE"
                         | "UPSERT"
                         | "INTO"
                         | "FOR"
@@ -690,7 +692,10 @@ pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> Result<()
                         | "OUTFILE"
                         | "DUMPFILE"
                 ),
-                Sig::Punct(b'@') | Sig::Semicolon => true,
+                // MySQL variables can be assigned in SELECT. PostgreSQL uses
+                // @ in operators such as JSON containment (@>).
+                Sig::Punct(b'@') => dialect == Dialect::Mysql,
+                Sig::Semicolon => true,
                 _ => false,
             })
     } else {

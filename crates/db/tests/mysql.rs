@@ -1537,6 +1537,11 @@ async fn explain_join_and_lookup() {
                 }
             }
         }
+        let scalar = format!("select replace(cast(v as char), '1', 'a') from {db}.t");
+        let p = capture(server.connect().await, &scalar, Mode::Analyze)
+            .await
+            .unwrap();
+        assert!(p.nodes.iter().any(|n| n.actual.is_some()), "{p:?}");
         let update = format!("update {db}.t set v=42 where id=2");
         let p = capture(server.connect().await, &update, Mode::Estimate)
             .await

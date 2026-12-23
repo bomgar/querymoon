@@ -55,7 +55,13 @@ fn mysql_analyze(version: &str) -> Result<(&'static str, Format), ExecError> {
         if let (Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) = (parts.next(), parts.next(), parts.next())
             && (a, b, c) >= (8, 0, 18)
         {
-            return Ok(("EXPLAIN ANALYZE ", Format::Tree));
+            // From 8.0.32 explain_format=JSON would otherwise reject Analyze.
+            let prefix = if (a, b, c) >= (8, 0, 32) {
+                "EXPLAIN ANALYZE FORMAT=TREE "
+            } else {
+                "EXPLAIN ANALYZE "
+            };
+            return Ok((prefix, Format::Tree));
         }
     }
     Err(ExecError::new(
@@ -415,6 +421,7 @@ mod tests {
             "select 1 /*M! into @v */",
             "select 1; select 2",
             "select * from t for update",
+            "select @x := 1",
             "select nextval('x')",
             "table t",
         ] {
@@ -448,6 +455,29 @@ mod tests {
         assert!(validate(lone_cr, Dialect::Mysql, Mode::Estimate).is_ok());
         let err = validate("select 1; select 2", Dialect::Postgres, Mode::Estimate).unwrap_err();
         assert!(err.message.contains("semicolon"), "{}", err.message);
+        assert!(
+            validate(
+                "select * from t where obj @> '{}'::jsonb",
+                Dialect::Postgres,
+                Mode::Analyze
+            )
+            .is_ok()
+        );
+        for dialect in [Dialect::Postgres, Dialect::Mysql] {
+            assert!(
+                validate(
+                    "select replace(name, 'a', 'b') from t",
+                    dialect,
+                    Mode::Analyze
+                )
+                .is_ok()
+            );
+        }
+        assert_eq!(mysql_analyze("MySQL 8.0.31").unwrap().0, "EXPLAIN ANALYZE ");
+        assert_eq!(
+            mysql_analyze("MySQL 8.0.32").unwrap().0,
+            "EXPLAIN ANALYZE FORMAT=TREE "
+        );
         assert!(mysql_analyze("MySQL 8.0.17").is_err());
         assert!(mysql_analyze("MySQL unknown").is_err());
         assert!(mysql_analyze("MySQL 8.0.18-commercial").is_ok());

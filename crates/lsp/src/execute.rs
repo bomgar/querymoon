@@ -378,6 +378,33 @@ mod tests {
     }
 
     #[test]
+    fn mariadb_executable_comments_survive_planning_for_validation() {
+        use querymoon_db::explain::{Mode, validate};
+        let mut cursor = args(RunMode::Statement);
+        cursor.position = Some(Position::new(0, 3));
+        for sql in [
+            "select * from t /*M! WHERE id = 1 */",
+            "/*M! SQL */ select 1",
+        ] {
+            let planned = plan(sql, Dialect::Mysql, &cursor, Encoding::Utf8).unwrap();
+            assert_eq!(sqls(&planned), [sql]);
+            for mode in [Mode::Estimate, Mode::Analyze] {
+                assert!(validate(&planned[0].sql, Dialect::Mysql, mode).is_err());
+            }
+        }
+        let mut selection = args(RunMode::Selection);
+        selection.range = Some(Range::new(Position::new(0, 0), Position::new(1, 0)));
+        let planned = plan(
+            "select 1; /*M! SELECT 2 */;",
+            Dialect::Mysql,
+            &selection,
+            Encoding::Utf8,
+        )
+        .unwrap();
+        assert_eq!(sqls(&planned), ["select 1", "/*M! SELECT 2 */"]);
+    }
+
+    #[test]
     fn plans_selections() {
         let mut a = args(RunMode::Selection);
         a.range = Some(Range::new(Position::new(0, 7), Position::new(3, 0)));
