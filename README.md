@@ -552,6 +552,8 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   part of it. After saving, the statement runs again. Key and binary columns,
   and values cut for the grid, are not edited; neither are results that read
   their table more than once (self-joins) or combine queries (`UNION`, …).
+- Hover over a result row or execution plan node to highlight it across all
+  columns without changing the selection.
 - **Copy:** click a cell. To select a rectangle, drag between corners or click
   one corner and Shift-click the other. Click row numbers to select rows
   (Shift extends, Ctrl toggles) or use `Shift-J`/`Shift-K` from the cursor.

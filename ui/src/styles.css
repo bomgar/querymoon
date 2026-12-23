@@ -1104,6 +1104,14 @@ button.danger {
   background: color-mix(in srgb, var(--color-error) 25%, transparent);
 }
 
+/* Layer the tint over row backgrounds and opaque cells. */
+.grid-body .grid-row:hover,
+.grid-body .grid-row:hover > :is(.grid-number, .cell--selected),
+.plan-line[role="treeitem"]:hover {
+  --row-hover: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  background-image: linear-gradient(var(--row-hover), var(--row-hover));
+}
+
 .grid-row > .cell--editing {
   padding: 0;
   overflow: visible;

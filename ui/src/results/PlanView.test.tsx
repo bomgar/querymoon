@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { copyText, type ExecutionPlan, type PlanNode } from "../backend";
 import { PlanView } from "./PlanView";
@@ -65,6 +66,17 @@ it("navigates captured nodes and compares per-loop rows and exclusive work", asy
   keys("r");
   expect(screen.getAllByRole("treeitem")).toHaveLength(3);
 });
+
+it("keeps the selected operation and its details while hovering another node", async () => {
+  render(<PlanView plan={plan} />);
+  await userEvent.click(screen.getByText("Lookup"));
+  await userEvent.hover(screen.getByRole("button", { name: "Collapse" }));
+  await userEvent.hover(screen.getByText("10"));
+  expect(screen.getByRole("tree")).toHaveFocus();
+  expect(screen.getByRole("treeitem", { selected: true })).toHaveTextContent("Lookup");
+  expect(screen.getByText(/id_idx/)).toBeInTheDocument();
+});
+
 it("keeps the complete response on decode failure", async () => {
   const raw = "x".repeat(20000);
   render(<PlanView plan={{ ...plan, raw, nodes: [], warning: "Cannot decode" }} />);

@@ -551,6 +551,10 @@ describe("ResultsPane", () => {
     expect(cursor()).toBe("1");
     fireEvent.keyDown(grid, { key: "o" });
     expect(screen.getByRole("complementary", { name: "Row 1" })).toBeInTheDocument();
+    // Hover keeps the cursor and open detail on the first row.
+    await userEvent.hover(screen.getByText("b"));
+    expect(cursor()).toBe("1");
+    expect(screen.getByRole("complementary", { name: "Row 1" })).toBeInTheDocument();
     // Clicking a cell moves the cursor there.
     fireEvent.click(screen.getByText("b"));
     expect(cursor()).toBe("b");
