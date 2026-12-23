@@ -326,8 +326,8 @@ describe("ResultsPane", () => {
     fireEvent.pointerUp(grip, { clientX: 250, pointerId: 1 });
     const widened = header().gridTemplateColumns;
     expect(widened).not.toBe(before);
-    expect(widened.split(" ").at(-1)).toBe(
-      `${Number.parseInt(before.split(" ").at(-1) ?? "0", 10) + 150}px`,
+    expect(widened.split(" ")[2]).toBe(
+      `${Number.parseInt(before.split(" ")[2] ?? "0", 10) + 150}px`,
     );
     // Moving after release changes nothing.
     fireEvent.pointerMove(grip, { clientX: 900, pointerId: 1 });
@@ -464,7 +464,12 @@ describe("ResultsPane", () => {
 
   it("resizes the row-number column in the header and body after horizontal scrolling", async () => {
     const { fake } = await setup();
-    fake.push(startRun(["select n, name from t"]), rows(0, [["1", "Ada"]]));
+    const viewport = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    try {
+      fake.push(startRun(["select n, name from t"]), rows(0, [["1", "Ada"]]));
+    } finally {
+      viewport.mockRestore();
+    }
     const table = screen.getByRole("table");
     const grid = table.parentElement as HTMLElement;
     grid.scrollLeft = 80;
@@ -473,15 +478,18 @@ describe("ResultsPane", () => {
     const header = screen.getByRole("columnheader", { name: "Row number" }).parentElement;
     const row = screen.getByRole("rowheader", { name: "1" }).parentElement;
     const numberWidth = (element: HTMLElement | null) =>
-      element?.style.gridTemplateColumns.match(/^min\((\d+)px, 50cqi\)/)?.[1];
-    const before = numberWidth(header);
+      element?.style.gridTemplateColumns.split(" ")[0];
+    const before = numberWidth(header) ?? "0";
     const grip = screen.getByTestId("resize-number");
     fireEvent.pointerDown(grip, { clientX: 10, pointerId: 1 });
     fireEvent.pointerMove(grip, { clientX: 40, pointerId: 1 });
-    fireEvent.pointerUp(grip, { clientX: 40, pointerId: 1 });
-    const resized = String(Number(before) + 30);
+    const resized = `${Number.parseInt(before, 10) + 30}px`;
     expect(numberWidth(header)).toBe(resized);
     expect(numberWidth(row)).toBe(resized);
+    fireEvent.pointerMove(grip, { clientX: 300, pointerId: 1 });
+    fireEvent.pointerUp(grip, { clientX: 300, pointerId: 1 });
+    expect(numberWidth(header)).toBe("100px");
+    expect(numberWidth(row)).toBe("100px");
     fireEvent.doubleClick(grip);
     expect(numberWidth(header)).toBe(before);
     expect(numberWidth(row)).toBe(before);

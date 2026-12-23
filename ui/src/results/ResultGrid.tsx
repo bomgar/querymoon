@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
 import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu";
 import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
@@ -115,7 +115,7 @@ export function ResultGrid({
   editing,
 }: ResultGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
-  const numberHeader = useRef<HTMLTableCellElement>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
   // Widths the user dragged, by column index (in `columns`).
   const [resized, setResized] = useState<Record<number, number>>({});
   // Display order: position → index in `columns`.
@@ -154,8 +154,21 @@ export function ResultGrid({
   }, []);
   const fitted = useMemo(() => columnWidths(columns, rows), [columns, rows]);
   const widths = fitted.map((w, i) => resized[i] ?? w);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const measure = () => setViewportWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   // The row-number column grows with the row count unless the user resized it.
-  const numberWidth = resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length);
+  // Cap the displayed width so the pinned column cannot cover all the data.
+  const numberWidth = Math.min(
+    resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length),
+    viewportWidth > 0 ? Math.floor(viewportWidth / 2) : Infinity,
+  );
   const shown = order.filter((i) => i < columns.length);
   const startCorner = (cell: Cursor, shift: boolean) =>
     shift ? (rangeAnchor(selection, shown) ?? cell) : cell;
@@ -165,10 +178,8 @@ export function ResultGrid({
     onSelect?.(end.row);
     onSelection?.(selectRange(anchor.current, end, shown));
   };
-  // Keep data visible when the pane narrows or the row-number column is dragged wide.
-  const pinnedWidth = `min(${numberWidth}px, 50cqi)`;
-  const dataWidth = shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
-  const template = `${pinnedWidth} ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
+  const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
+  const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
   const virtual = useVirtualRows(scroller, rows.length, inline?.row, ROW_HEIGHT);
   const items = virtual.getVirtualItems();
@@ -202,7 +213,7 @@ export function ResultGrid({
       left,
       width,
       element.scrollLeft,
-      Math.max(0, element.clientWidth - (numberHeader.current?.offsetWidth || numberWidth)),
+      Math.max(0, element.clientWidth - numberWidth),
     );
   };
 
@@ -341,10 +352,7 @@ export function ResultGrid({
     e.stopPropagation();
     const handle = e.currentTarget;
     const startX = e.clientX;
-    const startWidth =
-      index === NUMBER_COLUMN
-        ? numberHeader.current?.offsetWidth || numberWidth
-        : (widths[index] ?? 0);
+    const startWidth = index === NUMBER_COLUMN ? numberWidth : (widths[index] ?? 0);
     handle.setPointerCapture?.(e.pointerId);
     const move = (event: PointerEvent) => {
       setResized((r) => ({ ...r, [index]: resizedWidth(startWidth, event.clientX - startX) }));
@@ -401,14 +409,10 @@ export function ResultGrid({
       tabIndex={0}
       onKeyDown={onKeyDown}
     >
-      <table
-        className={styles.table}
-        aria-rowcount={rows.length + 1}
-        style={{ width: `calc(${pinnedWidth} + ${dataWidth}px)` }}
-      >
+      <table className={styles.table} aria-rowcount={rows.length + 1} style={{ width: totalWidth }}>
         <thead className={styles.header}>
           <tr className={styles.row} style={{ gridTemplateColumns: template }}>
-            <th ref={numberHeader} scope="col" className={styles.number} aria-label="Row number">
+            <th scope="col" className={styles.number} aria-label="Row number">
               {grip(NUMBER_COLUMN, "resize-number")}
             </th>
             {shown.map((index, position) => {
