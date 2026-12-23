@@ -23,6 +23,7 @@ import {
   NO_SELECTION,
   type Selection,
   selectColumn,
+  selectRange,
   selectRow,
 } from "./selection";
 
@@ -42,7 +43,7 @@ export type ResultGridProps = {
   sort?: SortOrder | null;
   /** A header was clicked (column = index in `columns`). */
   onSort?: (column: number) => void;
-  /** Rows, columns or a cell selected for copying. */
+  /** Rows, columns, a range or a cell selected for copying. */
   selection?: Selection;
   onSelection?: (selection: Selection) => void;
   /** `y` or Ctrl+C in the grid. */
@@ -135,11 +136,30 @@ export function ResultGrid({
     return changed !== undefined ? changed : (rows[row]?.[column] ?? null);
   };
   const dragFrom = useRef<number | null>(null);
+  const anchor = useRef<Cursor | null>(null);
+  // Release can happen outside the grid or after the starting row has scrolled away.
+  useEffect(() => {
+    const stop = () => {
+      anchor.current = null;
+    };
+    window.addEventListener("mouseup", stop, true);
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("mouseup", stop, true);
+      window.removeEventListener("blur", stop);
+    };
+  }, []);
   const fitted = useMemo(() => columnWidths(columns, rows), [columns, rows]);
   const widths = fitted.map((w, i) => resized[i] ?? w);
   // The row-number column grows with the row count unless the user resized it.
   const numberWidth = resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length);
   const shown = order.filter((i) => i < columns.length);
+  const extendRange = (end: Cursor) => {
+    if (!anchor.current) return;
+    setCursorCol(end.col);
+    onSelect?.(end.row);
+    onSelection?.(selectRange(anchor.current, end, shown));
+  };
   const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
   const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
@@ -487,8 +507,13 @@ export function ResultGrid({
                   const cell = changed !== undefined ? changed : (row[index] ?? null);
                   const text = display(cell);
                   const cursor = rowIndex === selected && position === cursorCol;
+                  const inRange =
+                    selection.type === "range" &&
+                    rowIndex >= selection.first &&
+                    rowIndex <= selection.last &&
+                    selection.columns.includes(index);
                   const extra = `${cursor ? " cell--cursor" : ""}${
-                    isColumnSelected(selection, index) ? " cell--selected" : ""
+                    inRange || isColumnSelected(selection, index) ? " cell--selected" : ""
                   }${changed !== undefined ? " cell--edited" : ""}`;
                   if (inline && inline.row === rowIndex && inline.col === position) {
                     return (
@@ -541,6 +566,12 @@ export function ResultGrid({
                             : undefined
                       }
                       data-col={position}
+                      onMouseDown={(e) => {
+                        if (e.button === 0) anchor.current = { row: rowIndex, col: position };
+                      }}
+                      onMouseEnter={(e) => {
+                        if (e.buttons & 1) extendRange({ row: rowIndex, col: position });
+                      }}
                       onDoubleClick={(e) => {
                         if (editing && editing.blocker(rowIndex, index) === null) {
                           e.stopPropagation();

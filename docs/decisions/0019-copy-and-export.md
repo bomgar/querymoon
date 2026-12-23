@@ -56,3 +56,7 @@ export replaces the destination. If several exports target the same path,
 the last successful rename wins. Tree state saves (ADR 0036) use the same
 approach. Both keep the temporary file’s default owner-only permissions
 when published, including when replacing an existing file.
+
+2026-12-23 (#226): Rectangular ranges use the same format and header
+settings as whole rows and columns. Copy follows display order, including for
+a single row or column of a range. A lone cell still copies its plain value.

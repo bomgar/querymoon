@@ -1,9 +1,11 @@
 import type { Cell, ResultColumn } from "../backend";
+import type { Cursor } from "./grid";
 
-/** What is selected in the grid: one cell, rows, or columns (indices in `columns`). */
+/** What is selected in the grid: one cell, a rectangle, rows, or columns (indices in `columns`). */
 export type Selection =
   | { type: "none" }
   | { type: "cell"; row: number; column: number }
+  | { type: "range"; first: number; last: number; columns: number[] }
   | { type: "rows"; rows: number[]; anchor: number }
   | { type: "columns"; columns: number[]; anchor: number };
 
@@ -14,6 +16,19 @@ export type Modifiers = { shift: boolean; toggle: boolean };
 function range(from: number, to: number): number[] {
   const [a, b] = from <= to ? [from, to] : [to, from];
   return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+}
+
+/** Drag endpoints use display positions. Keep the selected column identities across reordering. */
+export function selectRange(anchor: Cursor, end: Cursor, order: number[]): Selection {
+  if (anchor.row === end.row && anchor.col === end.col) {
+    return { type: "cell", row: end.row, column: order[end.col] as number };
+  }
+  return {
+    type: "range",
+    first: Math.min(anchor.row, end.row),
+    last: Math.max(anchor.row, end.row),
+    columns: order.slice(Math.min(anchor.col, end.col), Math.max(anchor.col, end.col) + 1),
+  };
 }
 
 function toggled(list: number[], item: number): number[] {
@@ -92,12 +107,15 @@ export function copyPayload(
         rows: picked.map((r) => order.map((i) => (rows[r] as Cell[])[i] ?? null)),
       };
     }
+    case "range":
     case "columns": {
+      const picked =
+        selection.type === "range" ? rows.slice(selection.first, selection.last + 1) : rows;
       const shown = order.filter((i) => selection.columns.includes(i));
       return {
         type: "rows",
         columns: shown.map((i) => columns[i] as ResultColumn),
-        rows: rows.map((row) => shown.map((i) => row[i] ?? null)),
+        rows: picked.map((row) => shown.map((i) => row[i] ?? null)),
       };
     }
   }
@@ -112,6 +130,11 @@ export function describeSelection(selection: Selection): string | null {
       return "1 cell selected";
     case "rows":
       return `${selection.rows.length} row${selection.rows.length === 1 ? "" : "s"} selected`;
+    case "range": {
+      const height = selection.last - selection.first + 1;
+      const width = selection.columns.length;
+      return `${height} row${height === 1 ? "" : "s"} × ${width} column${width === 1 ? "" : "s"} selected`;
+    }
     case "columns":
       return `${selection.columns.length} column${selection.columns.length === 1 ? "" : "s"} selected`;
   }

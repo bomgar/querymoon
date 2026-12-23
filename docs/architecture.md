@@ -346,8 +346,10 @@ exported.
 
 - **Sort** re-runs the statement wrapped as
   `select * from (<sql>) as querymoon_sorted order by <n>`.
-- **Copy** formats the selection (the loaded rows, with the grid's clipped values)
-  with the same Rust writers as export and puts it on the clipboard.
+- **Copy** sends a single cell as text. For rows, columns and rectangular ranges,
+  the grid picks the loaded values in display order, including edits and clipping.
+  The backend formats them with the same Rust writers as export and puts the
+  result on the clipboard.
 - **Export** asks for a file (backend dialog), re-runs the statement with its
   current sort on its own read-only session and streams pages into a unique
   temporary file beside the destination. The completed file is renamed into

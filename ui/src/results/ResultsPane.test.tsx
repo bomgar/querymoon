@@ -571,6 +571,29 @@ describe("ResultsPane", () => {
     expect(headers()).toEqual(["", "name", "n"]);
   });
 
+  it("keeps a single-column drag across virtual rows and stops on release outside", async () => {
+    const { fake } = await setup();
+    fake.push(startRun(["select n, name from t"]), rows(0, numberRows(1, 200)));
+    const grid = screen.getByRole("table").parentElement as HTMLElement;
+    const cell = (n: number) => screen.getByText(String(n), { selector: "td" });
+    fireEvent.mouseDown(cell(2), { button: 0 });
+    fireEvent.mouseOver(cell(4), { buttons: 1 });
+    fireEvent.mouseUp(document.body);
+    fireEvent.mouseOver(cell(6), { buttons: 1 });
+    expect(screen.getByText("3 rows × 1 column selected")).toBeInTheDocument();
+    grid.scrollTop = 100 * 22;
+    fireEvent.scroll(grid);
+    expect(screen.queryByText("2", { selector: "td" })).toBeNull();
+    fireEvent.keyDown(grid, { key: "y" });
+    expect(fake.copied[0]).toMatchObject({ columns: [NUMBER_COLUMN], rows: [["2"], ["3"], ["4"]] });
+    grid.scrollTop = 0;
+    fireEvent.scroll(grid);
+    expect(cell(3)).toHaveClass("cell--selected");
+    await userEvent.click(cell(4));
+    expect(cell(3)).not.toHaveClass("cell--selected");
+    expect(screen.getByText("1 cell selected")).toBeInTheDocument();
+  });
+
   it("copies a cell's value, selected rows and ctrl-selected columns", async () => {
     const { fake } = await setup();
     fake.push(
@@ -788,6 +811,34 @@ describe("ResultsPane", () => {
     }
 
     const texts = () => screen.getAllByRole("cell").map((c) => c.textContent);
+
+    it("copies a reverse drag with pending edits from the keyboard and toolbar", async () => {
+      const { fake, grid } = await editable();
+      fireEvent.doubleClick(screen.getByText("a"));
+      await userEvent.keyboard("Ada{Enter}");
+      const end = screen.getByText("1", { selector: "td" });
+      await userEvent.pointer([
+        { target: screen.getByText("b"), keys: "[MouseLeft>]" },
+        { target: end },
+        { keys: "[/MouseLeft]" },
+      ]);
+      expect(screen.getByText("2 rows × 2 columns selected")).toBeInTheDocument();
+      for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveClass("cell--selected");
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Copy format" }), "csv");
+      fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
+      await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+      const expected = {
+        type: "rows",
+        format: "csv",
+        header: true,
+        columns: [NUMBER_COLUMN, TEXT_COLUMN],
+        rows: [
+          ["1", "Ada"],
+          ["2", "b"],
+        ],
+      };
+      expect(fake.copied).toEqual([expected, expected]);
+    });
 
     it("keeps an inline draft when scrolling away and back", async () => {
       const { fake } = await setup();

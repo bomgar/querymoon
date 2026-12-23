@@ -8,6 +8,7 @@ import {
   NO_SELECTION,
   type Selection,
   selectColumn,
+  selectRange,
   selectRow,
 } from "./selection";
 
@@ -48,6 +49,29 @@ describe("selection", () => {
     );
     expect(isColumnSelected(s, 1)).toBe(true);
     expect(isColumnSelected(NO_SELECTION, 1)).toBe(false);
+  });
+
+  it("slices the displayed columns and collapses back to a plain cell at the anchor", () => {
+    const order = [2, 0, 1];
+    const anchor = { row: 1, col: 1 };
+    const selection = selectRange(anchor, { row: 1, col: 0 }, order);
+    expect(describeSelection(selection)).toBe("1 row × 2 columns selected");
+    expect(
+      copyPayload(
+        selection,
+        [NUMBER_COLUMN, TEXT_COLUMN, TEXT_COLUMN],
+        [
+          ["1", "skip", "a"],
+          ["2", "skip", "b"],
+        ],
+        order,
+      ),
+    ).toEqual({
+      type: "rows",
+      columns: [TEXT_COLUMN, NUMBER_COLUMN],
+      rows: [["b", "2"]],
+    });
+    expect(selectRange(anchor, anchor, order)).toEqual({ type: "cell", row: 1, column: 0 });
   });
 
   it("builds clipboard payloads", () => {

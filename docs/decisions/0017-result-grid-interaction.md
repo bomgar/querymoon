@@ -25,3 +25,7 @@ without competing with Neovim for keys.
 ## Consequences
 
 - Text inside a cell can only be copied as a whole cell value.
+
+2026-12-23 (#226): Drag from one data cell to another to select a
+rectangle in either direction. The grid highlights the range and reports its
+dimensions. The selection survives scrolling, even when its rows leave the DOM.

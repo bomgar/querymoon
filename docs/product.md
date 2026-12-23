@@ -130,7 +130,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   row detail view with formatted JSON.
 - Sorting re-runs the statement with `ORDER BY` (correct for the whole result);
   only read-only statements are run again (sort, export).
-- Vim-like keys inside the grid; cell, row and column selection.
+- Vim-like keys inside the grid; select cells, rows or columns, or drag across a
+  rectangular range of cells.
 - Editing cells of results from one table with its primary key (SQLite: rowid):
   inline in the grid, `NULL` included; Save shows the `UPDATE` statements in a
   Neovim floating window to apply or abort. Rows match by key and their loaded
