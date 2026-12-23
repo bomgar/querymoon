@@ -478,7 +478,7 @@ are also LSP code actions and have `<Plug>(querymoon-explain)` and
 - SQLite shows the operations from EXPLAIN QUERY PLAN. Analyze is unavailable.
 
 Plans use a fresh session with configured defaults, so temporary tables, local
-settings and uncommitted changes are invisible. Server engines use a read-only
+settings and uncommitted changes are invisible. Analyze uses a read-only
 transaction. Functions may still have external effects. The commands reject
 ambiguous input, including embedded semicolons, backslashes and executable
 comments. Analyze also rejects writes inside CTEs, INTO and locking clauses.

@@ -14,7 +14,8 @@ during export. Issue #22 covers four engines with different plan formats.
 Use explicit LSP commands for one statement. Reuse run events, progress, signs,
 diagnostics and cancellation. Keep typed EXPLAIN on the ordinary Run path.
 Open a disposable session for either command, using an explicit read-only
-transaction on server engines. Reject ambiguous input and modifying Analyze
+transaction for Analyze. MySQL rejects estimated UPDATE plans inside such a
+transaction, so estimates use the engine’s plain EXPLAIN prefix. Reject ambiguous input and modifying Analyze
 requests before connecting. SQLite supports estimates only.
 
 Capture full values. Rust retains the raw response and normalizes it into a

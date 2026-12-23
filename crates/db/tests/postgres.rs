@@ -2160,6 +2160,24 @@ async fn explain_join_and_lookup() {
             }
         }
     }
+    // A real, decodable plan larger than the grid cell cap. Plain Explain
+    // can plan a write without executing it.
+    let marker = "x".repeat(MAX_CELL_CHARS + 100);
+    let update = format!("update {t} set v=42 where v::text='{marker}'");
+    let large = capture(
+        Session::connect(&target).await.unwrap(),
+        &update,
+        Mode::Estimate,
+    )
+    .await
+    .unwrap();
+    assert!(large.warning.is_none() && large.raw.contains(&marker));
+    assert!(
+        large
+            .nodes
+            .iter()
+            .any(|node| node.details.contains(&marker))
+    );
     let err = capture(
         Session::connect(&target).await.unwrap(),
         "select nonexistent_field",

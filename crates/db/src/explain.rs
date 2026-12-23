@@ -116,7 +116,9 @@ async fn run(session: &Session, sql: &str, mode: Mode) -> Result<ExecutionPlan, 
         (Dialect::Mysql, Mode::Analyze) => mysql_analyze(&session.server_version().await?)?,
         (Dialect::Sqlite, _) => ("EXPLAIN QUERY PLAN ", Format::Sqlite),
     };
-    if dialect != Dialect::Sqlite {
+    // MySQL refuses even EXPLAIN FORMAT=JSON UPDATE in a read-only
+    // transaction. Estimate always uses a fixed, non-executing prefix.
+    if dialect == Dialect::Postgres || mode == Mode::Analyze {
         session.execute("START TRANSACTION READ ONLY", 1).await?;
     }
     let outcome = session

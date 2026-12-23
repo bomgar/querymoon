@@ -1537,6 +1537,11 @@ async fn explain_join_and_lookup() {
                 }
             }
         }
+        let update = format!("update {db}.t set v=42 where id=2");
+        let p = capture(server.connect().await, &update, Mode::Estimate)
+            .await
+            .unwrap();
+        assert!(p.warning.is_none(), "{p:?}");
         server.drop_database(setup, &db).await;
     }
 }
