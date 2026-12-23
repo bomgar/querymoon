@@ -1,6 +1,6 @@
 //! Single-statement plans captured on a disposable connection.
 use crate::driver::{Cell, CellValues, ExecError, Outcome, Session};
-use crate::split::{Dialect, plannable};
+use crate::split::{Dialect, Unplannable, plannable};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -85,14 +85,18 @@ pub fn validate(sql: &str, dialect: Dialect, mode: Mode) -> Result<(), ExecError
             "SQLite provides estimated plans only. Use Explain instead.",
         ));
     }
-    if !plannable(sql, dialect, analyze) {
-        return Err(ExecError::new(if analyze {
+    let command = if analyze { "Analyze" } else { "Explain" };
+    match plannable(sql, dialect, analyze) {
+        Ok(()) => Ok(()),
+        Err(Unplannable::Text(what)) => Err(ExecError::new(format!(
+            "{command} does not accept a statement containing {what}"
+        ))),
+        Err(Unplannable::Statement) => Err(ExecError::new(if analyze {
             "Analyze executes SQL and requires one unambiguous read-only SELECT"
         } else {
             "Explain requires one unambiguous query or DML statement"
-        }));
+        })),
     }
-    Ok(())
 }
 
 /// Consumes a fresh session so a read-only transaction cannot affect user work.
@@ -428,6 +432,22 @@ mod tests {
             )
             .is_ok()
         );
+        // CRLF files (fileformat=dos) and PostgreSQL regexes.
+        let crlf = "select *\r\nfrom t\r\nwhere a = 1";
+        for dialect in [Dialect::Postgres, Dialect::Mysql] {
+            assert!(validate(crlf, dialect, Mode::Estimate).is_ok());
+            assert!(validate(crlf, dialect, Mode::Analyze).is_ok());
+        }
+        let regex = r"select * from t where a ~ '^\d+$'";
+        assert!(validate(regex, Dialect::Postgres, Mode::Estimate).is_ok());
+        // Analyze stays closed where quoting or line ends could differ.
+        let err = validate(regex, Dialect::Postgres, Mode::Analyze).unwrap_err();
+        assert!(err.message.contains("backslash"), "{}", err.message);
+        let lone_cr = "select 1 -- x\rfrom t";
+        assert!(validate(lone_cr, Dialect::Mysql, Mode::Analyze).is_err());
+        assert!(validate(lone_cr, Dialect::Mysql, Mode::Estimate).is_ok());
+        let err = validate("select 1; select 2", Dialect::Postgres, Mode::Estimate).unwrap_err();
+        assert!(err.message.contains("semicolon"), "{}", err.message);
         assert!(mysql_analyze("MySQL 8.0.17").is_err());
         assert!(mysql_analyze("MySQL unknown").is_err());
         assert!(mysql_analyze("MySQL 8.0.18-commercial").is_ok());

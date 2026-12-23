@@ -627,21 +627,74 @@ pub fn statement_at(sql: &str, statements: &[Statement], offset: usize) -> Optio
         })
 }
 
-/// Plans use the text protocol, so fail closed on ambiguous quoting, executable
-/// comments and embedded delimiters (including ones the splitter might hide).
-pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> bool {
-    if sql.contains([';', '\\', '\0', '\r'])
-        || (dialect == Dialect::Mysql
-            && (sql.contains("/*!") || sql.to_ascii_uppercase().contains("/*M!")))
+/// Why a statement cannot be planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unplannable {
+    /// It contains text that could hide a second statement or a token from the
+    /// checks (named for the user).
+    Text(&'static str),
+    /// Not a single statement of a kind the mode accepts.
+    Statement,
+}
+
+/// Plans use the text protocol, so fail closed on embedded delimiters and
+/// executable comments (including ones the splitter might hide). Analyze also
+/// fails closed on backslashes and lone carriage returns, where the server's
+/// quoting or line ends could differ from the scanner's and hide a word from
+/// the read-only check. A plain estimate executes nothing, and with no `;` the
+/// text is one statement, so those are allowed there. `\r\n` line ends
+/// (`fileformat=dos`) are fine: both sides end a line at the `\n`.
+pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), Unplannable> {
+    if sql.contains(';') {
+        return Err(Unplannable::Text("a semicolon"));
+    }
+    if sql.contains('\0') {
+        return Err(Unplannable::Text("a NUL character"));
+    }
+    if dialect == Dialect::Mysql
+        && (sql.contains("/*!") || sql.to_ascii_uppercase().contains("/*M!"))
     {
-        return false;
+        return Err(Unplannable::Text("an executable comment"));
+    }
+    if analyze {
+        if sql.contains('\\') {
+            return Err(Unplannable::Text("a backslash"));
+        }
+        if sql
+            .match_indices('\r')
+            .any(|(i, _)| sql.as_bytes().get(i + 1) != Some(&b'\n'))
+        {
+            return Err(Unplannable::Text("a carriage return without a line feed"));
+        }
     }
     let tokens = significant(sql, dialect);
     let Some(Sig::Word(head)) = tokens.first() else {
-        return false;
+        return Err(Unplannable::Statement);
     };
-    if !analyze {
-        return matches!(
+    let accepted = if analyze {
+        matches!(head.as_str(), "SELECT" | "WITH")
+            && !tokens.iter().any(|token| match token {
+                Sig::Word(w) => matches!(
+                    w.as_str(),
+                    "INSERT"
+                        | "DELETE"
+                        | "UPDATE"
+                        | "MERGE"
+                        | "REPLACE"
+                        | "UPSERT"
+                        | "INTO"
+                        | "FOR"
+                        | "LOCK"
+                        | "NEXTVAL"
+                        | "SETVAL"
+                        | "OUTFILE"
+                        | "DUMPFILE"
+                ),
+                Sig::Punct(b'@') | Sig::Semicolon => true,
+                _ => false,
+            })
+    } else {
+        matches!(
             head.as_str(),
             "SELECT"
                 | "WITH"
@@ -652,29 +705,13 @@ pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> bool {
                 | "DELETE"
                 | "MERGE"
                 | "REPLACE"
-        );
+        )
+    };
+    if accepted {
+        Ok(())
+    } else {
+        Err(Unplannable::Statement)
     }
-    matches!(head.as_str(), "SELECT" | "WITH")
-        && !tokens.iter().any(|token| match token {
-            Sig::Word(w) => matches!(
-                w.as_str(),
-                "INSERT"
-                    | "DELETE"
-                    | "UPDATE"
-                    | "MERGE"
-                    | "REPLACE"
-                    | "UPSERT"
-                    | "INTO"
-                    | "FOR"
-                    | "LOCK"
-                    | "NEXTVAL"
-                    | "SETVAL"
-                    | "OUTFILE"
-                    | "DUMPFILE"
-            ),
-            Sig::Punct(b'@') | Sig::Semicolon => true,
-            _ => false,
-        })
 }
 
 #[cfg(test)]

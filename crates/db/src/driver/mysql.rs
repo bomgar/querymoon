@@ -255,6 +255,9 @@ pub struct MySession {
     password: Option<String>,
     /// MariaDB rather than MySQL (some catalog queries differ).
     mariadb: bool,
+    /// The server's version for users, read once when connecting (it is asked
+    /// for when offering Analyze, which must not wait for the metadata connection).
+    version: String,
     /// The execution connection, opened on first use and separate from the one
     /// used for metadata, so browsing works while a result is open or a query runs.
     exec: tokio::sync::Mutex<Option<MyExec>>,
@@ -288,7 +291,8 @@ impl MySession {
             }),
             config: config.clone(),
             password: password.map(str::to_owned),
-            mariadb: version.is_some_and(|v| v.contains("MariaDB")),
+            mariadb: version.as_deref().is_some_and(|v| v.contains("MariaDB")),
+            version: version_label(version.as_deref().unwrap_or_default()),
             exec: tokio::sync::Mutex::new(None),
             killer: Killer::default(),
             default_database: Mutex::new(config.database.clone()),
@@ -595,14 +599,8 @@ impl MySession {
         }
     }
 
-    pub async fn server_version(&self) -> Result<String, DbError> {
-        let rows = self.rows("select version()").await?;
-        let version = rows
-            .into_iter()
-            .next()
-            .and_then(|r| r.into_iter().next().flatten())
-            .unwrap_or_default();
-        Ok(version_label(&version))
+    pub fn server_version(&self) -> String {
+        self.version.clone()
     }
 
     pub async fn schemas(&self) -> Result<Vec<String>, DbError> {

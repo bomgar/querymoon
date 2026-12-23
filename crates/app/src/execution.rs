@@ -219,6 +219,14 @@ pub trait Sessions: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<Option<Arc<Session>>, String>> {
         Box::pin(async move { self.session(id).await.map(Some) })
     }
+    /// The session already open, if any: never connects (for the code action
+    /// menu, which must not wait for a server).
+    fn existing_session<'a>(
+        &'a self,
+        _id: &'a ConnectionId,
+    ) -> BoxFuture<'a, Option<Arc<Session>>> {
+        Box::pin(async { None })
+    }
     /// A session of its own (for exports).
     fn separate<'a>(&'a self, id: &'a ConnectionId) -> BoxFuture<'a, Result<Session, String>>;
     /// # Errors
@@ -246,6 +254,10 @@ impl Sessions for Connections {
         id: &'a ConnectionId,
     ) -> BoxFuture<'a, Result<Option<Arc<Session>>, String>> {
         Box::pin(Connections::background_session(self, id.as_str()))
+    }
+
+    fn existing_session<'a>(&'a self, id: &'a ConnectionId) -> BoxFuture<'a, Option<Arc<Session>>> {
+        Box::pin(Connections::existing_session(self, id))
     }
 
     fn separate<'a>(&'a self, id: &'a ConnectionId) -> BoxFuture<'a, Result<Session, String>> {
@@ -1190,9 +1202,12 @@ impl Executor for Execution {
         Box::pin(async move {
             match self.sessions.dialect(connection) {
                 Ok(Dialect::Postgres) => true,
-                Ok(Dialect::Mysql) => match self.sessions.background_session(connection).await {
-                    Ok(Some(session)) => explain::supports_analyze(&session).await,
-                    _ => false,
+                // Only an open session's version (read when it connected) is
+                // checked: the menu never waits for a connection. Unknown means
+                // offered; the command itself rejects servers that are too old.
+                Ok(Dialect::Mysql) => match self.sessions.existing_session(connection).await {
+                    Some(session) => explain::supports_analyze(&session).await,
+                    None => true,
                 },
                 _ => false,
             }
@@ -1341,8 +1356,13 @@ mod tests {
             })
         }
 
-        fn dialect(&self, _: &ConnectionId) -> Result<Dialect, String> {
-            Ok(Dialect::Sqlite)
+        fn dialect(&self, id: &ConnectionId) -> Result<Dialect, String> {
+            // A MySQL connection only for what needs no server (the menu).
+            Ok(if id.as_str().starts_with("mysql") {
+                Dialect::Mysql
+            } else {
+                Dialect::Sqlite
+            })
         }
     }
 
@@ -1411,6 +1431,17 @@ mod tests {
 
     fn sink() -> (ProgressSink, tokio::sync::mpsc::UnboundedReceiver<usize>) {
         tokio::sync::mpsc::unbounded_channel()
+    }
+
+    #[tokio::test]
+    async fn offering_analyze_never_connects() {
+        let f = fixture(1);
+        let id = |s| ConnectionId::new(s).unwrap();
+        assert!(!f.execution.supports_analyze(&id("db")).await);
+        // MySQL without an open session: offered (the command checks the
+        // version), and nothing connected for the menu.
+        // (Connecting would have produced this fake's SQLite session: not offered.)
+        assert!(f.execution.supports_analyze(&id("mysql")).await);
     }
 
     #[tokio::test]

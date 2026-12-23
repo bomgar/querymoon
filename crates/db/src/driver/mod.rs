@@ -346,7 +346,7 @@ impl Session {
     pub async fn server_version(&self) -> Result<String, DbError> {
         match self {
             Self::Postgres(s) => s.server_version().await,
-            Self::Mysql(s) => s.server_version().await,
+            Self::Mysql(s) => Ok(s.server_version()),
             Self::Sqlite(s) => s.server_version().await,
         }
     }

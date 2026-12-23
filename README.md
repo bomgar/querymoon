@@ -480,8 +480,10 @@ are also LSP code actions and have `<Plug>(querymoon-explain)` and
 Plans use a fresh session with configured defaults, so temporary tables, local
 settings and uncommitted changes are invisible. Analyze uses a read-only
 transaction. Functions may still have external effects. The commands reject
-ambiguous input, including embedded semicolons, backslashes and executable
-comments. Analyze also rejects writes inside CTEs, INTO and locking clauses.
+ambiguous input, including embedded semicolons and executable comments.
+Analyze also rejects backslashes, writes inside CTEs, INTO and locking clauses.
+On MySQL the Analyze code action is offered until a connection shows that the
+server is older than 8.0.18.
 
 Click the **Execution Plan** tree or Tab to it. Use `j/k` or ↑/↓ to move,
 `h/l` or ←/→ to fold, unfold or visit a parent or child, Enter to toggle,

@@ -818,6 +818,40 @@ describe("ResultsPane", () => {
     expect(fake.cancels).toEqual(["pg"]);
   });
 
+  it("shows a captured plan in its own tab instead of a grid", async () => {
+    const { fake } = await setup();
+    const plan = {
+      raw: "[]",
+      warning: null,
+      planningMs: null,
+      executionMs: null,
+      nodes: [
+        {
+          parent: null,
+          operation: "Seq Scan on t",
+          details: "",
+          timeMs: null,
+          cost: "1.5",
+          estimated: "10",
+          actual: null,
+          loops: null,
+        },
+      ],
+    };
+    fake.push(startRun(["select n from t"]), {
+      type: "statementFinished",
+      runId: 1,
+      index: 0,
+      elapsedMs: 3,
+      result: { type: "plan", plan },
+    });
+    // One statement, yet a tab: it names what the pane shows.
+    expect(await screen.findByRole("tab", { name: "Execution Plan" })).toBeInTheDocument();
+    expect(screen.getByRole("tree")).toBeInTheDocument();
+    expect(within(screen.getByRole("tree")).getByText("Seq Scan on t")).toBeInTheDocument();
+    expect(screen.queryByRole("grid")).toBeNull();
+  });
+
   it("names exports after the SQL file", () => {
     expect(exportName("/w/connections/pg/sql/orders.sql")).toBe("orders");
     expect(exportName("C:\\w\\Report.SQL")).toBe("Report");

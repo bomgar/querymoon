@@ -924,6 +924,15 @@ impl Connections {
         Ok(())
     }
 
+    /// The connection's open session, if any (never connects).
+    pub async fn existing_session(&self, id: &ConnectionId) -> Option<Arc<Session>> {
+        self.open
+            .lock()
+            .await
+            .get(id)
+            .map(|open| Arc::clone(&open.session))
+    }
+
     /// Whether the connection has an open session (it is not connected by asking).
     pub async fn is_connected(&self, id: &ConnectionId) -> bool {
         self.open.lock().await.contains_key(id)
