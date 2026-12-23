@@ -555,7 +555,8 @@ Running anywhere else (a buffer without a file, a file outside a connection's
 - Hover over a result row or execution plan node to highlight it across all
   columns without changing the selection.
 - Row numbers stay visible at the left edge while you scroll across results.
-  Drag the right edge of the row-number header to resize the column.
+  Drag the right edge of the row-number header to resize the column. Its
+  width is capped at half the pane so data columns stay visible.
 - **Copy:** click a cell. To select a rectangle, drag between corners or click
   one corner and Shift-click the other. Click row numbers to select rows
   (Shift extends, Ctrl toggles) or use `Shift-J`/`Shift-K` from the cursor.

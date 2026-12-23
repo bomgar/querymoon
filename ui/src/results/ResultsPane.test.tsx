@@ -326,8 +326,8 @@ describe("ResultsPane", () => {
     fireEvent.pointerUp(grip, { clientX: 250, pointerId: 1 });
     const widened = header().gridTemplateColumns;
     expect(widened).not.toBe(before);
-    expect(widened.split(" ")[2]).toBe(
-      `${Number.parseInt(before.split(" ")[2] ?? "0", 10) + 150}px`,
+    expect(widened.split(" ").at(-1)).toBe(
+      `${Number.parseInt(before.split(" ").at(-1) ?? "0", 10) + 150}px`,
     );
     // Moving after release changes nothing.
     fireEvent.pointerMove(grip, { clientX: 900, pointerId: 1 });
@@ -473,13 +473,13 @@ describe("ResultsPane", () => {
     const header = screen.getByRole("columnheader", { name: "Row number" }).parentElement;
     const row = screen.getByRole("rowheader", { name: "1" }).parentElement;
     const numberWidth = (element: HTMLElement | null) =>
-      element?.style.gridTemplateColumns.split(" ")[0];
-    const before = numberWidth(header) ?? "0";
+      element?.style.gridTemplateColumns.match(/^min\((\d+)px, 50cqi\)/)?.[1];
+    const before = numberWidth(header);
     const grip = screen.getByTestId("resize-number");
     fireEvent.pointerDown(grip, { clientX: 10, pointerId: 1 });
     fireEvent.pointerMove(grip, { clientX: 40, pointerId: 1 });
     fireEvent.pointerUp(grip, { clientX: 40, pointerId: 1 });
-    const resized = `${Number.parseInt(before, 10) + 30}px`;
+    const resized = String(Number(before) + 30);
     expect(numberWidth(header)).toBe(resized);
     expect(numberWidth(row)).toBe(resized);
     fireEvent.doubleClick(grip);
@@ -951,8 +951,11 @@ describe("ResultsPane", () => {
       expect(fake.editabilityAsked).toEqual([{ runId: 1, index: 0 }]);
       fireEvent.keyDown(grid, { key: "j" });
       fireEvent.keyDown(grid, { key: "l" });
+      grid.scrollLeft = 1000;
+      fireEvent.scroll(grid);
       fireEvent.keyDown(grid, { key: "i" });
       const input = screen.getByRole("textbox", { name: "New value of name" });
+      expect(grid.scrollLeft).toBeLessThan(1000);
       expect(input).toHaveValue("a");
       await userEvent.clear(input);
       await userEvent.type(input, "Ada{Enter}");

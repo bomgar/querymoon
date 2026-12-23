@@ -115,6 +115,7 @@ export function ResultGrid({
   editing,
 }: ResultGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
+  const numberHeader = useRef<HTMLTableCellElement>(null);
   // Widths the user dragged, by column index (in `columns`).
   const [resized, setResized] = useState<Record<number, number>>({});
   // Display order: position → index in `columns`.
@@ -164,8 +165,10 @@ export function ResultGrid({
     onSelect?.(end.row);
     onSelection?.(selectRange(anchor.current, end, shown));
   };
-  const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
-  const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
+  // Keep data visible when the pane narrows or the row-number column is dragged wide.
+  const pinnedWidth = `min(${numberWidth}px, 50cqi)`;
+  const dataWidth = shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
+  const template = `${pinnedWidth} ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
   const virtual = useVirtualRows(scroller, rows.length, inline?.row, ROW_HEIGHT);
   const items = virtual.getVirtualItems();
@@ -192,15 +195,14 @@ export function ResultGrid({
       return;
     }
     virtual.scrollToIndex(cursor.row);
-    const left =
-      numberWidth + shown.slice(0, cursor.col).reduce((sum, i) => sum + (widths[i] ?? 0), 0);
+    const left = shown.slice(0, cursor.col).reduce((sum, i) => sum + (widths[i] ?? 0), 0);
     const width = widths[shown[cursor.col] ?? 0] ?? 0;
     // The row numbers stay in view on the left; scroll the rest.
     element.scrollLeft = scrollToSpan(
-      left - numberWidth,
+      left,
       width,
       element.scrollLeft,
-      Math.max(0, element.clientWidth - numberWidth),
+      Math.max(0, element.clientWidth - (numberHeader.current?.offsetWidth || numberWidth)),
     );
   };
 
@@ -214,6 +216,9 @@ export function ResultGrid({
     if (reason !== null) {
       editing.onRefused(reason);
       return;
+    }
+    if (!replace) {
+      reveal({ row, col });
     }
     setCursorCol(col);
     onSelect?.(row);
@@ -336,7 +341,10 @@ export function ResultGrid({
     e.stopPropagation();
     const handle = e.currentTarget;
     const startX = e.clientX;
-    const startWidth = index === NUMBER_COLUMN ? numberWidth : (widths[index] ?? 0);
+    const startWidth =
+      index === NUMBER_COLUMN
+        ? numberHeader.current?.offsetWidth || numberWidth
+        : (widths[index] ?? 0);
     handle.setPointerCapture?.(e.pointerId);
     const move = (event: PointerEvent) => {
       setResized((r) => ({ ...r, [index]: resizedWidth(startWidth, event.clientX - startX) }));
@@ -393,10 +401,14 @@ export function ResultGrid({
       tabIndex={0}
       onKeyDown={onKeyDown}
     >
-      <table className={styles.table} aria-rowcount={rows.length + 1} style={{ width: totalWidth }}>
+      <table
+        className={styles.table}
+        aria-rowcount={rows.length + 1}
+        style={{ width: `calc(${pinnedWidth} + ${dataWidth}px)` }}
+      >
         <thead className={styles.header}>
           <tr className={styles.row} style={{ gridTemplateColumns: template }}>
-            <th scope="col" className={styles.number} aria-label="Row number">
+            <th ref={numberHeader} scope="col" className={styles.number} aria-label="Row number">
               {grip(NUMBER_COLUMN, "resize-number")}
             </th>
             {shown.map((index, position) => {

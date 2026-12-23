@@ -2,6 +2,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  container-type: inline-size;
   font-family: var(--font-mono);
   font-size: 12px;
   /* The grid has its own selection and copy; native text selection would
