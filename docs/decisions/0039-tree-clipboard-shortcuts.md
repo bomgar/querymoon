@@ -26,7 +26,7 @@ tree of files (#198).
     the paths as text. arboard offers only `text/uri-list`, which Thunar does not
     paste. GTK serves the clipboard from the main thread, which owns it while the
     app runs.
-  - On macOS arboard's file list (file URLs) is enough for Finder.
+  - On macOS AppKit writes a file URL for Finder.
   - Reading uses arboard's file list (`text/uri-list`), which file managers offer
     too.
   - File managers are always offered a **copy**, also for a file cut in the tree:
@@ -45,14 +45,19 @@ tree of files (#198).
   file counts as cut while the clipboard still holds it (copying anything else ends
   it). The backend decides whether a paste moves, when it pastes, not from what
   the frontend sends. On macOS the clipboard gives a path back changed: symlinks
-  resolved (arboard) and accented letters decomposed (`Ü` as `U` and a combining
+  resolved and accented letters decomposed (`Ü` as `U` and a combining
   mark). So the app reads the path back after writing it and maps that spelling
   to the file it put there (which keeps its name and stays cut). Pasting a cut file moves it (rename, or copy and delete across file
   systems). Its buffer follows like a rename (0034), and its connection changes
   with its directory. Pasting it into its own connection does nothing. After the
-  move the clipboard is cleared if it still names the old place (with arboard,
-  which clears also when a clipboard manager has taken the clipboard over; GTK
-  clears only while it owns it).
+  move the clipboard is cleared if Querymoon still owns it and it names the
+  old place.
+  - 2026-12-23 (#222) A move requires the original GTK offer to be live and
+    its URI list to have been served, or the macOS pasteboard change count
+    to match the count returned by `clearContents` when claiming the
+    pasteboard. We use the same `objc2` crates as arboard to publish the URL
+    because arboard does not return this count. A later copy of the same path counts as a copy. Moves use
+    an exclusive rename so another writer cannot lose its file.
 - **One paste, distinct names:** a name taken by an earlier file of the same
   paste counts as taken, and each taken file gets its own suggestion.
 - **Copy name** (Ctrl/Cmd+C or the context menu on a database, schema, table,

@@ -10,6 +10,22 @@ use super::sqlite::{SqliteSession, quote_ident};
 pub const CONSTRAINT_IN_TABLE: &str =
     "SQLite keeps constraints in the table's definition; see the table's DDL";
 
+// SQLite omits the statement terminator in sqlite_schema. A final line
+// comment can include even a trailing semicolon. Preserve the whole line
+// and terminate separately when it could be a comment (also safe for literals).
+fn schema_statement(sql: &str) -> String {
+    let sql = sql.trim_end();
+    if sql
+        .lines()
+        .next_back()
+        .is_some_and(|line| line.contains("--"))
+    {
+        format!("{sql}\n;")
+    } else {
+        terminated(sql)
+    }
+}
+
 impl SqliteSession {
     /// The DDL of `object`, as statements: a table or view with its indexes and
     /// triggers, an index, a trigger.
@@ -65,7 +81,7 @@ impl SqliteSession {
             ))),
             Some(Some(first)) => Ok(std::iter::once(first)
                 .chain(rows.flatten())
-                .map(|s| terminated(&s))
+                .map(|s| schema_statement(&s))
                 .collect()),
         }
     }
@@ -137,6 +153,25 @@ mod tests {
             session.ddl(&trigger).await.unwrap(),
             ["CREATE TRIGGER t_b before delete on t begin select 1; end;"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_view_ending_in_a_comment_replays_with_its_trigger() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = session(dir.path()).await;
+        let db = rusqlite::Connection::open(dir.path().join("ddl.sqlite")).unwrap();
+        db.execute_batch(
+            "create view commented as select id from t -- keep this\n;
+            create trigger remove_row instead of delete on commented
+            begin delete from t where id = old.id; end;",
+        )
+        .unwrap();
+        let ddl = session.ddl(&relation("commented")).await.unwrap();
+        assert_eq!(ddl.len(), 2);
+        assert!(ddl[0].ends_with("-- keep this\n;"), "{ddl:?}");
+        db.execute_batch("drop view commented;").unwrap();
+        db.execute_batch(&crate::driver::ddl_text(&ddl)).unwrap();
+        assert_eq!(session.ddl(&relation("commented")).await.unwrap(), ddl);
     }
 
     #[tokio::test]

@@ -70,9 +70,52 @@ fn nothing_if_unavailable(text: Result<String, arboard::Error>) -> Result<String
 /// clipboard.
 #[derive(Default)]
 pub struct FileClipboard {
-    /// Reads the clipboard (and writes it on macOS); kept open.
+    /// Reads the clipboard and clears it after a move. Kept open.
     clipboard: Mutex<Option<arboard::Clipboard>>,
-    put: Mutex<Option<Put>>,
+    put: Mutex<Option<(Put, Ownership)>>,
+}
+
+// GTK retains the offer until ownership is lost. Wayland may cache the
+// URI list after serving it once. Require evidence that it was served at
+// least once too, since an unfocused window can fail to claim the clipboard.
+#[cfg(target_os = "linux")]
+struct Ownership(std::sync::Weak<std::sync::atomic::AtomicBool>);
+
+#[cfg(target_os = "linux")]
+impl Ownership {
+    fn current(&self) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|served| served.load(std::sync::atomic::Ordering::Acquire))
+    }
+}
+
+// AppKit increments the change count when the pasteboard owner changes.
+#[cfg(target_os = "macos")]
+struct Ownership(isize);
+
+#[cfg(target_os = "macos")]
+impl Ownership {
+    fn publish(board: &objc2_app_kit::NSPasteboard, path: &Path) -> Result<Self, String> {
+        use objc2::runtime::ProtocolObject;
+        use objc2_foundation::{NSArray, NSString, NSURL};
+
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        let path = path.to_str().ok_or("invalid UTF-8 in clipboard path")?;
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let files = NSArray::from_retained_slice(&[ProtocolObject::from_retained(url)]);
+        // Capture the claim itself. Reading changeCount after writing could
+        // capture a different app's copy of this same URL.
+        let owner = Self(board.clearContents());
+        if !board.writeObjects(&files) {
+            return Err("cannot put the file on the clipboard".to_owned());
+        }
+        Ok(owner)
+    }
+
+    fn current(&self) -> bool {
+        self.0 == objc2_app_kit::NSPasteboard::generalPasteboard().changeCount()
+    }
 }
 
 /// The file the tree put on the clipboard last.
@@ -110,7 +153,7 @@ impl FileClipboard {
         f(clipboard.as_mut().expect("opened above"))
     }
 
-    fn last_put(&self) -> std::sync::MutexGuard<'_, Option<Put>> {
+    fn last_put(&self) -> std::sync::MutexGuard<'_, Option<(Put, Ownership)>> {
         self.put
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -129,23 +172,28 @@ impl FileClipboard {
         // last, also when two shortcuts come in quick succession.
         let mut last = self.last_put();
         #[cfg(target_os = "linux")]
-        let held = {
-            gtk_clipboard::put(app, FileOffer::new(&[path]))?;
-            path.to_owned()
+        let (held, owner) = {
+            let served = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let owner = Ownership(std::sync::Arc::downgrade(&served));
+            gtk_clipboard::put(app, FileOffer::new(&[path]), served)?;
+            (path.to_owned(), owner)
         };
-        #[cfg(not(target_os = "linux"))]
-        let held = {
+        #[cfg(target_os = "macos")]
+        let (held, owner) = {
             let _ = app;
-            self.with(|c| c.set().file_list(&[path]))
-                .map_err(|e| e.to_string())?;
+            let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+            let owner = Ownership::publish(&board, path)?;
             let read = self.with(|c| c.get().file_list()).unwrap_or_default();
-            held_as(read, path)
+            (held_as(read, path), owner)
         };
-        *last = Some(Put {
-            path: path.to_owned(),
-            held,
-            cut,
-        });
+        *last = Some((
+            Put {
+                path: path.to_owned(),
+                held,
+                cut,
+            },
+            owner,
+        ));
         Ok(())
     }
 
@@ -158,8 +206,9 @@ impl FileClipboard {
     ///
     /// The clipboard cannot be read.
     pub fn files(&self) -> Result<ClipboardFiles, String> {
+        let mut last = self.last_put();
         let held = no_files_if_unavailable(self.with(|c| c.get().file_list()))?;
-        Ok(own_files(held, self.last_put().as_ref()))
+        Ok(current_files(held, &mut last))
     }
 
     /// After the cut file `from` was moved: it is no longer cut, and the
@@ -168,17 +217,13 @@ impl FileClipboard {
     /// Blocking, like [`files`](Self::files).
     pub fn moved(&self, from: &Path) {
         let mut put = self.last_put();
-        let Some(cut) = put.as_ref().filter(|p| p.cut && p.path == from).cloned() else {
+        let Some((cut, owner)) = put.take_if(|(p, _)| p.cut && p.path == from) else {
             return;
         };
-        *put = None;
-        drop(put);
-        let held = no_files_if_unavailable(self.with(|c| c.get().file_list()));
-        if !held.is_ok_and(|held| held.contains(&cut.held)) {
+        let held = self.with(|c| c.get().file_list());
+        if !owner.current() || !held.is_ok_and(|held| held == [cut.held]) {
             return;
         }
-        // arboard, not GTK: GTK clears only while it owns the clipboard, and a
-        // clipboard manager may have taken it over (with the old path).
         if let Err(err) = self.with(arboard::Clipboard::clear) {
             tracing::warn!("cannot clear the clipboard after a move: {err}");
         }
@@ -254,7 +299,11 @@ mod gtk_clipboard {
         rx.recv().map_err(|e| e.to_string())?
     }
 
-    pub fn put(app: &tauri::AppHandle, offer: FileOffer) -> Result<(), String> {
+    pub fn put(
+        app: &tauri::AppHandle,
+        offer: FileOffer,
+        served: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<(), String> {
         on_main(app, move || {
             let clipboard = Clipboard::get(&gdk::SELECTION_CLIPBOARD);
             let flags = TargetFlags::empty();
@@ -268,7 +317,10 @@ mod gtk_clipboard {
             ];
             let set = clipboard.set_with_data(&targets, move |_, data, info| match info {
                 0 => data.set(&data.target(), 8, offer.gnome.as_bytes()),
-                1 => data.set(&data.target(), 8, offer.uri_list.as_bytes()),
+                1 => {
+                    served.store(true, std::sync::atomic::Ordering::Release);
+                    data.set(&data.target(), 8, offer.uri_list.as_bytes());
+                }
                 _ => {
                     data.set_text(&offer.text);
                 }
@@ -293,6 +345,15 @@ fn held_as(read: Vec<PathBuf>, path: &Path) -> PathBuf {
     read.into_iter()
         .find(|p| own.is_some() && id(p) == own)
         .unwrap_or_else(|| path.canonicalize().unwrap_or_else(|_| path.to_owned()))
+}
+
+fn current_files(held: Vec<PathBuf>, last: &mut Option<(Put, Ownership)>) -> ClipboardFiles {
+    if let Some((put, owner)) = last
+        && (!owner.current() || held.as_slice() != std::slice::from_ref(&put.held))
+    {
+        *last = None;
+    }
+    own_files(held, last.as_ref().map(|(put, _)| put))
 }
 
 /// The clipboard's files with the tree's own named as the tree named it, and
@@ -357,6 +418,56 @@ mod tests {
                 .unwrap_err()
                 .contains("held by another party")
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn publishing_the_same_url_again_changes_the_pasteboard_owner() {
+        let board = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let first = Ownership::publish(&board, file.path()).unwrap();
+        assert_eq!(first.0, board.changeCount());
+        let next = Ownership::publish(&board, file.path()).unwrap();
+        assert_ne!(first.0, board.changeCount());
+        assert_eq!(next.0, board.changeCount());
+        board.clearContents();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn copying_the_same_path_after_a_cut_is_a_copy() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let served = Arc::new(AtomicBool::new(false));
+        let path = PathBuf::from("/w/a.sql");
+        let files = vec![path.clone()];
+        let cut = || {
+            Some((
+                Put {
+                    path: path.clone(),
+                    held: path.clone(),
+                    cut: true,
+                },
+                Ownership(Arc::downgrade(&served)),
+            ))
+        };
+        // The clipboard already held this path and GTK never served our offer.
+        assert_eq!(current_files(files.clone(), &mut cut()).cut, None);
+        served.store(true, Ordering::Release);
+        let mut last = cut();
+        assert_eq!(
+            current_files(files.clone(), &mut last).cut,
+            Some(path.clone())
+        );
+        let mut observed = cut();
+        current_files(vec![], &mut observed);
+        assert!(observed.is_none());
+        // Ownership was lost even if we never observed the intervening text.
+        drop(served);
+        assert_eq!(current_files(files, &mut last).cut, None);
+        assert!(last.is_none());
     }
 
     #[test]

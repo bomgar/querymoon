@@ -249,6 +249,7 @@ in its context menus:
 | Delete, Cmd+Backspace | SQL file | deletes it (after asking) |
 | Ctrl/Cmd+C | database object | copies its name, quoted if needed |
 
+Replacing the clipboard contents ends a cut, even if you copy the same file again.
 A pasted file whose name is taken in the connection gets a new name you choose
 (`<name>-copy.sql` is suggested); nothing is replaced. A moved file open in Neovim
 follows, keeps unsaved changes and runs against its new connection.
