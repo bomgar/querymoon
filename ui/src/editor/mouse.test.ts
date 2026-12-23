@@ -25,6 +25,33 @@ describe("mouse helpers", () => {
 });
 
 describe("WheelAccumulator", () => {
+  it.each([
+    { deltaY: 124, wheelDeltaY: -120 },
+    { deltaY: 186, wheelDeltaY: -180 },
+    { deltaY: 248, wheelDeltaY: -240 },
+  ])(
+    "sends one step per WebKitGTK event at $wheelDeltaY wheel units",
+    ({ deltaY, wheelDeltaY }) => {
+      const wheel = new WheelAccumulator();
+      const down = { deltaX: 0, deltaY, deltaMode: 0, wheelDeltaY };
+      for (const height of [14, 24]) {
+        expect(wheel.add(down, { ...m, height })).toEqual(["down"]);
+        expect(wheel.add(down, { ...m, height })).toEqual(["down"]);
+        expect(
+          wheel.add({ ...down, deltaY: -deltaY, wheelDeltaY: -wheelDeltaY }, { ...m, height }),
+        ).toEqual(["up"]);
+      }
+    },
+  );
+
+  it("accumulates smooth WebKit deltas without losing a subsequent opposite notch", () => {
+    const wheel = new WheelAccumulator();
+    const smooth = { deltaX: 0, deltaY: 12.4, deltaMode: 0, wheelDeltaY: -12 };
+    expect(wheel.add(smooth, m)).toEqual([]);
+    expect(wheel.add(smooth, m)).toEqual(["down"]);
+    expect(wheel.add({ ...smooth, deltaY: -124, wheelDeltaY: 120 }, m)).toEqual(["up"]);
+  });
+
   it("accumulates pixel deltas into whole cells", () => {
     const wheel = new WheelAccumulator();
     expect(wheel.add({ deltaX: 0, deltaY: 15, deltaMode: 0 }, m)).toEqual([]);

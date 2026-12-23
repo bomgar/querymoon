@@ -485,7 +485,7 @@ export function EditorCanvas({
       return;
     }
     const modifier = modifierString(event);
-    for (const action of wheelRef.current.add(event, metrics)) {
+    for (const action of wheelRef.current.add(event.nativeEvent, metrics)) {
       mouse({ button: "wheel", action, modifier, ...cell });
     }
   };
