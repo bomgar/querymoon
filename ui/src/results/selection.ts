@@ -1,11 +1,13 @@
 import type { Cell, ResultColumn } from "../backend";
 import type { Cursor } from "./grid";
 
+type CellSelection = { type: "cell"; row: number; column: number };
+
 /** What is selected in the grid: one cell, a rectangle, rows, or columns (indices in `columns`). */
 export type Selection =
   | { type: "none" }
-  | { type: "cell"; row: number; column: number }
-  | { type: "range"; first: number; last: number; columns: number[] }
+  | CellSelection
+  | { type: "range"; anchor: CellSelection; first: number; last: number; columns: number[] }
   | { type: "rows"; rows: number[]; anchor: number }
   | { type: "columns"; columns: number[]; anchor: number };
 
@@ -18,13 +20,27 @@ function range(from: number, to: number): number[] {
   return Array.from({ length: b - a + 1 }, (_, i) => a + i);
 }
 
+/** Resolve the original corner against the current display order for Shift-click. */
+export function rangeAnchor(selection: Selection, order: number[]): Cursor | null {
+  const cell = selection.type === "range" ? selection.anchor : selection;
+  if (cell.type !== "cell") return null;
+  const col = order.indexOf(cell.column);
+  return col < 0 ? null : { row: cell.row, col };
+}
+
 /** Drag endpoints use display positions. Keep the selected column identities across reordering. */
 export function selectRange(anchor: Cursor, end: Cursor, order: number[]): Selection {
+  const start: CellSelection = {
+    type: "cell",
+    row: anchor.row,
+    column: order[anchor.col] as number,
+  };
   if (anchor.row === end.row && anchor.col === end.col) {
-    return { type: "cell", row: end.row, column: order[end.col] as number };
+    return start;
   }
   return {
     type: "range",
+    anchor: start,
     first: Math.min(anchor.row, end.row),
     last: Math.max(anchor.row, end.row),
     columns: order.slice(Math.min(anchor.col, end.col), Math.max(anchor.col, end.col) + 1),

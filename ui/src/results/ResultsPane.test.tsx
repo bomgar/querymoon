@@ -571,6 +571,39 @@ describe("ResultsPane", () => {
     expect(headers()).toEqual(["", "name", "n"]);
   });
 
+  it("extends from the first corner on repeated Shift-clicks and after dragging", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["select n, name from t"]),
+      rows(0, [
+        ["1", "a"],
+        ["2", "b"],
+        ["3", "c"],
+      ]),
+    );
+    const one = screen.getByText("1", { selector: "td" });
+    const b = screen.getByText("b");
+    const c = screen.getByText("c");
+    fireEvent.click(b, { shiftKey: true });
+    expect(screen.getByText("1 cell selected")).toBeInTheDocument();
+    fireEvent.click(one, { shiftKey: true });
+    expect(screen.getByText("2 rows × 2 columns selected")).toBeInTheDocument();
+    fireEvent.click(c, { shiftKey: true });
+    expect(one).not.toHaveClass("cell--selected");
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(fake.copied[0]).toMatchObject({ columns: [TEXT_COLUMN], rows: [["b"], ["c"]] });
+    await userEvent.pointer([
+      { target: c, keys: "[MouseLeft>]" },
+      { target: one },
+      { keys: "[/MouseLeft]" },
+    ]);
+    fireEvent.click(b, { shiftKey: true });
+    expect(c).toHaveClass("cell--selected");
+    expect(one).not.toHaveClass("cell--selected");
+    fireEvent.click(c, { shiftKey: true });
+    expect(screen.getByText("1 cell selected")).toBeInTheDocument();
+  });
+
   it("keeps a single-column drag across virtual rows and stops on release outside", async () => {
     const { fake } = await setup();
     fake.push(startRun(["select n, name from t"]), rows(0, numberRows(1, 200)));

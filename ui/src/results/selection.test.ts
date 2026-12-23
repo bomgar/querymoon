@@ -6,6 +6,7 @@ import {
   isColumnSelected,
   isRowSelected,
   NO_SELECTION,
+  rangeAnchor,
   type Selection,
   selectColumn,
   selectRange,
@@ -55,6 +56,7 @@ describe("selection", () => {
     const order = [2, 0, 1];
     const anchor = { row: 1, col: 1 };
     const selection = selectRange(anchor, { row: 1, col: 0 }, order);
+    expect(rangeAnchor(selection, [1, 2, 0])).toEqual({ row: 1, col: 2 });
     expect(describeSelection(selection)).toBe("1 row × 2 columns selected");
     expect(
       copyPayload(

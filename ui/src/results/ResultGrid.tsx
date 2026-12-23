@@ -21,6 +21,7 @@ import {
   isColumnSelected,
   isRowSelected,
   NO_SELECTION,
+  rangeAnchor,
   type Selection,
   selectColumn,
   selectRange,
@@ -154,6 +155,8 @@ export function ResultGrid({
   // The row-number column grows with the row count unless the user resized it.
   const numberWidth = resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length);
   const shown = order.filter((i) => i < columns.length);
+  const startCorner = (cell: Cursor, shift: boolean) =>
+    shift ? (rangeAnchor(selection, shown) ?? cell) : cell;
   const extendRange = (end: Cursor) => {
     if (!anchor.current) return;
     setCursorCol(end.col);
@@ -479,12 +482,9 @@ export function ResultGrid({
                   const target = e.target as HTMLElement;
                   const col = target.closest("td")?.dataset.col;
                   if (col !== undefined) {
-                    setCursorCol(Number(col));
-                    onSelection?.({
-                      type: "cell",
-                      row: rowIndex,
-                      column: shown[Number(col)] ?? 0,
-                    });
+                    const end = { row: rowIndex, col: Number(col) };
+                    setCursorCol(end.col);
+                    onSelection?.(selectRange(startCorner(end, e.shiftKey), end, shown));
                   } else if (target.closest("th")) {
                     // The row number selects whole rows (shift extends, ctrl toggles).
                     onSelection?.(
@@ -567,7 +567,11 @@ export function ResultGrid({
                       }
                       data-col={position}
                       onMouseDown={(e) => {
-                        if (e.button === 0) anchor.current = { row: rowIndex, col: position };
+                        if (e.button === 0)
+                          anchor.current = startCorner(
+                            { row: rowIndex, col: position },
+                            e.shiftKey,
+                          );
                       }}
                       onMouseEnter={(e) => {
                         if (e.buttons & 1) extendRange({ row: rowIndex, col: position });
