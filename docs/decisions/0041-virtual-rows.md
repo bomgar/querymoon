@@ -28,3 +28,6 @@ use fixed 22 px rows. Long tree errors are truncated with the full message on
 hover. Loading and error rows take space without becoming navigation targets.
 The tree still loads a whole group at once. Result paging and horizontal
 scrolling are unchanged.
+
+2026-12-23: The result grid pins row numbers and their header with CSS sticky
+positioning. The existing column-width state drives both the header and rows.
