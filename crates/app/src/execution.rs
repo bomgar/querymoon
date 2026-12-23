@@ -313,11 +313,15 @@ struct RunningGuard {
 impl RunningGuard {
     /// The session is connected: cancels can reach what runs on it now.
     fn arm(&self, session: &Session) {
+        self.set_canceller(Some(session.canceller()));
+    }
+
+    fn set_canceller(&self, canceller: Option<Canceller>) {
         if let Some(entry) = lock(&self.running)
             .get_mut(&self.connection)
             .filter(|r| Arc::ptr_eq(&r.cancelled, &self.cancelled))
         {
-            entry.canceller = Some(session.canceller());
+            entry.canceller = canceller;
         }
     }
 }
@@ -1006,7 +1010,7 @@ impl Execution {
 
     // A plan replaces the buffer's grid without running on its session, so
     // the driver won't automatically close the displaced cursor.
-    async fn displace_grid(&self, request: &RunRequest) {
+    async fn displace_grid(&self, request: &RunRequest, guard: &RunningGuard) {
         let connection = &request.connection;
         lock(&self.held).retain(|_, run| run.path != request.path);
         let displaced = {
@@ -1022,7 +1026,10 @@ impl Execution {
         };
         if let Some(result) = displaced {
             if let Some(session) = self.sessions.existing_session(connection).await {
+                // Closing waits for any in-flight fetch on the grid's session.
+                guard.arm(&session);
                 session.close_result().await;
+                guard.set_canceller(None);
                 self.refresh_transaction(connection, &session).await;
             }
             self.emit(QueryEvent::ResultClosed {
@@ -1130,7 +1137,10 @@ impl Execution {
             if request.statements.len() != 1 {
                 return reject("Select exactly one statement".into());
             }
-            self.displace_grid(&request).await;
+            self.displace_grid(&request, &guard).await;
+            if cancelled.load(Ordering::SeqCst) {
+                return RunOutcome::Cancelled;
+            }
             return self.run_plan(&request, mode, &guard, &progress).await;
         }
         let session = match self.sessions.session(&request.connection).await {
@@ -1736,6 +1746,36 @@ mod tests {
                 result_id
             );
         }
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_plan_interrupts_the_displaced_fetch() {
+        let f = fixture(1);
+        let db = id("plan-gate");
+        // SQLite reads one row ahead. Only the next page needs the slow third row.
+        let sql = "select 1 union all select 2 union all select (with recursive \
+                   s(v) as (select 1 union all select v + 1 from s where v < 100000000) \
+                   select count(*) from s)";
+        f.execution
+            .run(request("plan-gate", &[sql]), sink().0)
+            .await;
+        let result_id = open_result_id(&lock(&f.events));
+        let mut plan = request("plan-gate", &["select 1"]);
+        plan.explain = Some(explain::Mode::Estimate);
+        let (page, outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                biased;
+                f.execution.fetch(&db, result_id),
+                f.execution.run(plan, sink().0),
+                f.execution.cancel_connection(&db),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(page.is_err());
+        assert_eq!(outcome, RunOutcome::Cancelled);
+        assert_eq!(f.connect.waiting.load(Ordering::SeqCst), 0);
+        assert!(!lock(&f.execution.running).contains_key(&db));
     }
 
     #[tokio::test]

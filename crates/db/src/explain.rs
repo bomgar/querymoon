@@ -275,6 +275,13 @@ fn sqlite(rows: &[Vec<Cell>], nodes: &mut Vec<PlanNode>) -> Option<()> {
     Some(())
 }
 
+fn mysql_operation(value: &Value) -> bool {
+    value.is_object()
+        || value
+            .as_array()
+            .is_some_and(|items| items.iter().any(Value::is_object))
+}
+
 // Both JSON dialects wrap operations in objects keyed by operation name.
 // Keep nested metadata (costs, buffer statistics, key parts) on its owner.
 fn mysql(value: &Value, parent: Option<usize>, nodes: &mut Vec<PlanNode>) {
@@ -286,7 +293,7 @@ fn mysql(value: &Value, parent: Option<usize>, nodes: &mut Vec<PlanNode>) {
     }
     let Some(map) = value.as_object() else { return };
     for (name, body) in map {
-        if !(body.is_object() || body.is_array())
+        if !mysql_operation(body)
             || matches!(
                 name.as_str(),
                 "cost_info"
@@ -309,8 +316,7 @@ fn mysql(value: &Value, parent: Option<usize>, nodes: &mut Vec<PlanNode>) {
         }
         let mut details = body.as_object().cloned().unwrap_or_default();
         details.retain(|key, v| {
-            !v.is_object() && !v.as_array().is_some_and(|a| a.iter().any(Value::is_object))
-                || matches!(key.as_str(), "cost_info" | "r_engine_stats")
+            !mysql_operation(v) || matches!(key.as_str(), "cost_info" | "r_engine_stats")
         });
         let cost = &body["cost_info"];
         let index = nodes.len();
@@ -510,6 +516,17 @@ mod tests {
         assert!(mysql_analyze("MySQL unknown").is_err());
         assert!(mysql_analyze("MySQL 8.0.18-commercial").is_ok());
     }
+    #[test]
+    fn mysql_partition_names_stay_in_table_details() {
+        let raw = r#"{"query_block":{"nested_loop":[
+            {"table":{"table_name":"a","partitions":["p0","p1"]}}
+        ]}}"#;
+        let plan = decode(&[vec![Some(raw.into())]], Format::Json);
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.nodes[2].operation, "table on a");
+        assert!(plan.nodes[2].details.contains(r#"["p0","p1"]"#));
+    }
+
     #[test]
     fn mysql_join_costs_are_incremental() {
         let raw = r#"{"query_block":{"cost_info":{"query_cost":"101.00"},"nested_loop":[
