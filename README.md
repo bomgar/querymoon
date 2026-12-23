@@ -211,8 +211,9 @@ until the app restarts or the connection is saved; `connection.toml` keeps its
 there): it finds connections by name and, in connected connections, SQL files,
 schemas, tables and views, also in schemas you have not expanded yet. Matching is
 fuzzy and ignores case (`ordit` finds `order_items`). While you type, the tree
-jumps to the first match from the selected row on, expanding its parents; Enter
-or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one.
+jumps to the first match from the selected row on, expanding its parents.
+In the search box, Ctrl+N, Enter or F3 moves to the next match. Ctrl+P,
+Shift+Enter or Shift+F3 moves to the previous one. Both directions wrap.
 Escape clears the search and returns to the tree, ArrowDown returns without
 clearing. Connections that are not connected are not searched beyond their names
 (searching never connects). The status next to the box counts them.

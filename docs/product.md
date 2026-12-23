@@ -80,7 +80,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   for), F2 renames, Delete deletes, copy a database object's name.
 - Search above the tree (`/`, Ctrl+F): fuzzy, finds connections and, in connected
   connections, SQL files, schemas, tables and views (also not yet loaded ones from
-  the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).
+  the schema catalog). Ctrl+N and Ctrl+P cycle through matches. Enter and F3
+  also advance, with Shift to go back.
   Never connects.
 - The connection tree, result grid and EXPLAIN tree share Vim navigation and
   show shortcuts with `?` or a header button. The tree and editable grid open

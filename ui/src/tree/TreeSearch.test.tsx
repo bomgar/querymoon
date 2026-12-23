@@ -125,6 +125,33 @@ describe("tree search", () => {
     fireEvent.keyDown(box(), { key: "x" });
   });
 
+  it("wraps in both directions with Ctrl+N and Ctrl+P without leaving search", async () => {
+    setup([summary("db1"), summary("db2"), summary("db3")]);
+    const input = await screen.findByRole("searchbox");
+    input.focus();
+    type("db");
+    await settle();
+    expect(selected()).toBe("db1");
+    const press = (key: string) => fireEvent.keyDown(input, { key, ctrlKey: true });
+    expect(press("p")).toBe(false);
+    expect(selected()).toBe("db3");
+    expect(press("n")).toBe(false);
+    expect(selected()).toBe("db1");
+    press("n");
+    expect(selected()).toBe("db2");
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("db");
+    for (const modifiers of [
+      {},
+      { metaKey: true },
+      { ctrlKey: true, altKey: true },
+      { ctrlKey: true, shiftKey: true },
+    ]) {
+      expect(fireEvent.keyDown(input, { key: "p", ...modifiers })).toBe(true);
+    }
+    expect(selected()).toBe("db2");
+  });
+
   it("says when nothing matches", async () => {
     setup();
     await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));

@@ -86,8 +86,8 @@ export function useShortcutHelp(
                   title="Search"
                   bindings={[
                     ["Focus search", "/ · Ctrl+F"],
-                    ["Next match", "Enter · F3"],
-                    ["Previous match", "Shift+Enter · Shift+F3"],
+                    ["Next match", "Ctrl+N · Enter · F3"],
+                    ["Previous match", "Ctrl+P · Shift+Enter · Shift+F3"],
                     ["Return to tree", "↓"],
                     ["Clear and return", "Escape"],
                   ]}

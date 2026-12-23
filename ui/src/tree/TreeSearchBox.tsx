@@ -21,11 +21,7 @@ export function searchStatus(search: TreeSearchState): string {
   return parts.join(" · ");
 }
 
-/**
- * The search box above the tree. Enter / F3 go to the next match, with Shift
- * to the previous; Escape clears it and ArrowDown goes back to the tree
- * (`onLeave`).
- */
+/** Cycle matches in place. Escape clears search and ArrowDown leaves it intact. */
 export function TreeSearchBox({
   search,
   inputRef,
@@ -37,6 +33,15 @@ export function TreeSearchBox({
 }) {
   const status = searchStatus(search);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      if (key === "n" || key === "p") {
+        event.preventDefault();
+        if (key === "n") search.next();
+        else search.previous();
+        return;
+      }
+    }
     switch (event.key) {
       case "Enter":
       case "F3":
