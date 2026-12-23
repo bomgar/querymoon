@@ -52,9 +52,11 @@ it("navigates captured nodes and compares per-loop rows and exclusive work", asy
   expect(screen.getAllByRole("treeitem")).toHaveLength(1);
   keys("ArrowRight", "G");
   expect(tree).toHaveAttribute("aria-activedescendant", "plan-2");
-  keys("z", "M");
+  keys("z", "Shift", "M");
   expect(screen.getAllByRole("treeitem")).toHaveLength(1);
-  keys("z", "R", "ArrowDown", "g", "g");
+  keys("z", "Shift", "R");
+  expect(screen.getAllByRole("treeitem")).toHaveLength(3);
+  keys("ArrowDown", "g", "g");
   expect(tree).toHaveAttribute("aria-activedescendant", "plan-0");
   fireEvent.click(screen.getByText("Lookup"));
   expect(screen.getByText(/id_idx/)).toBeInTheDocument();
@@ -71,4 +73,24 @@ it("keeps the complete response on decode failure", async () => {
   fireEvent.click(screen.getByText("Copy plan"));
   expect(copyText).toHaveBeenCalledWith(raw);
   expect(await screen.findByText("Copied")).toBeInTheDocument();
+});
+
+it("highlights the expensive scan when the next join step adds only one cost unit", () => {
+  const block = { ...root, operation: "query block", timeMs: null, cost: "101" };
+  render(
+    <PlanView
+      plan={{
+        ...plan,
+        nodes: [
+          block,
+          { ...block, parent: 0, operation: "nested loop", cost: null },
+          { ...block, parent: 1, operation: "Scan", cost: "100" },
+          { ...block, parent: 1, operation: "Lookup", cost: "1.00" },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("100")).toHaveClass("plan-highlight");
+  expect(screen.getByText("1.00")).not.toHaveClass("plan-highlight");
+  expect(screen.getByText("101")).not.toHaveClass("plan-highlight");
 });

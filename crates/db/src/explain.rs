@@ -314,7 +314,35 @@ fn mysql(value: &Value, parent: Option<usize>, nodes: &mut Vec<PlanNode>) {
             loops: metric(&body["r_loops"]),
             time_ms: per_loop(body),
         });
-        mysql(body, Some(index), nodes);
+        if name == "nested_loop"
+            && let Some(steps) = body.as_array()
+        {
+            mysql_join(steps, index, nodes);
+        } else {
+            mysql(body, Some(index), nodes);
+        }
+    }
+}
+
+// A table's prefix_cost includes previous tables of this join. Keep the
+// server value in details, but attribute only the increment to each sibling.
+fn mysql_join(steps: &[Value], parent: usize, nodes: &mut Vec<PlanNode>) {
+    let mut previous = Some(0.0_f64);
+    for step in steps {
+        let start = nodes.len();
+        mysql(step, Some(parent), nodes);
+        let info = &step["table"]["cost_info"];
+        let prefix = metric(&info["prefix_cost"]).and_then(|s| s.parse::<f64>().ok());
+        if let Some(total) = prefix
+            && let Some(table) = nodes.get_mut(start)
+        {
+            // MySQL reports costs to two decimals. A missing preceding
+            // prefix leaves the incremental cost unknown.
+            table.cost = previous
+                .filter(|&base| total >= base)
+                .map(|base| format!("{:.2}", total - base));
+        }
+        previous = prefix;
     }
 }
 
@@ -404,6 +432,18 @@ mod tests {
         assert!(mysql_analyze("MySQL unknown").is_err());
         assert!(mysql_analyze("MySQL 8.0.18-commercial").is_ok());
     }
+    #[test]
+    fn mysql_join_costs_are_incremental() {
+        let raw = r#"{"query_block":{"cost_info":{"query_cost":"101.00"},"nested_loop":[
+            {"table":{"table_name":"a","cost_info":{"prefix_cost":"100.00"}}},
+            {"table":{"table_name":"b","cost_info":{"prefix_cost":"101.00"}}}
+        ]}}"#;
+        let plan = decode(&[vec![Some(raw.into())]], Format::Json);
+        assert_eq!(plan.nodes[2].cost.as_deref(), Some("100.00"));
+        assert_eq!(plan.nodes[3].cost.as_deref(), Some("1.00"));
+        assert!(plan.nodes[3].details.contains("101.00"));
+    }
+
     #[test]
     fn variations() {
         let parse = |s: &str, f| decode(&[vec![Some(s.into())]], f);

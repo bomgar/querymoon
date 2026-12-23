@@ -89,7 +89,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
     tree.current?.querySelector(`#plan-${i}`)?.scrollIntoView?.({ block: "nearest" });
   }
   function navigate(event: KeyboardEvent) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.key === "Shift") return;
     const key = event.key;
     const chord = prefix.current + key;
     prefix.current = "";
