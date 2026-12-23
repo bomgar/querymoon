@@ -63,10 +63,18 @@ fn options(sandbox: &Path, init_lua: &str) -> LaunchOptions {
 
 /// Starts Neovim with the given init.lua and attaches the plugin.
 async fn start(sandbox: &Path, init_lua: &str) -> (Session, PathBuf) {
+    start_with_keys(sandbox, init_lua, KEYMAPS).await
+}
+
+async fn start_with_keys(
+    sandbox: &Path,
+    init_lua: &str,
+    keys: &[(&str, &str)],
+) -> (Session, PathBuf) {
     let opts = options(sandbox, init_lua);
     let session = Session::start(&opts, IgnoreNotifications).await.unwrap();
     session.info().await.unwrap();
-    let keymaps: Vec<(String, String)> = KEYMAPS
+    let keymaps: Vec<(String, String)> = keys
         .iter()
         .map(|(a, k)| ((*a).to_owned(), (*k).to_owned()))
         .collect();
@@ -195,6 +203,45 @@ async fn welcome_page_replaces_the_blank_start_buffer() {
     assert!(after[2].as_str().unwrap().ends_with("q.sql"));
     assert_eq!(after[3].as_u64(), Some(1));
     session.kill().await;
+}
+
+#[tokio::test]
+async fn welcome_lists_configured_plan_keys_and_both_commands() {
+    for keys in [
+        &[("explain", "<C-F5>"), ("explain_analyze", "<C-S-F5>")][..],
+        &[("explain", "<F8>")],
+    ] {
+        let sandbox = tempfile::tempdir().unwrap();
+        let (mut session, _) = start_with_keys(sandbox.path(), "", keys).await;
+        wait_for(&session, "the welcome page", IS_WELCOME).await;
+        let lines = lua(
+            &session,
+            r"return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')",
+        )
+        .await;
+        let text = lines.as_str().unwrap();
+        assert!(
+            text.contains(":QuerymoonExplain  :QuerymoonExplainAnalyze"),
+            "{text}"
+        );
+        let estimate = text
+            .lines()
+            .find(|line| line.contains("estimated plan"))
+            .unwrap();
+        assert!(estimate.trim_start().starts_with(keys[0].1), "{text}");
+        if keys.len() == 2 {
+            assert!(
+                text.contains("<C-S-F5>  execute a read-only query"),
+                "{text}"
+            );
+        } else {
+            assert!(
+                !text.contains("actual plan") && !text.contains("<C-F5>"),
+                "{text}"
+            );
+        }
+        session.kill().await;
+    }
 }
 
 #[tokio::test]

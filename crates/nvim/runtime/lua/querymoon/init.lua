@@ -594,6 +594,8 @@ local welcome_actions = {
   { "statement", "run the statement under the cursor" },
   { "selection", "run the selection (visual mode)" },
   { "file", "run the whole file" },
+  { "explain", "show the estimated plan (statement or selection)" },
+  { "explain_analyze", "execute a read-only query and show the actual plan" },
   { "cancel", "cancel the running SQL" },
   { "commit", "commit the transaction" },
   { "rollback", "roll back the transaction" },
@@ -633,6 +635,7 @@ function M._welcome_lines()
     add(("  %-" .. width .. "s  %s"):format(row[1], row[2]), "Special", 2, 2 + #row[1])
   end
   add("  :QuerymoonRun  :QuerymoonRunFile  :QuerymoonCancel", "Special", 2)
+  add("  :QuerymoonExplain  :QuerymoonExplainAnalyze", "Special", 2)
   add("  :QuerymoonCommit  :QuerymoonRollback  :QuerymoonAutoCommit", "Special", 2)
   add("")
   if state.working_dir then
