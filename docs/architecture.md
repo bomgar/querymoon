@@ -286,7 +286,9 @@ back a closed connection or the database switched away from.
 
 `querymoon.explain` and `querymoon.explainAnalyze` use the LSP run planner
 for one statement. The app claims the connection and arms cancellation on a
-fresh session. The DB crate's `explain` module validates the request, selects
+fresh session. The app closes a shared-session cursor only when its buffer's
+grid is replaced. Other buffers can fetch pages while a plan runs.
+The DB crate's `explain` module validates the request, selects
 the engine prefix, removes its length from error positions and reads full pages.
 It parses PostgreSQL JSON, MySQL JSON or TREE, MariaDB JSON and SQLite
 node/parent rows. A plan variant of `StatementResult` delivers the raw response

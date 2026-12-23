@@ -290,6 +290,8 @@ impl Sessions for Connections {
 }
 
 struct Running {
+    /// A plan on a separate session leaves other buffers free to page.
+    separate: bool,
     cancelled: Arc<AtomicBool>,
     /// `None` while the session is still being connected (a cancel then only
     /// sets `cancelled`, which the run checks once connected).
@@ -359,6 +361,7 @@ impl Drop for RunningGuard {
 
 /// A result that can still fetch rows.
 struct OpenResult {
+    path: Option<PathBuf>,
     id: u64,
     /// Last time it was created or fetched from.
     touched: Instant,
@@ -446,6 +449,7 @@ impl Execution {
         running.insert(
             connection.clone(),
             Running {
+                separate: false,
                 cancelled: Arc::clone(cancelled),
                 canceller: None,
             },
@@ -623,8 +627,11 @@ impl Execution {
             return Err(NOT_READ_ONLY.to_owned());
         }
         statement.sort = sort;
+        let path = lock(&self.held)
+            .get(&run_id)
+            .and_then(|run| run.path.clone());
         let result = self
-            .run_one(&statement.connection, &statement.current_sql())
+            .run_one(&statement.connection, &statement.current_sql(), path)
             .await?;
         if let Some(held) = lock(&self.held)
             .get_mut(&run_id)
@@ -637,10 +644,11 @@ impl Execution {
 
     /// Registers an open result and closes it once it was not used for the idle
     /// timeout (the database then frees its locks and snapshot).
-    fn open_result(&self, connection: &ConnectionId, id: u64) {
+    fn open_result(&self, connection: &ConnectionId, id: u64, path: Option<PathBuf>) {
         lock(&self.open_results).insert(
             connection.clone(),
             OpenResult {
+                path,
                 id,
                 touched: Instant::now(),
             },
@@ -768,7 +776,12 @@ impl Execution {
     /// # Errors
     ///
     /// The connection is busy or unreachable, or the statement failed.
-    async fn run_one(&self, connection: &ConnectionId, sql: &str) -> Result<SingleResult, String> {
+    async fn run_one(
+        &self,
+        connection: &ConnectionId,
+        sql: &str,
+        path: Option<PathBuf>,
+    ) -> Result<SingleResult, String> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let Some(guard) = self.claim(connection, &cancelled) else {
             return Err(format!(
@@ -789,14 +802,13 @@ impl Execution {
         let started = Instant::now();
         let result = session.execute(sql, self.page_size).await;
         let elapsed_ms = millis(started);
-        drop(guard);
         self.refresh_transaction(connection, &session).await;
         match result {
             Ok(outcome) => {
                 let more = matches!(&outcome, Outcome::Rows { page, .. } if page.more);
                 let result_id = more.then(|| {
                     let id = self.id();
-                    self.open_result(connection, id);
+                    self.open_result(connection, id, path);
                     id
                 });
                 Ok(SingleResult {
@@ -865,7 +877,10 @@ impl Execution {
         if !self.touch(connection, result_id) {
             return Err(closed());
         }
-        if lock(&self.running).contains_key(connection) {
+        if lock(&self.running)
+            .get(connection)
+            .is_some_and(|run| !run.separate)
+        {
             return Err("a query is running on this connection; try again when it is done".into());
         }
         let session = self.sessions.session(connection).await?;
@@ -936,7 +951,7 @@ impl Execution {
                     let more = matches!(&outcome, Outcome::Rows { page, .. } if page.more);
                     let result_id = more.then(|| {
                         let id = self.id();
-                        self.open_result(&request.connection, id);
+                        self.open_result(&request.connection, id, request.path.clone());
                         id
                     });
                     if let Outcome::Rows { columns, .. } = &outcome {
@@ -976,6 +991,35 @@ impl Execution {
             }
         }
         RunOutcome::Completed
+    }
+
+    // A plan replaces the buffer's grid without running on its session, so
+    // the driver won't automatically close the displaced cursor.
+    async fn displace_grid(&self, request: &RunRequest) {
+        let connection = &request.connection;
+        lock(&self.held).retain(|_, run| run.path != request.path);
+        let displaced = {
+            let mut open = lock(&self.open_results);
+            if open
+                .get(connection)
+                .is_some_and(|result| result.path == request.path)
+            {
+                open.remove(connection)
+            } else {
+                None
+            }
+        };
+        if let Some(result) = displaced {
+            if let Some(session) = self.sessions.existing_session(connection).await {
+                session.close_result().await;
+                self.refresh_transaction(connection, &session).await;
+            }
+            self.emit(QueryEvent::ResultClosed {
+                connection_id: connection.to_string(),
+                result_id: result.id,
+                message: "Closed when a plan replaced this result".into(),
+            });
+        }
     }
 
     async fn run_plan(
@@ -1072,6 +1116,10 @@ impl Execution {
         if let Some(mode) = request.explain {
             if request.statements.len() != 1 {
                 return reject("Select exactly one statement".into());
+            }
+            self.displace_grid(&request).await;
+            if let Some(run) = lock(&self.running).get_mut(&request.connection) {
+                run.separate = true;
             }
             return self.run_plan(&request, mode, &guard, &progress).await;
         }
@@ -1305,6 +1353,13 @@ mod tests {
     }
 
     impl Sessions for SqliteSessions {
+        fn existing_session<'a>(
+            &'a self,
+            _: &'a ConnectionId,
+        ) -> BoxFuture<'a, Option<Arc<Session>>> {
+            Box::pin(async { self.session.get().cloned() })
+        }
+
         fn background_session<'a>(
             &'a self,
             id: &'a ConnectionId,
@@ -1347,6 +1402,10 @@ mod tests {
             Box::pin(async move {
                 if id.as_str().starts_with("down") {
                     return Err("connection refused".into());
+                }
+                if id.as_str() == "plan-gate" {
+                    self.connect.waiting.fetch_add(1, Ordering::SeqCst);
+                    self.connect.gate.acquire().await.unwrap().forget();
                 }
                 Session::connect(&ConnectTarget::Sqlite {
                     path: self.path.clone(),
@@ -1631,6 +1690,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plans_close_only_the_displaced_grid_even_without_idle_timeout() {
+        for sorted in [false, true] {
+            let f = fixture_with(5, None);
+            let db = id("db");
+            let run = request("db", &["select v from n"]);
+            f.execution.run(run, sink().0).await;
+            let run_id = *lock(&f.execution.held).keys().next().unwrap();
+            let result_id = if sorted {
+                f.execution
+                    .sort(run_id, 0, None)
+                    .await
+                    .unwrap()
+                    .result_id
+                    .unwrap()
+            } else {
+                open_result_id(&lock(&f.events))
+            };
+            let mut plan = request("db", &["select 1"]);
+            plan.explain = Some(explain::Mode::Estimate);
+            let mut other = plan.clone();
+            other.path = Some("/w/other.sql".into());
+            assert_eq!(
+                f.execution.run(other, sink().0).await,
+                RunOutcome::Completed
+            );
+            assert!(f.execution.fetch(&db, result_id).await.unwrap().more);
+            assert_eq!(f.execution.run(plan, sink().0).await, RunOutcome::Completed);
+            assert!(f.execution.statement(run_id, 0).is_err());
+            assert!(f.execution.fetch(&db, result_id).await.is_err());
+            let session = f.execution.sessions.session(&db).await.unwrap();
+            assert!(session.fetch(5).await.is_err());
+            assert_eq!(
+                closed_results(&lock(&f.events)).last().unwrap().0,
+                result_id
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn another_buffer_can_page_while_a_plan_connects() {
+        let f = fixture(5);
+        let db = id("plan-gate");
+        f.execution
+            .run(request("plan-gate", &["select v from n"]), sink().0)
+            .await;
+        let result_id = open_result_id(&lock(&f.events));
+        let mut plan = request("plan-gate", &["select 1"]);
+        plan.path = Some("/w/other.sql".into());
+        plan.explain = Some(explain::Mode::Estimate);
+        let execution = Arc::clone(&f.execution);
+        let task = tokio::spawn(async move { execution.run(plan, sink().0).await });
+        connecting(&f, 1).await;
+        assert!(f.execution.fetch(&db, result_id).await.unwrap().more);
+        f.connect.gate.add_permits(1);
+        assert_eq!(task.await.unwrap(), RunOutcome::Completed);
+    }
+
+    #[tokio::test]
     async fn a_new_run_closes_the_open_result() {
         let f = fixture(10);
         let (progress, _) = sink();
@@ -1715,7 +1832,7 @@ mod tests {
         // A sort (a single statement) closes it too.
         let sorted = f
             .execution
-            .run_one(&db, "select v from n")
+            .run_one(&db, "select v from n", None)
             .await
             .unwrap()
             .result_id
@@ -1992,7 +2109,7 @@ mod tests {
         // The same for a single statement (re-sorting).
         let single = {
             let execution = Arc::clone(&f.execution);
-            tokio::spawn(async move { execution.run_one(&id("slow"), "delete from n").await })
+            tokio::spawn(async move { execution.run_one(&id("slow"), "delete from n", None).await })
         };
         connecting(&f, 2).await;
         f.execution.cancel_connection(&id("slow")).await;
@@ -2185,7 +2302,7 @@ mod tests {
         let f = fixture(10);
         let db = id("db");
         let sql = sorted_sql("select v, v % 3 as m from n", 0, true);
-        let result = f.execution.run_one(&db, &sql).await.unwrap();
+        let result = f.execution.run_one(&db, &sql, None).await.unwrap();
         let Outcome::Rows { columns, page } = &result.outcome else {
             panic!("{result:?}");
         };
@@ -2201,7 +2318,7 @@ mod tests {
             0,
             true,
         );
-        let result = f.execution.run_one(&db, &with).await.unwrap();
+        let result = f.execution.run_one(&db, &with, None).await.unwrap();
         let Outcome::Rows { page, .. } = &result.outcome else {
             panic!("{result:?}");
         };
@@ -2209,15 +2326,20 @@ mod tests {
         // Errors come back as messages; nothing is left running.
         let err = f
             .execution
-            .run_one(&db, "update n set v = v returning *x")
+            .run_one(&db, "update n set v = v returning *x", None)
             .await
             .unwrap_err();
         assert!(
             err.contains("syntax error") || err.contains("near"),
             "{err}"
         );
-        assert!(f.execution.run_one(&db, "select 1").await.is_ok());
-        assert!(f.execution.run_one(&id("down"), "select 1").await.is_err());
+        assert!(f.execution.run_one(&db, "select 1", None).await.is_ok());
+        assert!(
+            f.execution
+                .run_one(&id("down"), "select 1", None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -2227,7 +2349,7 @@ mod tests {
                        select count(*) from s";
         let running = {
             let execution = Arc::clone(&f.execution);
-            tokio::spawn(async move { execution.run_one(&id("db"), endless).await })
+            tokio::spawn(async move { execution.run_one(&id("db"), endless, None).await })
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while !lock(&f.execution.running).contains_key(&id("db")) {
@@ -2236,7 +2358,7 @@ mod tests {
         }
         let busy = f
             .execution
-            .run_one(&id("db"), "select 1")
+            .run_one(&id("db"), "select 1", None)
             .await
             .unwrap_err();
         assert!(busy.contains("already running"), "{busy}");
@@ -2345,7 +2467,7 @@ mod tests {
     async fn count(f: &Fixture) -> String {
         let result = f
             .execution
-            .run_one(&id("db"), "select count(*) from n")
+            .run_one(&id("db"), "select count(*) from n", None)
             .await
             .unwrap();
         match result.outcome {
@@ -2473,6 +2595,7 @@ mod tests {
         f.execution.running.lock().unwrap().insert(
             db.clone(),
             Running {
+                separate: false,
                 cancelled: Arc::default(),
                 canceller: Some(canceller),
             },
@@ -3159,6 +3282,7 @@ mod tests {
         lock(&f.execution.running).insert(
             id("db"),
             Running {
+                separate: false,
                 cancelled: Arc::default(),
                 canceller: Some(canceller),
             },
@@ -3265,6 +3389,7 @@ mod tests {
         lock(&f.execution.running).insert(
             db.clone(),
             Running {
+                separate: false,
                 cancelled: Arc::clone(&later),
                 canceller: None,
             },

@@ -477,6 +477,8 @@ are also LSP code actions and have `<Plug>(querymoon-explain)` and
 - MariaDB uses JSON for both modes.
 - SQLite shows the operations from EXPLAIN QUERY PLAN. Analyze is unavailable.
 
+A plan replaces the result in that buffer and closes its partially read cursor.
+You can keep paging through results in other buffers on the same connection.
 Plans use a fresh session with configured defaults, so temporary tables, local
 settings and uncommitted changes are invisible. Analyze uses a read-only
 transaction. Functions may still have external effects. The commands reject
