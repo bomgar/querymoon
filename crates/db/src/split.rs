@@ -627,6 +627,56 @@ pub fn statement_at(sql: &str, statements: &[Statement], offset: usize) -> Optio
         })
 }
 
+/// Plans use the text protocol, so fail closed on ambiguous quoting, executable
+/// comments and embedded delimiters (including ones the splitter might hide).
+pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> bool {
+    if sql.contains([';', '\\', '\0', '\r'])
+        || (dialect == Dialect::Mysql
+            && (sql.contains("/*!") || sql.to_ascii_uppercase().contains("/*M!")))
+    {
+        return false;
+    }
+    let tokens = significant(sql, dialect);
+    let Some(Sig::Word(head)) = tokens.first() else {
+        return false;
+    };
+    if !analyze {
+        return matches!(
+            head.as_str(),
+            "SELECT"
+                | "WITH"
+                | "VALUES"
+                | "TABLE"
+                | "UPDATE"
+                | "INSERT"
+                | "DELETE"
+                | "MERGE"
+                | "REPLACE"
+        );
+    }
+    matches!(head.as_str(), "SELECT" | "WITH")
+        && !tokens.iter().any(|token| match token {
+            Sig::Word(w) => matches!(
+                w.as_str(),
+                "INSERT"
+                    | "DELETE"
+                    | "UPDATE"
+                    | "MERGE"
+                    | "REPLACE"
+                    | "UPSERT"
+                    | "INTO"
+                    | "FOR"
+                    | "LOCK"
+                    | "NEXTVAL"
+                    | "SETVAL"
+                    | "OUTFILE"
+                    | "DUMPFILE"
+            ),
+            Sig::Punct(b'@') | Sig::Semicolon => true,
+            _ => false,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

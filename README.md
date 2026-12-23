@@ -76,6 +76,8 @@ nvim = "/opt/homebrew/bin/nvim"
 # Keys for running SQL, set in every SQL buffer (Neovim key notation).
 # An empty string turns a mapping off. Shown are the defaults.
 [keymaps]
+explain = "<C-F5>"
+explain_analyze = "<C-S-F5>" # executes a read-only query
 run_statement = "<C-CR>"    # normal mode: the statement under the cursor
 run_selection = "<C-CR>"    # visual mode: the selection
 run_file = "<C-S-CR>"       # normal mode: the whole file
@@ -458,6 +460,39 @@ database that no longer exists, or a lost connection) is not saved.
 MySQL statements are split at `;` outside strings, backtick names, comments and
 the `BEGIN … END` bodies of procedures, functions, triggers and events. `DELIMITER`
 is a command of the `mysql` client, not SQL: leave it out.
+
+### Execution plans
+
+Use **Ctrl+F5** (`:QuerymoonExplain`) for an estimated plan of the statement
+under the cursor or one selected statement. This can include writes where the
+engine supports planning them. Running a handwritten EXPLAIN still shows rows.
+
+**Ctrl+Shift+F5** (`:QuerymoonExplainAnalyze`) **executes the query** to measure
+actual work. Use trusted read-only SELECTs, optionally with WITH. Both commands
+are also LSP code actions and have `<Plug>(querymoon-explain)` and
+`<Plug>(querymoon-explain-analyze)` mappings. Cancel as for a normal run.
+
+- PostgreSQL returns JSON, including buffer counters with Analyze.
+- MySQL returns JSON estimates and TREE measurements from 8.0.18.
+- MariaDB uses JSON for both modes.
+- SQLite shows the operations from EXPLAIN QUERY PLAN. Analyze is unavailable.
+
+Plans use a fresh session with configured defaults, so temporary tables, local
+settings and uncommitted changes are invisible. Server engines use a read-only
+transaction. Functions may still have external effects. The commands reject
+ambiguous input, including embedded semicolons, backslashes and executable
+comments. Analyze also rejects writes inside CTEs, INTO and locking clauses.
+
+Click the **Execution Plan** tree or Tab to it. Use `j/k` or ↑/↓ to move,
+`h/l` or ←/→ to fold, unfold or visit a parent or child, Enter to toggle,
+`gg/G` for first/last and `zM/zR` to fold/unfold all. Use `y` to copy the
+selected operation's details, `r` for raw output and **Copy plan** for the
+complete response. None of these actions repeats the query.
+
+Rows and times are per loop. Highlights mark large row estimate errors and
+the largest estimated local contribution to time or cost, accounting for
+child work where measured. Cost is in optimizer units. Missing metrics show
+as a dash, and columns without any measurements are hidden.
 
 ### Running SQL
 

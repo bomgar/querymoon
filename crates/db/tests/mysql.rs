@@ -1507,3 +1507,36 @@ async fn shows_ddl() {
         server.drop_database(session, &db).await;
     }
 }
+
+#[tokio::test]
+async fn explain_join_and_lookup() {
+    use querymoon_db::explain::{Mode, capture};
+    for server in servers() {
+        let (setup, db) = server.with_database("qm_plan").await;
+        setup
+            .execute("create table t(id int primary key, v int)", 1)
+            .await
+            .unwrap();
+        setup
+            .execute("insert into t values(1,2),(2,1),(3,2)", 1)
+            .await
+            .unwrap();
+        for mode in [Mode::Estimate, Mode::Analyze] {
+            for sql in [
+                format!("select * from {db}.t a join {db}.t b on a.v=b.id"),
+                format!("select * from {db}.t where id=2"),
+            ] {
+                let p = capture(server.connect().await, &sql, mode).await.unwrap();
+                assert!(!p.raw.is_empty() && p.warning.is_none(), "{p:?}");
+                if sql.contains("join") {
+                    assert!(p.nodes.iter().any(|n| n.parent.is_some()), "{p:?}");
+                    assert!(p.nodes.iter().any(|n| n.estimated.is_some()), "{p:?}");
+                    if mode == Mode::Analyze {
+                        assert!(p.nodes.iter().any(|n| n.actual.is_some()), "{p:?}");
+                    }
+                }
+            }
+        }
+        server.drop_database(setup, &db).await;
+    }
+}

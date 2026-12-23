@@ -578,6 +578,7 @@ pub(super) mod tests {
             .execution
             .run(
                 RunRequest {
+                    explain: None,
                     uri: "file:///w/e.sql".into(),
                     path: Some("/w/e.sql".into()),
                     connection: db(),

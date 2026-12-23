@@ -17,6 +17,7 @@ use querymoon_db::driver::catalog::Catalog;
 use querymoon_db::driver::{
     Canceller, ExecError, LOST_TRANSACTION, Outcome, Page, ResultColumn, Session,
 };
+use querymoon_db::explain;
 use querymoon_db::split::Dialect;
 use querymoon_lsp::execute::{
     BoxFuture, CheckUnavailable, Executor, Problem, ProgressSink, RunOutcome, RunRequest,
@@ -118,6 +119,9 @@ pub enum RunStatus {
     tag = "type"
 )]
 pub enum StatementResult {
+    Plan {
+        plan: explain::ExecutionPlan,
+    },
     /// It ran. `result_id` is set when more rows can be fetched.
     Ok {
         outcome: Outcome,
@@ -962,6 +966,80 @@ impl Execution {
         RunOutcome::Completed
     }
 
+    async fn run_plan(
+        &self,
+        request: &RunRequest,
+        mode: explain::Mode,
+        guard: &RunningGuard,
+        progress: &ProgressSink,
+    ) -> RunOutcome {
+        let run_id = self.id();
+        self.emit(QueryEvent::RunStarted {
+            run_id,
+            path: request.path.clone(),
+            connection_id: request.connection.to_string(),
+            statements: request.statements.clone(),
+            read_only: vec![false],
+        });
+        let _ = progress.send(0);
+        self.emit(QueryEvent::StatementStarted { run_id, index: 0 });
+        let started = Instant::now();
+        let result = async {
+            let sql = &request.statements[0];
+            explain::validate(
+                sql,
+                self.sessions
+                    .dialect(&request.connection)
+                    .map_err(ExecError::new)?,
+                mode,
+            )?;
+            let session = self
+                .sessions
+                .separate(&request.connection)
+                .await
+                .map_err(ExecError::new)?;
+            session.prepare_execution().await?;
+            guard.arm(&session);
+            if guard.cancelled.load(Ordering::SeqCst) {
+                session.close().await;
+                return Err(ExecError::new("Cancelled"));
+            }
+            explain::capture(session, sql, mode).await
+        }
+        .await;
+        let (result, outcome, status) = match result {
+            _ if guard.cancelled.load(Ordering::SeqCst) => (
+                StatementResult::Cancelled,
+                RunOutcome::Cancelled,
+                RunStatus::Cancelled,
+            ),
+            Ok(plan) => (
+                StatementResult::Plan { plan },
+                RunOutcome::Completed,
+                RunStatus::Completed,
+            ),
+            Err(ExecError { message, position }) => (
+                StatementResult::Error {
+                    message: message.clone(),
+                },
+                RunOutcome::Failed {
+                    index: 0,
+                    message,
+                    position,
+                },
+                RunStatus::Failed,
+            ),
+        };
+        self.emit(QueryEvent::StatementFinished {
+            run_id,
+            index: 0,
+            elapsed_ms: millis(started),
+            result,
+        });
+        self.emit(QueryEvent::RunFinished { run_id, status });
+        outcome
+    }
+
     async fn run_request(&self, request: RunRequest, progress: ProgressSink) -> RunOutcome {
         let connection_id = request.connection.to_string();
         let reject = |message: String| {
@@ -979,6 +1057,12 @@ impl Execution {
                 "A query is already running on {connection_id}; cancel it first"
             ));
         };
+        if let Some(mode) = request.explain {
+            if request.statements.len() != 1 {
+                return reject("Select exactly one statement".into());
+            }
+            return self.run_plan(&request, mode, &guard, &progress).await;
+        }
         let session = match self.sessions.session(&request.connection).await {
             Ok(session) => session,
             Err(err) => return reject(format!("Cannot connect to {connection_id}: {err}")),
@@ -1100,6 +1184,19 @@ impl Execution {
 impl Executor for Execution {
     fn dialect(&self, connection: &ConnectionId) -> Result<Dialect, String> {
         self.sessions.dialect(connection)
+    }
+
+    fn supports_analyze<'a>(&'a self, connection: &'a ConnectionId) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match self.sessions.dialect(connection) {
+                Ok(Dialect::Postgres) => true,
+                Ok(Dialect::Mysql) => match self.sessions.background_session(connection).await {
+                    Ok(Some(session)) => explain::supports_analyze(&session).await,
+                    _ => false,
+                },
+                _ => false,
+            }
+        })
     }
 
     fn run(&self, request: RunRequest, progress: ProgressSink) -> BoxFuture<'_, RunOutcome> {
@@ -1304,6 +1401,7 @@ mod tests {
 
     fn request(connection: &str, statements: &[&str]) -> RunRequest {
         RunRequest {
+            explain: None,
             uri: "file:///w/q.sql".into(),
             path: Some("/w/q.sql".into()),
             connection: id(connection),
@@ -1313,6 +1411,49 @@ mod tests {
 
     fn sink() -> (ProgressSink, tokio::sync::mpsc::UnboundedReceiver<usize>) {
         tokio::sync::mpsc::unbounded_channel()
+    }
+
+    #[tokio::test]
+    async fn plans_preserve_the_transaction_and_reject_invalid_requests() {
+        use querymoon_db::driver::TransactionState;
+        let f = fixture(1);
+        let run = async |sql: &[&str], mode| {
+            let mut req = request("db", sql);
+            req.explain = mode;
+            f.execution.run(req, sink().0).await
+        };
+        let estimate = Some(explain::Mode::Estimate);
+        assert_eq!(
+            run(&["begin", "delete from n"], None).await,
+            RunOutcome::Completed
+        );
+        assert_eq!(
+            run(&["select * from n"], estimate).await,
+            RunOutcome::Completed
+        );
+        assert!(matches!(
+            run(&["select * frm n"], estimate).await,
+            RunOutcome::Failed {
+                position: Some(9),
+                ..
+            }
+        ));
+        assert!(matches!(
+            run(&["select 1", "select 2"], estimate).await,
+            RunOutcome::Rejected(_)
+        ));
+        assert!(
+            matches!(run(&["select 1"],Some(explain::Mode::Analyze)).await,RunOutcome::Failed{message,..} if message.contains("SQLite"))
+        );
+        let session = f.execution.sessions.session(&id("db")).await.unwrap();
+        assert_eq!(
+            session.transaction_state().await.unwrap(),
+            TransactionState::Active
+        );
+        assert!(
+            matches!(session.execute("select count(*) from n",1).await.unwrap(),Outcome::Rows{page,..} if page.rows[0][0].as_deref()==Some("0"))
+        );
+        session.rollback().await.unwrap();
     }
 
     #[tokio::test]

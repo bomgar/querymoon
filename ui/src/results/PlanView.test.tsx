@@ -1,0 +1,74 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { copyText, type ExecutionPlan, type PlanNode } from "../backend";
+import { PlanView } from "./PlanView";
+
+vi.mock("../backend", () => ({ copyText: vi.fn(async () => {}) }));
+const root: PlanNode = {
+  parent: null,
+  operation: "Join",
+  timeMs: "10",
+  cost: null,
+  estimated: "1",
+  actual: "1",
+  loops: "1",
+  details: "Join Filter    a.id=b.id",
+};
+const plan: ExecutionPlan = {
+  raw: "original output",
+  warning: null,
+  planningMs: "0",
+  executionMs: "11",
+  nodes: [
+    root,
+    {
+      ...root,
+      parent: 0,
+      operation: "Lookup",
+      details: "Index Name    id_idx",
+      timeMs: "4",
+      loops: "2",
+      actual: "100",
+    },
+    { ...root, parent: 0, operation: "Scan", details: "Filter    ok", timeMs: "0", actual: "0" },
+  ],
+};
+it("navigates captured nodes and compares per-loop rows and exclusive work", async () => {
+  render(<PlanView plan={plan} />);
+  const tree = screen.getByRole("tree");
+  const keys = (...keys: string[]) => {
+    for (const key of keys) fireEvent.keyDown(tree, { key });
+  };
+  expect(screen.queryByText("Cost")).toBeNull();
+  expect(screen.getByText("100")).toHaveClass("plan-highlight");
+  expect(screen.getByText("4")).toHaveClass("plan-highlight");
+  expect(screen.getByText("10")).not.toHaveClass("plan-highlight");
+  keys("l", "y");
+  expect(copyText).toHaveBeenCalledWith("Lookup\nIndex Name    id_idx");
+  expect(await screen.findByText("Copied")).toBeInTheDocument();
+  keys("j");
+  expect(screen.getByText(/Filter +ok/)).toBeInTheDocument();
+  keys("k", "h", "Enter");
+  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+  keys("ArrowRight", "G");
+  expect(tree).toHaveAttribute("aria-activedescendant", "plan-2");
+  keys("z", "M");
+  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+  keys("z", "R", "ArrowDown", "g", "g");
+  expect(tree).toHaveAttribute("aria-activedescendant", "plan-0");
+  fireEvent.click(screen.getByText("Lookup"));
+  expect(screen.getByText(/id_idx/)).toBeInTheDocument();
+  keys("r");
+  expect(screen.getByText(plan.raw)).toBeInTheDocument();
+  keys("r");
+  expect(screen.getAllByRole("treeitem")).toHaveLength(3);
+});
+it("keeps the complete response on decode failure", async () => {
+  const raw = "x".repeat(20000);
+  render(<PlanView plan={{ ...plan, raw, nodes: [], warning: "Cannot decode" }} />);
+  expect(screen.getByText("Cannot decode")).toBeInTheDocument();
+  expect(screen.getByText(raw)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Copy plan"));
+  expect(copyText).toHaveBeenCalledWith(raw);
+  expect(await screen.findByText("Copied")).toBeInTheDocument();
+});

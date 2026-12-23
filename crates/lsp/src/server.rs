@@ -6,9 +6,10 @@ use crate::analysis::tolerant::Tolerant;
 use crate::diagnostics::{DocumentDiagnostics, RunFailure, remap};
 use crate::documents::Documents;
 use crate::execute::{
-    ABORT_EDITS_COMMAND, APPLY_EDITS_COMMAND, CANCEL_COMMAND, COMMIT_COMMAND, CheckUnavailable,
-    DocumentArgs, EditsArgs, Executor, PlannedStatement, ROLLBACK_COMMAND, RUN_COMMAND, RunArgs,
-    RunMode, RunOutcome, RunRequest, TOGGLE_AUTO_COMMIT_COMMAND, TransactionAction, plan,
+    ABORT_EDITS_COMMAND, ANALYZE_COMMAND, APPLY_EDITS_COMMAND, CANCEL_COMMAND, COMMIT_COMMAND,
+    CheckUnavailable, DocumentArgs, EXPLAIN_COMMAND, EditsArgs, Executor, PlannedStatement,
+    ROLLBACK_COMMAND, RUN_COMMAND, RunArgs, RunMode, RunOutcome, RunRequest,
+    TOGGLE_AUTO_COMMIT_COMMAND, TransactionAction, plan,
 };
 use crate::format::{self, Indent, Scope};
 use crate::intelligence;
@@ -469,7 +470,7 @@ impl<'a> RunSigns<'a> {
 
 /// Runs SQL for a document: plans, hands the run to the executor, reports progress
 /// and publishes a diagnostic if a statement fails.
-async fn run(shared: Shared, args: RunArgs) {
+async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explain::Mode>) {
     let client = shared.client.clone();
     let context = shared.context.clone();
     let negotiated = Arc::clone(&shared.negotiated);
@@ -496,10 +497,7 @@ async fn run(shared: Shared, args: RunArgs) {
             return;
         }
     };
-    let encoding = *negotiated
-        .encoding
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let encoding = shared.encoding();
     let planned: Vec<PlannedStatement> = match plan(&document.text, dialect, &args, encoding) {
         Ok(planned) => planned,
         Err(err) => {
@@ -507,6 +505,15 @@ async fn run(shared: Shared, args: RunArgs) {
             return;
         }
     };
+    if explain.is_some() && planned.len() != 1 {
+        client
+            .show_message(
+                MessageType::WARNING,
+                "Select exactly one SQL statement for a plan",
+            )
+            .await;
+        return;
+    }
     // A new run replaces the last run's failure.
     if let Some(entry) = shared.state().get_mut(&args.uri) {
         entry.run_failure = None;
@@ -518,6 +525,7 @@ async fn run(shared: Shared, args: RunArgs) {
     let (sink, mut started) = tokio::sync::mpsc::unbounded_channel();
     let signs = RunSigns::new(&shared, &args.uri, &document.text, &planned);
     let request = RunRequest {
+        explain,
         uri: args.uri.clone(),
         path: document.path.clone(),
         connection: connection.clone(),
@@ -559,7 +567,9 @@ async fn run(shared: Shared, args: RunArgs) {
     if let Some(progress) = progress {
         progress.finish_with_message(summary).await;
     }
-    shared.recheck_connection(&connection);
+    if explain.is_none() {
+        shared.recheck_connection(&connection);
+    }
 }
 
 /// A code action that formats the statements touching `range` (the client's
@@ -577,12 +587,12 @@ fn format_action(title: &str, range: Range) -> CodeActionOrCommand {
 }
 
 /// A code action that runs SQL.
-fn run_action(title: &str, args: &RunArgs) -> CodeActionOrCommand {
+fn run_action(command: &str, title: &str, args: &RunArgs) -> CodeActionOrCommand {
     CodeActionOrCommand::CodeAction(CodeAction {
         title: title.to_owned(),
         command: Some(Command {
             title: title.to_owned(),
-            command: RUN_COMMAND.to_owned(),
+            command: command.to_owned(),
             arguments: Some(vec![serde_json::to_value(args).unwrap_or_default()]),
         }),
         ..CodeAction::default()
@@ -681,6 +691,8 @@ impl LanguageServer for Backend {
                 execute_command_provider: Some(ExecuteCommandOptions {
                     commands: [
                         RUN_COMMAND,
+                        EXPLAIN_COMMAND,
+                        ANALYZE_COMMAND,
                         CANCEL_COMMAND,
                         COMMIT_COMMAND,
                         ROLLBACK_COMMAND,
@@ -863,29 +875,28 @@ impl LanguageServer for Backend {
         let range = params.range;
         let cursor = range.start == range.end;
         let mut actions = Vec::new();
-        if document.connection.is_some() {
-            if cursor {
-                actions.push(run_action(
-                    "Run statement",
-                    &RunArgs {
-                        uri: uri.clone(),
-                        mode: RunMode::Statement,
-                        position: Some(range.start),
-                        range: None,
-                    },
-                ));
-            } else {
-                actions.push(run_action(
-                    "Run selection",
-                    &RunArgs {
-                        uri: uri.clone(),
-                        mode: RunMode::Selection,
-                        position: None,
-                        range: Some(range),
-                    },
-                ));
-            }
+        if let Some(connection) = &document.connection {
+            let args = RunArgs {
+                uri: uri.clone(),
+                mode: if cursor {
+                    RunMode::Statement
+                } else {
+                    RunMode::Selection
+                },
+                position: cursor.then_some(range.start),
+                range: (!cursor).then_some(range),
+            };
             actions.push(run_action(
+                RUN_COMMAND,
+                if cursor {
+                    "Run statement"
+                } else {
+                    "Run selection"
+                },
+                &args,
+            ));
+            actions.push(run_action(
+                RUN_COMMAND,
                 "Run file",
                 &RunArgs {
                     uri,
@@ -894,6 +905,33 @@ impl LanguageServer for Backend {
                     range: None,
                 },
             ));
+            if let Some(dialect) = self.shared.dialect_of(&document)
+                && let Ok(planned) = plan(&document.text, dialect, &args, self.shared.encoding())
+                && let [statement] = planned.as_slice()
+            {
+                use querymoon_db::explain::{Mode, validate};
+                if validate(&statement.sql, dialect, Mode::Estimate).is_ok() {
+                    actions.push(run_action(
+                        EXPLAIN_COMMAND,
+                        "Explain (estimated plan)",
+                        &args,
+                    ));
+                }
+                if validate(&statement.sql, dialect, Mode::Analyze).is_ok()
+                    && self
+                        .shared
+                        .context
+                        .executor
+                        .supports_analyze(connection)
+                        .await
+                {
+                    actions.push(run_action(
+                        ANALYZE_COMMAND,
+                        "Analyze (executes read-only query)",
+                        &args,
+                    ));
+                }
+            }
         }
         let encoding = self.shared.encoding();
         let text = &document.text;
@@ -932,11 +970,16 @@ impl LanguageServer for Backend {
 
     async fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<LSPAny>> {
         match params.command.as_str() {
-            RUN_COMMAND => {
+            RUN_COMMAND | EXPLAIN_COMMAND | ANALYZE_COMMAND => {
+                let explain = match params.command.as_str() {
+                    EXPLAIN_COMMAND => Some(querymoon_db::explain::Mode::Estimate),
+                    ANALYZE_COMMAND => Some(querymoon_db::explain::Mode::Analyze),
+                    _ => None,
+                };
                 let args: RunArgs = single_argument(params)?;
                 // Runs in the background: the request returns at once, progress and
                 // diagnostics follow, and cancelling stays possible meanwhile.
-                tokio::spawn(run(self.shared.clone(), args));
+                tokio::spawn(run(self.shared.clone(), args, explain));
                 Ok(None)
             }
             CANCEL_COMMAND => {

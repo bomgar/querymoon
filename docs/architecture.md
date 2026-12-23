@@ -282,6 +282,16 @@ back a closed connection or the database switched away from.
    extmark signs and drops a statement's sign when its text is edited
    (decision record 0033).
 
+## Execution plans
+
+`querymoon.explain` and `querymoon.explainAnalyze` use the LSP run planner
+for one statement. The app claims the connection and arms cancellation on a
+fresh session. The DB crate's `explain` module validates the request, selects
+the engine prefix, removes its length from error positions and reads full pages.
+It parses PostgreSQL JSON, MySQL JSON or TREE, MariaDB JSON and SQLite
+node/parent rows. A plan variant of `StatementResult` delivers the raw response
+and tree to `PlanView` through the buffer's normal event stream (ADR 0044).
+
 ## Transactions
 
 Per connection session (ADR 0027). The execution keeps auto-commit and the last

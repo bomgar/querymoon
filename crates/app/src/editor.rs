@@ -1981,6 +1981,11 @@ mod tests {
         })
         .await;
 
+        editor.input("ggV<C-F5>").unwrap();
+        wait_for("the selected statement's execution plan", async || {
+            events.lock().unwrap().iter().any(|e|matches!(e,QueryEvent::StatementFinished{result:StatementResult::Plan{plan},..} if plan.raw.contains("SCAN"))).then_some(())
+        }).await;
+
         // Live check while typing, without running: an unknown column is a warning.
         let runs_before = finished_runs(&events.lock().unwrap());
         lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'select nope from t;' })").await;

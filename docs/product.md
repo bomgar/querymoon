@@ -94,6 +94,10 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   open transaction is settled first. The connection header shows the database.
 
 ### Running SQL
+- Explain one statement in a keyboard-navigable Execution Plan tab. Analyze
+  executes a trusted read-only query on PostgreSQL, MySQL 8.0.18+ and MariaDB.
+  SQLite provides estimates only. Both commands use a separate session.
+  Inspect operation details, switch to raw output or copy without rerunning.
 - Run the statement under the cursor, a selection or the whole file (keymaps,
   commands, code actions); several statements give several result tabs.
 - Running where nothing can run (a buffer without a file, a file outside a
