@@ -1,4 +1,5 @@
 import type { Cell, ResultColumn } from "../backend";
+import { keys, panelKey } from "../panelKeys";
 
 /** Fetch more rows when the view gets this close to the loaded end. */
 export const PREFETCH_ROWS = 50;
@@ -112,34 +113,23 @@ export function keyAction(
     cursor: { row: row(r), col: col(c) },
   });
   const half = Math.max(1, Math.floor(pageRows / 2));
-  if (event.ctrlKey) {
-    switch (event.key) {
-      case "d":
-        return move(at.row + half, at.col);
-      case "u":
-        return move(at.row - half, at.col);
-      default:
-        return { type: "none" };
-    }
-  }
-  switch (event.key) {
-    case "j":
+  switch (panelKey(event)) {
+    case keys.down:
+      return move(at.row + half, at.col);
+    case keys.up:
+      return move(at.row - half, at.col);
     case "ArrowDown":
       return move(at.row + 1, at.col);
-    case "k":
     case "ArrowUp":
       return move(at.row - 1, at.col);
-    case "h":
     case "ArrowLeft":
       return move(Math.max(at.row, 0), at.col - 1);
-    case "l":
     case "ArrowRight":
       return move(Math.max(at.row, 0), at.col + 1);
     case "0":
       return move(Math.max(at.row, 0), 0);
     case "$":
       return move(Math.max(at.row, 0), colCount - 1);
-    case "G":
     case "End":
       return move(rowCount - 1, at.col);
     case "Home":
@@ -147,7 +137,6 @@ export function keyAction(
     case "g":
       return pendingG ? move(0, at.col) : { type: "pending" };
     case "Enter":
-    case "o":
       return cursor ? { type: "open", row: cursor.row } : { type: "none" };
     default:
       return { type: "none" };

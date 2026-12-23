@@ -211,12 +211,26 @@ until the app restarts or the connection is saved; `connection.toml` keeps its
 there): it finds connections by name and, in connected connections, SQL files,
 schemas, tables and views, also in schemas you have not expanded yet. Matching is
 fuzzy and ignores case (`ordit` finds `order_items`). While you type, the tree
-jumps to the first match from the selected row on, expanding its parents; Enter
-or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one.
+jumps to the first match from the selected row on, expanding its parents.
+In the search box, Ctrl+N, Enter or F3 moves to the next match. Ctrl+P,
+Shift+Enter or Shift+F3 moves to the previous one. Both directions wrap.
 Escape clears the search and returns to the tree, ArrowDown returns without
 clearing. Connections that are not connected are not searched beyond their names
-(searching never connects); the status next to the box counts them. In the tree
-itself, typing letters jumps to the next row starting with them.
+(searching never connects). The status next to the box counts them.
+
+**Panel shortcuts** work while the connection tree, result grid or EXPLAIN
+tree has focus. Press `?` or click the **?** button in the header to see the
+current view's shortcuts. Escape closes help and restores focus.
+
+In the connection tree, use `j` and `k` to move down and up, `h` to collapse
+or visit the parent, and `l` to expand or visit the first child. The arrow
+keys do the same. Use `gg` and `G` for the first and last visible items,
+Ctrl+D and Ctrl+U for half a page, Enter or `o` to activate, and `y` to copy
+a SQL file or object name. Use the search box for names.
+
+In the tree and editable grids, `m`, Shift+F10 or the Menu key opens the
+right-click menu at the cursor. Use arrows to navigate, Enter to choose an
+action and Escape to return. Opening the menu keeps the grid selection.
 
 The tree **remembers** what was expanded and selected across restarts, per
 working directory (in `.querymoon/tree.json` there, which git ignores). Starting
@@ -488,7 +502,8 @@ On MySQL the Analyze code action is offered until a connection shows that the
 server is older than 8.0.18.
 
 Click the **Execution Plan** tree or Tab to it. Use `j/k` or ↑/↓ to move,
-`h/l` or ←/→ to fold, unfold or visit a parent or child, Enter to toggle,
+`h/l` or ←/→ to fold, unfold or visit a parent or child, Enter or `o` to toggle,
+Ctrl+D and Ctrl+U to move half a page,
 `gg/G` for first/last and `zM/zR` to fold/unfold all. Use `y` to copy the
 selected operation's details, `r` for raw output and **Copy plan** for the
 complete response. None of these actions repeats the query.

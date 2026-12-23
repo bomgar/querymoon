@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ActiveBuffer } from "../backend";
 import { Pane } from "../layout/Pane";
+import { useShortcutHelp } from "../ShortcutHelp";
 import {
   bufferKey,
   changedCells,
@@ -129,6 +130,7 @@ function RowsView({
           onRefused: setNotice,
           failedRow,
         };
+  const help = useShortcutHelp("Result grid", { editable: !!editing?.editable });
   const pending = changedCells(statement.edit) > 0 || previewing;
   const copy = (payload: CopyPayload) => {
     results.copy(payload).then(
@@ -139,6 +141,7 @@ function RowsView({
   return (
     <div className={styles.set}>
       <ResultToolbar
+        help={help.button}
         run={run}
         statement={statement}
         index={index}
@@ -154,12 +157,13 @@ function RowsView({
       <div
         className={styles.rows}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && detail) {
+          if (e.key === "Escape" && !e.defaultPrevented && detail) {
             setDetail(false);
           }
         }}
       >
         <ResultGrid
+          onHelp={help.show}
           columns={columns}
           rows={statement.rows}
           more={statement.more}

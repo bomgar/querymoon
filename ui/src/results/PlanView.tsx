@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { copyText, type ExecutionPlan, type PlanNode } from "../backend";
+import { keys, panelKey } from "../panelKeys";
+import { useShortcutHelp } from "../ShortcutHelp";
 import styles from "./PlanView.module.css";
 import results from "./ResultsPane.module.css";
 
@@ -65,6 +67,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
   const metrics = columns.filter(([key]) => nodes.some((n) => n[key] !== null));
   const hasTree = nodes.length > 0;
   const [raw, setRaw] = useState(!hasTree);
+  const help = useShortcutHelp(raw ? "Raw plan" : "Execution plan", { hasTree });
   const [selected, select] = useState(0);
   const [closed, collapse] = useState(new Set<number>());
   const [notice, setNotice] = useState("");
@@ -93,10 +96,15 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
     tree.current?.querySelector(`#plan-${i}`)?.scrollIntoView?.({ block: "nearest" });
   }
   function navigate(event: KeyboardEvent) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.key === "Shift") return;
-    const key = event.key;
+    if (event.key === "Shift") return;
+    const key = panelKey(event);
     const chord = prefix.current + key;
     prefix.current = "";
+    if (key === keys.help) {
+      help.show();
+      event.preventDefault();
+      return;
+    }
     if (key === "r" && hasTree) {
       setRaw(!raw);
       event.preventDefault();
@@ -105,28 +113,37 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
     if (raw || !active) return;
     const at = visible.indexOf(active);
     const parent = active.node.parent;
-    if (chord === "gg") move(0);
-    else if (chord === "zM") {
+    if (chord === keys.Home || key === "Home") move(0);
+    else if (key === keys.down || key === keys.up) {
+      const height =
+        tree.current?.querySelector('[role="treeitem"]')?.getBoundingClientRect().height || 1;
+      const half = Math.max(1, Math.floor(event.currentTarget.clientHeight / (2 * height)));
+      const target = Math.max(
+        0,
+        Math.min(visible.length - 1, at + (key === keys.down ? half : -half)),
+      );
+      move(visible[target]?.i ?? selected);
+    } else if (chord === "zM") {
       collapse(new Set(rows.filter((r) => r.branch).map((r) => r.i)));
       let root = selected;
       while (nodes[root]?.parent != null) root = nodes[root]?.parent ?? 0;
       move(root);
     } else if (chord === "zR") collapse(new Set());
     else if (key === "g" || key === "z") prefix.current = key;
-    else if (key === "G") move(visible.at(-1)?.i ?? 0);
-    else if (key === "j" || key === "ArrowDown") move(visible[at + 1]?.i ?? selected);
-    else if (key === "k" || key === "ArrowUp") move(visible[at - 1]?.i ?? selected);
-    else if (key === "h" || key === "ArrowLeft") {
+    else if (key === "End") move(visible.at(-1)?.i ?? 0);
+    else if (key === "ArrowDown") move(visible[at + 1]?.i ?? selected);
+    else if (key === "ArrowUp") move(visible[at - 1]?.i ?? selected);
+    else if (key === "ArrowLeft") {
       if (active.branch && !closed.has(selected)) toggle(selected);
       else if (parent !== null) move(parent);
-    } else if (key === "l" || key === "ArrowRight") {
+    } else if (key === "ArrowRight") {
       if (active.branch) {
         if (closed.has(selected)) toggle(selected);
         else move(selected + 1);
       }
     } else if (key === "Enter") {
       if (active.branch) toggle(selected);
-    } else if (key === "y") copy(details(active.node));
+    } else if (key === keys.copy) copy(details(active.node));
     else return;
     event.preventDefault();
   }
@@ -139,6 +156,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
         {plan.planningMs !== null && <span>Planning {plan.planningMs} ms</span>}
         {plan.executionMs !== null && <span>Execution {plan.executionMs} ms</span>}
         <span role="status">{notice}</span>
+        {help.button}
         <button type="button" disabled={!hasTree} aria-pressed={!raw} onClick={() => setRaw(false)}>
           Tree
         </button>
@@ -164,6 +182,9 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
           tabIndex={0}
           aria-activedescendant={raw ? undefined : `plan-${selected}`}
           onKeyDown={navigate}
+          onBlur={() => {
+            prefix.current = "";
+          }}
         >
           {raw ? (
             <pre>{plan.raw}</pre>

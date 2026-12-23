@@ -899,6 +899,37 @@ describe("ResultsPane", () => {
 
     const texts = () => screen.getAllByRole("cell").map((c) => c.textContent);
 
+    it("opens cell actions from the cursor and keeps the selected range and focus", async () => {
+      const { grid } = await editable();
+      fireEvent.click(screen.getByText("1", { selector: "td" }));
+      fireEvent.click(screen.getByText("b"), { shiftKey: true });
+      grid.focus();
+      expect(fireEvent.keyDown(grid, { key: "/" })).toBe(true);
+      expect(grid).toHaveFocus();
+      await userEvent.keyboard("?");
+      const dialog = screen.getByRole("dialog", { name: "Result grid shortcuts" });
+      expect(dialog).toHaveTextContent("Shift+F10");
+      expect(dialog).not.toHaveTextContent("/");
+      await userEvent.keyboard("{Escape}");
+      expect(grid).toHaveFocus();
+      for (const key of ["m", "{Shift>}{F10}{/Shift}", "{ContextMenu}"]) {
+        await userEvent.keyboard(key);
+        expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+          "Edit cell (i)",
+          "Set NULL (x)",
+          "Show row (o)",
+        ]);
+        await userEvent.keyboard("{Escape}");
+        expect(grid).toHaveFocus();
+        expect(screen.getByText("2 rows × 2 columns selected")).toBeInTheDocument();
+        expect(screen.getByText("b")).toHaveAttribute("data-cursor");
+      }
+      await userEvent.keyboard("m{ArrowDown}{Enter}");
+      expect(screen.getByText("NULL")).toHaveAttribute("data-cursor");
+      await userEvent.keyboard("i?m/j");
+      expect(screen.getByRole("textbox")).toHaveValue("?m/j");
+    });
+
     it("copies a reverse drag with pending edits from the keyboard and toolbar", async () => {
       const { fake, grid } = await editable();
       fireEvent.doubleClick(screen.getByText("a"));
@@ -1195,6 +1226,11 @@ describe("ResultsPane", () => {
         screen.getByText("t has no primary key", { selector: `.${styles.toolbarInfo}` }),
       ).toBeInTheDocument();
       // No editing menu on read-only results.
+      fireEvent.keyDown(grid, { key: "m" });
+      expect(screen.queryByRole("menu")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Result grid shortcuts" }));
+      expect(screen.getByRole("dialog")).not.toHaveTextContent("Context menu");
+      await userEvent.keyboard("{Escape}");
       fireEvent.contextMenu(screen.getByText("a"));
       expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     });

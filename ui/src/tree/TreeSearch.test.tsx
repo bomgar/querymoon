@@ -3,7 +3,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogOutline, ConnectionSummary, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
-import { ConnectionTree, TYPE_AHEAD_MS } from "./ConnectionTree";
+import { ConnectionTree } from "./ConnectionTree";
 import styles from "./ConnectionTree.module.css";
 import { searchStatus } from "./TreeSearchBox";
 import { type TreeBackend, useConnectionTree } from "./useConnectionTree";
@@ -125,6 +125,33 @@ describe("tree search", () => {
     fireEvent.keyDown(box(), { key: "x" });
   });
 
+  it("wraps in both directions with Ctrl+N and Ctrl+P without leaving search", async () => {
+    setup([summary("db1"), summary("db2"), summary("db3")]);
+    const input = await screen.findByRole("searchbox");
+    input.focus();
+    type("db");
+    await settle();
+    expect(selected()).toBe("db1");
+    const press = (key: string) => fireEvent.keyDown(input, { key, ctrlKey: true });
+    expect(press("p")).toBe(false);
+    expect(selected()).toBe("db3");
+    expect(press("n")).toBe(false);
+    expect(selected()).toBe("db1");
+    press("n");
+    expect(selected()).toBe("db2");
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("db");
+    for (const modifiers of [
+      {},
+      { metaKey: true },
+      { ctrlKey: true, altKey: true },
+      { ctrlKey: true, shiftKey: true },
+    ]) {
+      expect(fireEvent.keyDown(input, { key: "p", ...modifiers })).toBe(true);
+    }
+    expect(selected()).toBe("db2");
+  });
+
   it("says when nothing matches", async () => {
     setup();
     await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
@@ -174,27 +201,30 @@ describe("tree search", () => {
   });
 });
 
-describe("type-ahead", () => {
-  it("jumps to rows starting with the typed characters", async () => {
-    setup([summary("alpha"), summary("beta"), summary("bravo")]);
-    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(3));
-    const tree = screen.getByRole("tree");
-    let now = 10_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    fireEvent.keyDown(tree, { key: "b" });
-    expect(selected()).toBe("beta");
-    now += 100;
-    fireEvent.keyDown(tree, { key: "r" });
-    expect(selected()).toBe("bravo");
-    now += TYPE_AHEAD_MS + 1;
-    fireEvent.keyDown(tree, { key: "a" });
-    expect(selected()).toBe("alpha");
-    now += TYPE_AHEAD_MS + 1;
-    // A space starts nothing; unknown prefixes keep the selection.
-    fireEvent.keyDown(tree, { key: " " });
-    fireEvent.keyDown(tree, { key: "z" });
-    expect(selected()).toBe("alpha");
-  });
+it("reserves letters for commands and jumps among visible rows", async () => {
+  setup([summary("alpha"), summary("beta"), summary("gamma")]);
+  await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(3));
+  const tree = screen.getByRole("tree");
+  const press = (key: string, ctrlKey = false) => fireEvent.keyDown(tree, { key, ctrlKey });
+  Object.defineProperty(tree, "clientHeight", { value: 88 });
+  tree.focus();
+  press("j");
+  press("b");
+  expect(selected()).toBe("alpha");
+  press("d", true);
+  expect(selected()).toBe("gamma");
+  press("u", true);
+  expect(selected()).toBe("alpha");
+  press("G");
+  press("k");
+  expect(selected()).toBe("beta");
+  press("g");
+  box().focus();
+  tree.focus();
+  press("g");
+  expect(selected()).toBe("beta");
+  press("g");
+  expect(selected()).toBe("alpha");
 });
 
 describe("searchStatus", () => {

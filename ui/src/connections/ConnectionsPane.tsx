@@ -25,6 +25,7 @@ import {
 import { focusEditor } from "../editor/focus";
 import { describeError } from "../errorForwarding";
 import { Pane } from "../layout/Pane";
+import { useShortcutHelp } from "../ShortcutHelp";
 import { useTransactionGuard } from "../session/TransactionGuard";
 import { ConnectionTree } from "../tree/ConnectionTree";
 import { defaultTreeBackend, type TreeBackend, useConnectionTree } from "../tree/useConnectionTree";
@@ -118,6 +119,7 @@ export function ConnectionsPane({
   copyName?: (id: string, name: string) => Promise<void>;
   active?: ActiveBuffer;
 }) {
+  const help = useShortcutHelp("Connections");
   const plainTree = useConnectionTree(treeBackend);
   const search = useTreeSearch(plainTree, treeBackend);
   const guard = useTransactionGuard();
@@ -217,15 +219,18 @@ export function ConnectionsPane({
     <Pane
       title="Connections"
       detail={
-        <button
-          type="button"
-          className="pane-button"
-          aria-label="New connection"
-          title="New connection"
-          onClick={() => setDialog({ kind: "create" })}
-        >
-          +
-        </button>
+        <>
+          {help.button}{" "}
+          <button
+            type="button"
+            className="pane-button"
+            aria-label="New connection"
+            title="New connection"
+            onClick={() => setDialog({ kind: "create" })}
+          >
+            +
+          </button>
+        </>
       }
     >
       {error && (
@@ -242,6 +247,7 @@ export function ConnectionsPane({
         </div>
       )}
       <ConnectionTree
+        onHelp={help.show}
         tree={tree}
         active={active}
         search={search}

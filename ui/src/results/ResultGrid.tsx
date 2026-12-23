@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
+import { keys, panelKey } from "../panelKeys";
 import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu";
 import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
 import {
@@ -30,6 +31,7 @@ import {
 } from "./selection";
 
 export type ResultGridProps = {
+  onHelp?: () => void;
   columns: ResultColumn[];
   rows: Cell[][];
   /** More rows can be loaded; `onLoadMore` is called when the view nears the end. */
@@ -97,6 +99,7 @@ const NUMBER_COLUMN = -1;
  * header; give the grid a new `key` for a new result.
  */
 export function ResultGrid({
+  onHelp,
   columns,
   rows,
   more,
@@ -271,6 +274,37 @@ export function ResultGrid({
     if (e.target !== e.currentTarget) {
       return; // Keys of the inline editor or a menu.
     }
+    const key = panelKey(e);
+    const pending = pendingG.current;
+    pendingG.current = false;
+    if (key === keys.help) {
+      e.preventDefault();
+      onHelp?.();
+      return;
+    }
+    if (
+      key === "ContextMenu" &&
+      editing?.editable &&
+      selected !== null &&
+      rows[selected] &&
+      shown[cursorCol] !== undefined
+    ) {
+      e.preventDefault();
+      reveal({ row: selected, col: cursorCol });
+      const grid = e.currentTarget;
+      const cell = grid.querySelector("[data-cursor]");
+      const rect = cell?.getBoundingClientRect();
+      // A scrolled-away cursor may still be waiting for its virtual row to mount.
+      const bounds = grid.getBoundingClientRect();
+      const header = grid.querySelectorAll("thead th")[cursorCol + 1];
+      setMenu({
+        row: selected,
+        col: cursorCol,
+        x: rect?.left ?? header?.getBoundingClientRect().left ?? bounds.left,
+        y: rect?.bottom ?? bounds.top + (selected + 2) * ROW_HEIGHT - grid.scrollTop,
+      });
+      return;
+    }
     if (editing && selected !== null && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const column = shown[cursorCol] ?? 0;
       switch (e.key) {
@@ -288,7 +322,7 @@ export function ResultGrid({
           return;
       }
     }
-    if (e.key === "y" || ((e.ctrlKey || e.metaKey) && e.key === "c")) {
+    if (key === keys.copy || (!e.altKey && (e.ctrlKey || e.metaKey) && e.key === "c")) {
       const payload = copyPayload(
         selection,
         columns,
@@ -304,6 +338,9 @@ export function ResultGrid({
     // Shift+J/K or Shift+arrows extend a row selection from the cursor.
     if (
       rows.length > 0 &&
+      !e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
       (e.key === "J" ||
         e.key === "K" ||
         (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")))
@@ -321,7 +358,7 @@ export function ResultGrid({
     }
     const cursor = selected === null ? null : { row: selected, col: cursorCol };
     const pageRows = Math.floor(e.currentTarget.clientHeight / ROW_HEIGHT);
-    const action = keyAction(e, cursor, rows.length, shown.length, pageRows, pendingG.current);
+    const action = keyAction(e, cursor, rows.length, shown.length, pageRows, pending);
     pendingG.current = action.type === "pending";
     switch (action.type) {
       case "move":
@@ -408,6 +445,9 @@ export function ResultGrid({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so it can take those keys.
       tabIndex={0}
       onKeyDown={onKeyDown}
+      onBlur={() => {
+        pendingG.current = false;
+      }}
     >
       <table className={styles.table} aria-rowcount={rows.length + 1} style={{ width: totalWidth }}>
         <thead className={styles.header}>

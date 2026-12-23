@@ -208,6 +208,11 @@ append: the plugin's `append_to_file` changes a loaded buffer and reports
 whether it did; otherwise the app appends to the file. The submenu of SQL
 files loads them when it opens (`ContextMenu` submenus).
 
+**Panel shortcuts** stay on the focused view. `ui/src/panelKeys.ts` maps Vim
+keys to navigation keys and shares labels with `ShortcutHelp.tsx`. Each view
+tracks its own pending sequence and clears it on blur. The header button and
+`?` open the same Modal. See [ADR 0046](decisions/0046-panel-shortcuts.md).
+
 **Tree search** (`ui/src/tree/search.ts`, `useTreeSearch.ts`) is frontend-side
 over a list of entries in tree order, built when a search starts and whenever the
 connection list changes: every connection's name, and for connected ones their

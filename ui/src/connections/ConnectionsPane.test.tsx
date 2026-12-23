@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { FOCUS_EDITOR_EVENT } from "../editor/focus";
 import { TransactionGuardProvider } from "../session/TransactionGuard";
@@ -50,6 +51,35 @@ async function fileMenu() {
 }
 
 describe("ConnectionsPane", () => {
+  it("keeps shortcuts in the tree and returns focus to their invoker", async () => {
+    render(
+      <ConnectionsPane
+        treeBackend={fakeTreeBackend([summary("local")]).backend}
+        connectionBackend={fakeConnectionBackend().backend}
+      />,
+    );
+    const tree = await screen.findByRole("tree");
+    tree.focus();
+    await userEvent.keyboard("j?");
+    const dialog = screen.getByRole("dialog", { name: "Connections shortcuts" });
+    expect(dialog).toHaveTextContent("/ · Ctrl+F");
+    expect(dialog).toHaveTextContent("Shift+F10");
+    await userEvent.keyboard("{Escape}");
+    expect(tree).toHaveFocus();
+    expect(screen.getByRole("treeitem", { selected: true })).toHaveTextContent("local");
+    await userEvent.keyboard("m");
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(tree).toHaveFocus();
+    await userEvent.keyboard("/jk?m");
+    expect(screen.getByRole("searchbox")).toHaveValue("jk?m");
+    const button = screen.getByRole("button", { name: "Connections shortcuts" });
+    await userEvent.click(button);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(button).toHaveFocus();
+  });
+
   it("opens the create dialog from the header and closes it after saving", async () => {
     const conn = fakeConnectionBackend();
     render(

@@ -594,6 +594,10 @@ describe("ConnectionTree", () => {
     expect(acts.onCopyFile).toHaveBeenCalledTimes(4);
     expect(acts.onPasteFiles).toHaveBeenCalledTimes(2);
 
+    key({ key: "y" });
+    expect(acts.onCopyFile).toHaveBeenLastCalledWith("local", "report.sql", false);
+    key({ key: "o" });
+    expect(acts.onOpenFile).toHaveBeenCalled();
     // The SQL folder and the connection take pastes; nothing else applies to them.
     fireEvent.click(folder);
     key({ key: "v", ctrlKey: true });
@@ -607,7 +611,7 @@ describe("ConnectionTree", () => {
     expect(acts.onPasteFiles).toHaveBeenCalledTimes(5);
     key({ key: "F2" });
     expect(acts.onRenameFile).toHaveBeenCalledTimes(1);
-    expect(acts.onCopyFile).toHaveBeenCalledTimes(4);
+    expect(acts.onCopyFile).toHaveBeenCalledTimes(5);
   });
 
   it("uses Cmd on macOS", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogOutline } from "../backend";
 import { summary } from "../test/treeBackend";
-import { flatten, type Row } from "./model";
+import { flatten } from "./model";
 import {
   type ConnectedSource,
   findMatches,
@@ -10,8 +10,6 @@ import {
   type SearchEntry,
   searchEntries,
   stepMatch,
-  typeAhead,
-  typeAheadTarget,
 } from "./search";
 
 const shop: CatalogOutline = {
@@ -151,32 +149,5 @@ describe("matchedRows", () => {
     const matches = findMatches([entry("c:orders", "orders"), entry("c:gone", "ord")], "ord");
     expect([...matchedRows(rows, matches)]).toEqual([["c:orders", [0, 1, 2]]]);
     expect(matchedRows(rows, []).size).toBe(0);
-  });
-});
-
-describe("type-ahead", () => {
-  const rows: Row[] = flatten(
-    ["alpha", "beta", "bravo", "charlie"].map((id) => summary(id)),
-    new Set(),
-    new Map(),
-  );
-
-  it("finds the next row starting with the prefix, wrapping", () => {
-    expect(typeAheadTarget(rows, 0, "B", false)).toBe(1);
-    expect(typeAheadTarget(rows, 1, "b", false)).toBe(2);
-    expect(typeAheadTarget(rows, 2, "b", false)).toBe(1);
-    expect(typeAheadTarget(rows, 1, "b", true)).toBe(1);
-    expect(typeAheadTarget(rows, -1, "a", false)).toBe(0);
-    expect(typeAheadTarget(rows, 0, "z", false)).toBeNull();
-    expect(typeAheadTarget([], 0, "a", false)).toBeNull();
-    expect(typeAheadTarget(rows, 0, "", false)).toBeNull();
-  });
-
-  it("narrows with more characters and cycles with a repeated one", () => {
-    expect(typeAhead(rows, 0, "b")).toBe(1);
-    expect(typeAhead(rows, 1, "br")).toBe(2);
-    expect(typeAhead(rows, 1, "be")).toBe(1);
-    expect(typeAhead(rows, 1, "bb")).toBe(2);
-    expect(typeAhead(rows, 1, "bx")).toBeNull();
   });
 });
