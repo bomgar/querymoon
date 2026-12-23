@@ -34,9 +34,9 @@ const MAX_STEPS = 20;
 /** Lines per page for page-based wheel deltas. */
 const LINES_PER_PAGE = 20;
 
-// WebKit reports a discrete notch as 120 wheel units even when the pixel
-// distance varies with the viewport. The native event uses the opposite sign.
-const UNITS_PER_NOTCH = 120;
+// A single WebKitGTK notch can report 120 units or more (180 with 1.5×
+// scaling). Its magnitude cannot tell us how many notches were turned.
+const LARGE_WHEEL_DELTA = 120;
 
 type WheelDelta = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode"> & {
   readonly wheelDeltaY?: number;
@@ -59,11 +59,10 @@ export class WheelAccumulator {
           : [e.deltaX / m.width, e.deltaY / m.height];
     this.x += dx;
     const stepsX = Math.trunc(this.x);
-    const notches = -(e.wheelDeltaY ?? 0) / UNITS_PER_NOTCH;
     let stepsY: number;
-    if (e.deltaMode === 0 && notches && Number.isInteger(notches)) {
+    if (e.deltaMode === 0 && Math.abs(e.wheelDeltaY ?? 0) >= LARGE_WHEEL_DELTA) {
       // A partial trackpad gesture must not swallow a notch in the other direction.
-      stepsY = notches;
+      stepsY = Math.sign(dy);
       this.y = 0;
     } else {
       this.y += dy;
