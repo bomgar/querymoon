@@ -82,6 +82,13 @@ function pgChildren(ref: NodeRef): Promise<TreeNode[]> {
 }
 
 describe("ConnectionTree", () => {
+  it("includes indentation and right padding in the row width", async () => {
+    const fake = fakeTreeBackend([summary("demo")]);
+    render(<Harness backend={fake.backend} actions={actions()} />);
+    const row = await screen.findByRole("treeitem");
+    expect(getComputedStyle(row).boxSizing).toBe("border-box");
+  });
+
   it("shows a loading state, then connections with status marks", async () => {
     const fake = fakeTreeBackend([
       summary("a", { status: { state: "connected" } }),
