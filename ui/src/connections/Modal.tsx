@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useRestoreFocus } from "../focus";
+import styles from "./Modal.module.css";
 
 /** Controlled by the caller, including prompts without a persistent trigger. */
 export function Modal({
@@ -52,13 +53,13 @@ export function Modal({
         {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape also closes the dialog */}
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: Radix handles Escape */}
         <div
-          className="modal-backdrop"
+          className={styles.backdrop}
           data-testid="modal-backdrop"
           onClick={(event) => event.target === event.currentTarget && onClose()}
         >
           <Dialog.Content
             ref={content}
-            className="modal"
+            className={styles.modal}
             aria-modal="true"
             aria-describedby={undefined}
             onFocusCapture={(event) => {
@@ -69,7 +70,7 @@ export function Modal({
             onOpenAutoFocus={onOpenAutoFocus}
             onPointerDownOutside={(event) => event.preventDefault()}
           >
-            <Dialog.Title className="modal-title">{title}</Dialog.Title>
+            <Dialog.Title className={styles.title}>{title}</Dialog.Title>
             {children}
           </Dialog.Content>
         </div>

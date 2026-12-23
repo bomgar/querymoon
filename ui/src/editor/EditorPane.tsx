@@ -5,6 +5,7 @@ import { Pane } from "../layout/Pane";
 import { ConnectionHeader } from "../session/ConnectionHeader";
 import type { SessionBackend } from "../session/useSessionState";
 import { type EditorBackend, EditorCanvas } from "./EditorCanvas";
+import styles from "./EditorPane.module.css";
 
 function readyDetail(
   status: Extract<EditorStatus, { state: "ready" }>,
@@ -46,13 +47,13 @@ function Stopped({
       .finally(() => setPending(false));
   };
   return (
-    <div className={alert ? "editor-error" : "editor-stopped"} role={alert ? "alert" : "status"}>
+    <div className={alert ? styles.error : styles.stopped} role={alert ? "alert" : "status"}>
       <strong>{title}</strong>
       <p>{message}</p>
       <button type="button" onClick={restart} disabled={pending}>
         {action}
       </button>
-      {error && <p className="editor-stopped-error">{error}</p>}
+      {error && <p className={styles.stoppedError}>{error}</p>}
     </div>
   );
 }
@@ -106,12 +107,12 @@ export function EditorPane({
       {/* At a startup prompt the grid is shown so it can be answered; the same
           tree as when ready, so the canvas stays mounted. */}
       {(status.state === "ready" || status.state === "prompt") && (
-        <div className="editor-stack">
+        <div className={styles.stack}>
           <ConnectionHeader
             connectionId={status.state === "ready" ? (active?.connectionId ?? null) : null}
             backend={sessionBackend}
           />
-          <div className="editor-stack-body">
+          <div className={styles.stackBody}>
             <EditorCanvas backend={backend} />
           </div>
         </div>

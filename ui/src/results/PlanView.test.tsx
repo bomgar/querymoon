@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { copyText, type ExecutionPlan, type PlanNode } from "../backend";
 import { PlanView } from "./PlanView";
+import styles from "./PlanView.module.css";
 
 vi.mock("../backend", () => ({ copyText: vi.fn(async () => {}) }));
 const root: PlanNode = {
@@ -41,9 +42,9 @@ it("navigates captured nodes and compares per-loop rows and exclusive work", asy
     for (const key of keys) fireEvent.keyDown(tree, { key });
   };
   expect(screen.queryByText("Cost")).toBeNull();
-  expect(screen.getByText("100")).toHaveClass("plan-highlight");
-  expect(screen.getByText("4")).toHaveClass("plan-highlight");
-  expect(screen.getByText("10")).not.toHaveClass("plan-highlight");
+  expect(screen.getByText("100").classList).toContain(styles.highlight);
+  expect(screen.getByText("4").classList).toContain(styles.highlight);
+  expect(screen.getByText("10").classList).not.toContain(styles.highlight);
   keys("l", "y");
   expect(copyText).toHaveBeenCalledWith("Lookup\nIndex Name    id_idx");
   expect(await screen.findByText("Copied")).toBeInTheDocument();
@@ -102,9 +103,9 @@ it("highlights the expensive scan when the next join step adds only one cost uni
       }}
     />,
   );
-  expect(screen.getByText("100")).toHaveClass("plan-highlight");
-  expect(screen.getByText("1.00")).not.toHaveClass("plan-highlight");
-  expect(screen.getByText("101")).not.toHaveClass("plan-highlight");
+  expect(screen.getByText("100").classList).toContain(styles.highlight);
+  expect(screen.getByText("1.00").classList).not.toContain(styles.highlight);
+  expect(screen.getByText("101").classList).not.toContain(styles.highlight);
 });
 
 it("compares fractional rows per loop and skips unexecuted nodes", () => {
@@ -121,9 +122,9 @@ it("compares fractional rows per loop and skips unexecuted nodes", () => {
       }}
     />,
   );
-  expect(screen.getByText("0.01")).toHaveClass("plan-highlight");
-  expect(screen.getByText("0.02")).not.toHaveClass("plan-highlight");
-  expect(screen.getByText("0.5")).not.toHaveClass("plan-highlight");
+  expect(screen.getByText("0.01").classList).toContain(styles.highlight);
+  expect(screen.getByText("0.02").classList).not.toContain(styles.highlight);
+  expect(screen.getByText("0.5").classList).not.toContain(styles.highlight);
   expect(screen.getAllByTitle("Row estimate off by at least 10×")).toHaveLength(2);
 });
 

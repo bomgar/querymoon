@@ -2,6 +2,7 @@ import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useSta
 import type { ActiveBuffer, DdlObject } from "../backend";
 import { isMac as onMac } from "../platform";
 import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
+import styles from "./ConnectionTree.module.css";
 import { ContextMenu, type MenuGroup, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
 import { ddlTargetOf, displayRows, type Row } from "./model";
@@ -133,7 +134,7 @@ function Highlighted({ text, positions }: { text: string; positions: number[] | 
       {parts.map((part, i) =>
         part.mark ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional
-          <mark key={i} className="tree-match">
+          <mark key={i} className={styles.match}>
             {part.text}
           </mark>
         ) : (
@@ -154,7 +155,8 @@ function StatusMark({ row }: { row: Row }) {
     return (
       <span
         role="img"
-        className="tree-status tree-status--invalid"
+        className={styles.status}
+        data-state="invalid"
         title={configError}
         aria-label="invalid configuration"
       />
@@ -164,7 +166,8 @@ function StatusMark({ row }: { row: Row }) {
   return (
     <span
       role="img"
-      className={`tree-status tree-status--${status.state}`}
+      className={styles.status}
+      data-state={status.state}
       title={title}
       aria-label={title}
     />
@@ -280,17 +283,17 @@ export function ConnectionTree({
 
   if (tree.listError) {
     return (
-      <p className="tree-empty tree-error" role="alert">
+      <p className={`${styles.empty} ${styles.error}`} role="alert">
         Cannot list connections: {tree.listError}
       </p>
     );
   }
   if (!tree.loaded) {
-    return <p className="tree-empty">Loading connections…</p>;
+    return <p className={styles.empty}>Loading connections…</p>;
   }
   if (rows.length === 0) {
     return (
-      <div className="tree-empty">
+      <div className={styles.empty}>
         <p>No connections yet.</p>
         <button type="button" onClick={actions.onNew}>
           New connection
@@ -610,7 +613,7 @@ export function ConnectionTree({
       )}
       <div
         ref={treeRef}
-        className="tree"
+        className={styles.tree}
         role="tree"
         aria-label="Connections"
         tabIndex={0}
@@ -627,11 +630,11 @@ export function ConnectionTree({
               return (
                 <div
                   key={entry.key}
-                  className={`tree-row tree-row--pseudo${failed ? " tree-error" : ""}`}
+                  className={`${styles.row} ${styles.message} ${failed ? styles.error : ""}`}
                   role={failed ? "alert" : undefined}
                   style={style}
                 >
-                  <span className="tree-label" title={entry.error}>
+                  <span className={styles.label} title={entry.error}>
                     {entry.error ?? "Loading…"}
                   </span>
                 </div>
@@ -656,22 +659,18 @@ export function ConnectionTree({
                 aria-level={row.level}
                 aria-expanded={row.ref ? row.expanded : undefined}
                 aria-selected={row.key === tree.selected}
-                className={[
-                  "tree-row",
-                  row.key === tree.selected ? "tree-row--selected" : "",
-                  isMessage ? "tree-row--message" : "",
-                  isActiveFile ? "tree-row--active" : "",
-                  isActiveConnection ? "tree-row--active-connection" : "",
-                  schemaOf(row)?.isDefault ? "tree-row--default-schema" : "",
-                  databaseOf(row)?.active ? "tree-row--active-database" : "",
-                ].join(" ")}
+                className={isMessage ? `${styles.row} ${styles.message}` : styles.row}
+                data-active={isActiveFile || undefined}
+                data-active-connection={isActiveConnection || undefined}
+                data-default-schema={schemaOf(row)?.isDefault || undefined}
+                data-active-database={databaseOf(row)?.active || undefined}
                 style={style}
                 onClick={() => tree.select(row.key)}
                 onDoubleClick={() => activate(row)}
                 onContextMenu={(event) => onContextMenu(event, row)}
               >
                 <span
-                  className="tree-chevron"
+                  className={styles.chevron}
                   aria-hidden="true"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -685,11 +684,11 @@ export function ConnectionTree({
                 </span>
                 <StatusMark row={row} />
                 <RowIcon item={row.item} />
-                <span className="tree-label">
+                <span className={styles.label}>
                   <Highlighted text={row.label} positions={highlights?.get(row.key)} />
                 </span>
                 {row.detail && (
-                  <span className="tree-detail" title={row.detail}>
+                  <span className={styles.detail} title={row.detail}>
                     {row.detail}
                   </span>
                 )}

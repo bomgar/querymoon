@@ -1,5 +1,6 @@
 import type { ExportFormat } from "../backend";
 import { changedCells, editedRows, type RunState, type StatementState } from "./model";
+import styles from "./ResultsPane.module.css";
 import { type CopyPayload, copyPayload, describeSelection, type Selection } from "./selection";
 import { exportKey, type QueryResults } from "./useQueryResults";
 
@@ -51,7 +52,7 @@ function EditControls({
   }
   if (editability.type === "readOnly") {
     return (
-      <span className="result-edit-state" title={editability.reason}>
+      <span className={styles.editState} title={editability.reason}>
         Read-only
       </span>
     );
@@ -59,21 +60,21 @@ function EditControls({
   const changed = changedCells(statement.edit);
   if (changed === 0 && !previewing) {
     return (
-      <span className="result-edit-state" title={`${editability.table}: ${EDIT_HELP}`}>
+      <span className={styles.editState} title={`${editability.table}: ${EDIT_HELP}`}>
         Editable
       </span>
     );
   }
   return (
     <>
-      <span className="result-edit-state result-edit-state--changed">
+      <span className={`${styles.editState} ${styles.editStateChanged}`}>
         {previewing
           ? "Review the changes in the editor"
           : `${changed} changed cell${changed === 1 ? "" : "s"}`}
       </span>
       <button
         type="button"
-        className="result-toolbar-button"
+        className="toolbar-button"
         disabled={previewing}
         title={`Show the statements that save the changes to ${editability.table} in the editor, to apply or abort them there`}
         onClick={() => results.saveEdits(run.runId, index)}
@@ -82,7 +83,7 @@ function EditControls({
       </button>
       <button
         type="button"
-        className="result-toolbar-button"
+        className="toolbar-button"
         title={
           previewing ? "Undo all changes and close their preview in the editor" : "Undo all changes"
         }
@@ -132,10 +133,10 @@ export function ResultToolbar({
     (exported?.status === "finished" ? exported.message : describeSelection(selection));
 
   return (
-    <div className="result-toolbar" role="toolbar" aria-label="Result actions">
+    <div className={styles.toolbar} role="toolbar" aria-label="Result actions">
       <button
         type="button"
-        className="result-toolbar-button"
+        className="toolbar-button"
         disabled={selection.type === "none"}
         title="Copy the selection (y or Ctrl+C in the grid)"
         onClick={copy}
@@ -164,13 +165,13 @@ export function ResultToolbar({
         />{" "}
         Header row
       </label>
-      <span className="result-toolbar-separator" />
+      <span className="toolbar-separator" />
       <span>Export</span>
       {FORMATS.map((f) => (
         <button
           key={f.value}
           type="button"
-          className="result-toolbar-button"
+          className="toolbar-button"
           disabled={exporting !== null || !statement.readOnly}
           title={
             statement.readOnly
@@ -187,25 +188,25 @@ export function ResultToolbar({
           <span>Exporting… {exporting.rows.toLocaleString("en-US")} rows</span>
           <button
             type="button"
-            className="result-toolbar-button"
+            className="toolbar-button"
             onClick={() => results.cancelExport(run.runId, index)}
           >
             Cancel export
           </button>
         </>
       )}
-      <span className="result-toolbar-separator" />
+      <span className="toolbar-separator" />
       <EditControls run={run} statement={statement} index={index} results={results} />
       {run.status === "running" && (
         <button
           type="button"
-          className="result-cancel"
+          className={styles.cancel}
           onClick={() => results.cancel(run.connectionId)}
         >
           Cancel query
         </button>
       )}
-      <span className="result-toolbar-info">{info}</span>
+      <span className={styles.toolbarInfo}>{info}</span>
     </div>
   );
 }

@@ -1,0 +1,196 @@
+.grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  /* The grid has its own selection and copy; native text selection would
+     highlight the text of rows selected with Shift+click. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* A real table for semantics, laid out as blocks and grid rows for virtualization. */
+.table {
+  display: block;
+  border-collapse: collapse;
+}
+
+.row {
+  display: grid;
+  height: 22px;
+  line-height: 22px;
+}
+
+.row > th,
+.row > td {
+  display: block;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-weight: normal;
+  border-right: 1px solid var(--color-border);
+}
+
+.header {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-family: system-ui, sans-serif;
+  background: var(--color-bg);
+  /* Keep the sticky header exactly one row tall. */
+  box-shadow: inset 0 -1px var(--color-border);
+}
+
+.header th {
+  position: relative;
+  font-weight: 600;
+}
+
+.header [data-sortable] {
+  cursor: pointer;
+}
+
+/* The name gets the ellipsis; the sort indicator always stays visible. */
+.header th:not(.number) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.headerName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sort {
+  flex: none;
+  color: var(--color-accent);
+}
+
+.row > [data-selected],
+.header [aria-selected="true"] {
+  background: var(--color-selection);
+}
+
+.row > [data-cursor] {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.body {
+  display: block;
+  position: relative;
+  /* Closes the table below the last row; content-box keeps the rows' space. */
+  box-sizing: content-box;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.body .row {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.alt {
+  background: var(--color-bg);
+}
+
+.body [data-highlighted] {
+  background: var(--color-selection);
+}
+
+.grid:focus {
+  outline: none;
+}
+
+.grid:focus [data-highlighted] {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+/* Drag handle on a header cell's right edge. */
+
+.resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.resize:hover {
+  background: var(--color-accent);
+}
+
+.row > .number {
+  text-align: right;
+  color: var(--color-muted);
+  background: var(--color-bg);
+}
+
+:where(.body) [data-kind="number"] {
+  text-align: right;
+}
+
+:where(.body) [data-kind="null"] {
+  font-style: italic;
+  color: var(--color-muted);
+}
+
+.row > [data-edited][data-selected] {
+  background: var(--color-selection);
+  box-shadow: inset 0 -2px var(--color-accent);
+}
+
+.row > [data-edited] {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+.body [data-failed] {
+  background: color-mix(in srgb, var(--color-error) 25%, transparent);
+}
+
+/* Layer the tint over row backgrounds and opaque cells. */
+.body .row:hover,
+.body .row:hover > :is(.number, [data-selected]) {
+  background-image: var(--row-hover-image);
+}
+
+.row > [data-editing] {
+  padding: 0;
+  overflow: visible;
+}
+
+.cellEditor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid var(--color-accent);
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font: inherit;
+  line-height: 20px;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.cellEditor:focus {
+  outline: none;
+}
+
+:where(.body) [data-kind="binary"],
+:where(.body) [data-kind="json"] {
+  color: var(--color-muted);
+}

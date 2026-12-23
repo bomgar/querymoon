@@ -36,6 +36,7 @@ import {
   ConnectionDialog,
   defaultConnectionBackend,
 } from "./ConnectionDialog";
+import styles from "./ConnectionsPane.module.css";
 import { NewSqlFileDialog } from "./NewSqlFileDialog";
 import { type PasteOne, pasteFreeFiles } from "./paste";
 import { SqlFileNameDialog, stem } from "./SqlFileNameDialog";
@@ -228,7 +229,7 @@ export function ConnectionsPane({
       }
     >
       {error && (
-        <div className="pane-error" role="alert">
+        <div className={styles.error} role="alert">
           <span>{error}</span>
           <button
             type="button"

@@ -1,5 +1,6 @@
 import type { Cell, ResultColumn } from "../backend";
-import { detailText } from "./grid";
+import { cellKind, detailText } from "./grid";
+import styles from "./RowDetail.module.css";
 
 export type RowDetailProps = {
   columns: ResultColumn[];
@@ -12,8 +13,8 @@ export type RowDetailProps = {
 /** All values of one row, one per column; JSON is indented. */
 export function RowDetail({ columns, row, index, onClose }: RowDetailProps) {
   return (
-    <aside className="row-detail" aria-label={`Row ${index + 1}`}>
-      <header className="row-detail-header">
+    <aside className={styles.detail} aria-label={`Row ${index + 1}`}>
+      <header className={styles.header}>
         <span>Row {index + 1}</span>
         <button
           type="button"
@@ -24,19 +25,17 @@ export function RowDetail({ columns, row, index, onClose }: RowDetailProps) {
           ×
         </button>
       </header>
-      <dl className="row-detail-fields">
+      <dl className={styles.fields}>
         {columns.map((column, i) => {
           const cell = row[i] ?? null;
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: column names may repeat.
-            <div key={i} className="row-detail-field">
+            <div key={i} className={styles.field}>
               <dt>
                 {column.name}
-                {column.dataType && <span className="row-detail-type">{column.dataType}</span>}
+                {column.dataType && <span className={styles.type}>{column.dataType}</span>}
               </dt>
-              <dd className={cell === null ? "cell--null" : `row-detail-value--${column.kind}`}>
-                {detailText(cell, column)}
-              </dd>
+              <dd data-kind={cellKind(cell, column)}>{detailText(cell, column)}</dd>
             </div>
           );
         })}

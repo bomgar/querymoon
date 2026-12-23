@@ -3,6 +3,7 @@ import type { SessionState, TransactionEnd } from "../backend";
 import { Modal } from "../connections/Modal";
 import { describeError } from "../errorForwarding";
 import { noCommitHint } from "./ConnectionHeader";
+import styles from "./TransactionGuard.module.css";
 import { defaultSessionBackend, type SessionBackend } from "./useSessionState";
 
 /**
@@ -63,7 +64,7 @@ export function TransactionPrompt({
       ) : (
         <>
           <p>Before {action}, commit or roll back the transactions on:</p>
-          <ul className="transaction-list">
+          <ul className={styles.list}>
             {sessions.map((s) => (
               <li key={s.connectionId}>
                 <strong>{s.label}</strong>

@@ -47,12 +47,12 @@ export function display(cell: Cell): string {
   return cell.includes("\n") ? cell.replaceAll(/\r?\n/g, "↵") : cell;
 }
 
-/** CSS classes for a cell of a column. */
-export function cellClass(cell: Cell, column: ResultColumn | undefined): string {
+/** Display kind shared by the grid and row details. */
+export function cellKind(cell: Cell, column: ResultColumn | undefined): string {
   if (cell === null) {
-    return "cell cell--null";
+    return "null";
   }
-  return `cell cell--${column?.kind ?? "text"}`;
+  return column?.kind ?? "text";
 }
 
 export const MIN_RESIZE_WIDTH = 32;

@@ -1,0 +1,24 @@
+.layout {
+  height: 100%;
+}
+
+.separator {
+  flex: none;
+  background: var(--color-border);
+  transition: background-color 120ms;
+}
+
+.separatorVertical {
+  width: 1px;
+}
+
+.separatorHorizontal {
+  height: 1px;
+}
+
+.separator:hover,
+.separator:focus-visible,
+.separator[data-separator="active"] {
+  background: var(--color-accent);
+  outline: none;
+}

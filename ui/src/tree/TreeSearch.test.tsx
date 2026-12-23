@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogOutline, ConnectionSummary, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
 import { ConnectionTree, TYPE_AHEAD_MS } from "./ConnectionTree";
+import styles from "./ConnectionTree.module.css";
 import { searchStatus } from "./TreeSearchBox";
 import { type TreeBackend, useConnectionTree } from "./useConnectionTree";
 import { type TreeSearchState, useTreeSearch } from "./useTreeSearch";
@@ -60,7 +61,7 @@ function selected(): string | undefined {
   return screen
     .getAllByRole("treeitem")
     .find((el) => el.getAttribute("aria-selected") === "true")
-    ?.querySelector(".tree-label")?.textContent;
+    ?.querySelector(`.${styles.label}`)?.textContent;
 }
 
 function box(): HTMLElement {
@@ -98,7 +99,7 @@ describe("tree search", () => {
     expect(fake.calls).toContainEqual({ kind: "sqlFolder", connectionId: "local" });
     expect(fake.calls).not.toContainEqual({ kind: "sqlFolder", connectionId: "other" });
     expect(screen.getByRole("status")).toHaveTextContent("1 / 1 · 1 not connected");
-    const marks = document.querySelectorAll(".tree-row--selected .tree-match");
+    const marks = document.querySelectorAll('[role="treeitem"][aria-selected="true"] mark');
     expect([...marks].map((m) => m.textContent)).toEqual(["us", "r"]);
   });
 

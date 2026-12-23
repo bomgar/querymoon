@@ -15,6 +15,7 @@ import {
 } from "./model";
 import { PlanView } from "./PlanView";
 import { type GridEditing, ResultGrid } from "./ResultGrid";
+import styles from "./ResultsPane.module.css";
 import { ResultToolbar } from "./ResultToolbar";
 import { RowDetail } from "./RowDetail";
 import { type CopyPayload, NO_SELECTION, type Selection } from "./selection";
@@ -44,11 +45,11 @@ function RunningView({
   }, []);
   const elapsed = Math.max(0, now - (startedAt ?? now));
   return (
-    <div className="result-running">
+    <div className={styles.running}>
       <span>Running… {formatDuration(elapsed)}</span>
       <button
         type="button"
-        className="result-cancel"
+        className={styles.cancel}
         onClick={() => results.cancel(run.connectionId)}
       >
         Cancel query
@@ -76,13 +77,9 @@ function RejectionNotice({
     return () => clearTimeout(timer);
   }, [dismissRejection, path]);
   return (
-    <div className="result-notice" role="status">
+    <div className={styles.notice} role="status">
       <span>{message}</span>
-      <button
-        type="button"
-        className="result-toolbar-button"
-        onClick={() => dismissRejection(path)}
-      >
+      <button type="button" className="toolbar-button" onClick={() => dismissRejection(path)}>
         Dismiss
       </button>
     </div>
@@ -140,7 +137,7 @@ function RowsView({
     );
   };
   return (
-    <div className="result-set">
+    <div className={styles.set}>
       <ResultToolbar
         run={run}
         statement={statement}
@@ -155,7 +152,7 @@ function RowsView({
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape closes the detail view from anywhere inside. */}
       <div
-        className="result-rows"
+        className={styles.rows}
         onKeyDown={(e) => {
           if (e.key === "Escape" && detail) {
             setDetail(false);
@@ -249,7 +246,7 @@ function StatementView({
       return <p className="placeholder">Cancelled</p>;
     case "error":
       return (
-        <div className="result-error" role="alert">
+        <div className={styles.error} role="alert">
           {statement.message}
         </div>
       );
@@ -283,7 +280,7 @@ function RunView({
 }) {
   const statement = run.statements[run.selected];
   return (
-    <div className="results">
+    <div className={styles.results}>
       {run.rejection && (
         <RejectionNotice
           key={run.rejection}
@@ -293,7 +290,7 @@ function RunView({
         />
       )}
       {(run.statements.length > 1 || statement?.plan) && (
-        <div className="result-tabs" role="tablist" aria-label="Statements">
+        <div className={styles.tabs} role="tablist" aria-label="Statements">
           {run.statements.map((s, i) => (
             <button
               // biome-ignore lint/suspicious/noArrayIndexKey: statements are positional.
@@ -301,7 +298,8 @@ function RunView({
               type="button"
               role="tab"
               aria-selected={i === run.selected}
-              className={`result-tab result-tab--${s.status}`}
+              className={styles.tab}
+              data-state={s.status}
               title={s.sql}
               onClick={() => results.select(path, i)}
             >
@@ -310,7 +308,7 @@ function RunView({
           ))}
         </div>
       )}
-      <div className="result-body" role="tabpanel">
+      <div className={styles.body} role="tabpanel">
         {statement && (
           <StatementView
             run={run}
@@ -322,12 +320,12 @@ function RunView({
         )}
       </div>
       {statement && (
-        <div className="result-status">
+        <div className={styles.status}>
           <span>{summarize(statement)}</span>
           {statement.loadingMore && <span>Loading more…</span>}
           {statement.sorting && <span>Sorting…</span>}
           {statement.status === "done" && statement.message && (
-            <span className="result-status-error">{statement.message}</span>
+            <span className={styles.statusError}>{statement.message}</span>
           )}
         </div>
       )}
@@ -339,7 +337,7 @@ function RunView({
 export function ResultsPane({ results, active }: ResultsPaneProps) {
   const shown = results.state.buffers[bufferKey(active.path)];
   const detail = shown ? (
-    <span className="results-detail">
+    <span className={styles.resultsDetail}>
       {shown.kind === "run" ? shown.run.connectionId : shown.connectionId}
     </span>
   ) : undefined;
@@ -347,7 +345,7 @@ export function ResultsPane({ results, active }: ResultsPaneProps) {
     <Pane title="Results" detail={detail}>
       {!shown && <p className="placeholder">Run a query to see results</p>}
       {shown?.kind === "rejected" && (
-        <div className="result-error" role="alert">
+        <div className={styles.error} role="alert">
           {shown.message}
         </div>
       )}

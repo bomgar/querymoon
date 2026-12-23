@@ -1,0 +1,56 @@
+/* A fixed height: the strip never resizes the editor (with or without a connection). */
+.header {
+  flex: none;
+  box-sizing: border-box;
+  height: 26px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--color-muted);
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.header label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.name {
+  color: var(--color-fg);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.database {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.database::before {
+  content: "· ";
+}
+
+.badge {
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+}
+
+.badge.failed {
+  background: var(--color-error);
+  color: var(--color-surface);
+}
+
+.error {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-error);
+}

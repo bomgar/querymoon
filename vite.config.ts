@@ -20,6 +20,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Exercise real class exports and selectors in component tests.
+    css: { include: [/\.module\.css$/], modules: { classNameStrategy: "scoped" } },
     setupFiles: ["./src/test/setup.ts"],
     // The license notices script (packaging/licenses) is tested here too.
     include: ["src/**/*.test.{ts,tsx}", "../packaging/licenses/*.test.mjs"],

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import type { SessionState, TransactionEnd } from "../backend";
 import { describeError } from "../errorForwarding";
+import styles from "./ConnectionHeader.module.css";
 import { defaultSessionBackend, type SessionBackend, useSessionState } from "./useSessionState";
 
 /** Why a failed transaction offers no commit. */
@@ -26,19 +27,19 @@ function TransactionBadge({ state }: { state: SessionState }) {
   switch (state.transaction) {
     case "active":
       return (
-        <span className="connection-header-badge" role="status">
+        <span className={styles.badge} role="status">
           Transaction open
         </span>
       );
     case "failed":
       return (
-        <span className="connection-header-badge failed" role="status" title={FAILED_HINT}>
+        <span className={`${styles.badge} ${styles.failed}`} role="status" title={FAILED_HINT}>
           Transaction failed
         </span>
       );
     case "lost":
       return (
-        <span className="connection-header-badge failed" role="status" title={LOST_HINT}>
+        <span className={`${styles.badge} ${styles.failed}`} role="status" title={LOST_HINT}>
           Transaction lost
         </span>
       );
@@ -96,11 +97,11 @@ function ConnectionStrip({
   const [state, apply] = useSessionState(connectionId, backend);
   const { busy, error } = activity;
   if (!connectionId) {
-    return <div className="connection-header connection-header--none">No connection</div>;
+    return <div className={styles.header}>No connection</div>;
   }
   if (!state) {
     // Its state is loading (or could not be read): an empty strip of the same height.
-    return <div className="connection-header connection-header--loading" />;
+    return <div className={styles.header} />;
   }
   const id = state.connectionId;
   const act = (action: () => Promise<SessionState>) => {
@@ -116,16 +117,16 @@ function ConnectionStrip({
   const end = (how: TransactionEnd) => act(() => backend.end(state.connectionId, how));
   const idle = state.transaction === "idle";
   return (
-    <div className="connection-header" role="toolbar" aria-label="Connection">
-      <span className="connection-header-name" title={`Connection ${state.connectionId}`}>
+    <div className={styles.header} role="toolbar" aria-label="Connection">
+      <span className={styles.name} title={`Connection ${state.connectionId}`}>
         {state.label}
       </span>
       {state.database !== null && (
-        <span className="connection-header-database" title="Database (switch it in the tree)">
+        <span className={styles.database} title="Database (switch it in the tree)">
           {state.database}
         </span>
       )}
-      <span className="result-toolbar-separator" />
+      <span className="toolbar-separator" />
       <label
         title={
           state.autoCommit
@@ -144,7 +145,7 @@ function ConnectionStrip({
       <TransactionBadge state={state} />
       <button
         type="button"
-        className="result-toolbar-button"
+        className="toolbar-button"
         disabled={busy || state.transaction !== "active"}
         title={noCommitHint(state) ?? "Commit the open transaction"}
         onClick={() => end("commit")}
@@ -153,7 +154,7 @@ function ConnectionStrip({
       </button>
       <button
         type="button"
-        className="result-toolbar-button"
+        className="toolbar-button"
         disabled={busy || idle}
         title="Roll back the open transaction"
         onClick={() => end("rollback")}
@@ -161,7 +162,7 @@ function ConnectionStrip({
         Rollback
       </button>
       {error && (
-        <span className="connection-header-error" role="alert" title={error}>
+        <span className={styles.error} role="alert" title={error}>
           {error}
         </span>
       )}

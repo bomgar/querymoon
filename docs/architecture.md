@@ -392,6 +392,10 @@ The plugin reads Neovim highlight groups (`Normal`, `NormalFloat`, `Comment`,
 `:colorscheme` and sends them to the app, which maps them to theme tokens, applies
 `[theme]` overrides and pushes them to the frontend as CSS variables.
 
+Component styles live beside their React components in `*.module.css` files
+([ADR 0045](decisions/0045-css-modules.md)). The entry point loads `fonts.css`
+and `styles.css` first for fonts, theme defaults, base rules and shared controls.
+
 ## Files and paths
 
 | What | Where |

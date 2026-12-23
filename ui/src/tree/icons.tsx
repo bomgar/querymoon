@@ -1,4 +1,5 @@
 import type { ConstraintKind, GroupKind } from "../backend";
+import styles from "./ConnectionTree.module.css";
 import type { RowItem } from "./model";
 
 const PATHS: Record<string, string> = {
@@ -95,8 +96,8 @@ export function RowIcon({ item }: { item: RowItem }) {
   const name = iconName(item);
   const fill = FILLS[name];
   return (
-    <svg className={`tree-icon tree-icon--${name}`} viewBox="0 0 16 16" aria-hidden="true">
-      {fill && <path className="tree-icon-fill" d={fill} />}
+    <svg className={styles.icon} data-icon={name} viewBox="0 0 16 16" aria-hidden="true">
+      {fill && <path className={styles.iconFill} d={fill} />}
       <path d={PATHS[name]} />
     </svg>
   );

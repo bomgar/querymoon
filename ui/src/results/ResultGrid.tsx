@@ -4,7 +4,7 @@ import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu"
 import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
 import {
   type Cursor,
-  cellClass,
+  cellKind,
   columnWidths,
   display,
   keyAction,
@@ -15,6 +15,7 @@ import {
   shouldFetchMore,
 } from "./grid";
 import { editedRows, type SortOrder } from "./model";
+import styles from "./ResultGrid.module.css";
 import {
   type CopyPayload,
   copyPayload,
@@ -358,7 +359,7 @@ export function ResultGrid({
 
   const grip = (index: number, testId: string) => (
     <span
-      className="grid-resize"
+      className={styles.resize}
       aria-hidden="true"
       data-testid={testId}
       onPointerDown={(e) => startResize(index, e)}
@@ -387,15 +388,15 @@ export function ResultGrid({
     // biome-ignore lint/a11y/noStaticElementInteractions: the grid takes vim-like keys to move the cursor.
     <div
       ref={scroller}
-      className="grid"
+      className={styles.grid}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so it can take those keys.
       tabIndex={0}
       onKeyDown={onKeyDown}
     >
-      <table className="grid-table" aria-rowcount={rows.length + 1} style={{ width: totalWidth }}>
-        <thead className="grid-header">
-          <tr className="grid-row" style={{ gridTemplateColumns: template }}>
-            <th scope="col" className="grid-number" aria-label="Row number">
+      <table className={styles.table} aria-rowcount={rows.length + 1} style={{ width: totalWidth }}>
+        <thead className={styles.header}>
+          <tr className={styles.row} style={{ gridTemplateColumns: template }}>
+            <th scope="col" className={styles.number} aria-label="Row number">
               {grip(NUMBER_COLUMN, "resize-number")}
             </th>
             {shown.map((index, position) => {
@@ -408,14 +409,7 @@ export function ResultGrid({
                   title={column.dataType || undefined}
                   aria-sort={sorted ? (sorted.descending ? "descending" : "ascending") : undefined}
                   aria-selected={isColumnSelected(selection, index) || undefined}
-                  className={
-                    [
-                      onSort ? "grid-sortable" : "",
-                      isColumnSelected(selection, index) ? "grid-col--selected" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ") || undefined
-                  }
+                  data-sortable={onSort ? true : undefined}
                   draggable
                   onDragStart={(e) => {
                     dragFrom.current = position;
@@ -444,9 +438,9 @@ export function ResultGrid({
                     }
                   }}
                 >
-                  <span className="grid-header-name">{column.name}</span>
+                  <span className={styles.headerName}>{column.name}</span>
                   {sorted && (
-                    <span className="grid-sort" aria-hidden="true">
+                    <span className={styles.sort} aria-hidden="true">
                       {sorted.descending ? "▼" : "▲"}
                     </span>
                   )}
@@ -456,25 +450,18 @@ export function ResultGrid({
             })}
           </tr>
         </thead>
-        <tbody className="grid-body" style={{ height: virtual.getTotalSize() }}>
+        <tbody className={styles.body} style={{ height: virtual.getTotalSize() }}>
           {items.map(({ index: rowIndex, start }) => {
             const row = rows[rowIndex];
             if (!row) return null;
-            const classes = ["grid-row"];
-            if (rowIndex % 2 === 1) {
-              classes.push("grid-row--alt");
-            }
-            if (editing?.failedRow === rowIndex) {
-              classes.push("grid-row--failed");
-            }
             const rowSelected = isRowSelected(selection, rowIndex);
-            if (rowSelected || (selection.type === "none" && rowIndex === selected)) {
-              classes.push("grid-row--selected");
-            }
+            const highlighted = rowSelected || (selection.type === "none" && rowIndex === selected);
             return (
               <tr
                 key={rowIndex}
-                className={classes.join(" ")}
+                className={rowIndex % 2 ? `${styles.row} ${styles.alt}` : styles.row}
+                data-failed={editing?.failedRow === rowIndex || undefined}
+                data-highlighted={highlighted || undefined}
                 aria-rowindex={rowIndex + 2}
                 aria-selected={rowSelected || rowIndex === selected}
                 style={{ top: start - ROW_HEIGHT, gridTemplateColumns: template }}
@@ -498,7 +485,7 @@ export function ResultGrid({
                 }}
                 onDoubleClick={() => onOpen?.(rowIndex)}
               >
-                <th scope="row" className="grid-number">
+                <th scope="row" className={styles.number}>
                   {rowIndex + 1}
                 </th>
                 {shown.map((index, position) => {
@@ -512,14 +499,16 @@ export function ResultGrid({
                     rowIndex >= selection.first &&
                     rowIndex <= selection.last &&
                     selection.columns.includes(index);
-                  const extra = `${cursor ? " cell--cursor" : ""}${
-                    inRange || isColumnSelected(selection, index) ? " cell--selected" : ""
-                  }${changed !== undefined ? " cell--edited" : ""}`;
+                  const state = {
+                    "data-cursor": cursor || undefined,
+                    "data-selected": inRange || isColumnSelected(selection, index) || undefined,
+                    "data-edited": changed !== undefined || undefined,
+                  };
                   if (inline && inline.row === rowIndex && inline.col === position) {
                     return (
-                      <td key={index} className={`cell cell--editing${extra}`} data-col={position}>
+                      <td key={index} data-editing {...state} data-col={position}>
                         <textarea
-                          className="cell-editor"
+                          className={styles.cellEditor}
                           aria-label={`New value of ${column?.name ?? "the cell"}`}
                           // biome-ignore lint/a11y/noAutofocus: editing starts in the cell.
                           autoFocus
@@ -557,7 +546,8 @@ export function ResultGrid({
                   return (
                     <td
                       key={index}
-                      className={`${cellClass(cell, column)}${extra}`}
+                      data-kind={cellKind(cell, column)}
+                      {...state}
                       title={
                         changed !== undefined
                           ? `Changed (was ${display(row[index] ?? null)})`

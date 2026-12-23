@@ -1,4 +1,5 @@
 import type { KeyboardEvent, Ref } from "react";
+import styles from "./TreeSearchBox.module.css";
 import type { TreeSearchState } from "./useTreeSearch";
 
 /** What the search status line says, e.g. `2 / 5` or `no matches`. */
@@ -58,11 +59,11 @@ export function TreeSearchBox({
     event.preventDefault();
   };
   return (
-    <div className="tree-search">
+    <div className={styles.search}>
       <input
         ref={inputRef}
         type="search"
-        className="tree-search-input"
+        className={styles.input}
         placeholder="Search"
         aria-label="Search connections"
         title="Connections, and in connected ones: SQL files, schemas, tables, views (/ in the tree)"
@@ -74,7 +75,7 @@ export function TreeSearchBox({
       />
       {status !== "" && (
         <output
-          className="tree-search-status"
+          className={styles.status}
           title={
             search.notSearched > 0
               ? "Connections that are not connected are not searched (beyond their names)"
