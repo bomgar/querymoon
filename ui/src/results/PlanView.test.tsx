@@ -94,3 +94,34 @@ it("highlights the expensive scan when the next join step adds only one cost uni
   expect(screen.getByText("1.00")).not.toHaveClass("plan-highlight");
   expect(screen.getByText("101")).not.toHaveClass("plan-highlight");
 });
+
+it("compares fractional rows per loop and skips unexecuted nodes", () => {
+  render(
+    <PlanView
+      plan={{
+        ...plan,
+        nodes: [
+          { ...root, actual: "0.01", loops: "1000" },
+          { ...root, actual: "0.02", loops: "0" },
+          { ...root, actual: "0", estimated: "10" },
+          { ...root, actual: "0.5" },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("0.01")).toHaveClass("plan-highlight");
+  expect(screen.getByText("0.02")).not.toHaveClass("plan-highlight");
+  expect(screen.getByText("0.5")).not.toHaveClass("plan-highlight");
+  expect(screen.getAllByTitle("Row estimate off by at least 10×")).toHaveLength(2);
+});
+
+it("explains an empty SQLite plan and keeps the raw result copyable", async () => {
+  render(<PlanView plan={{ ...plan, raw: "[]", nodes: [] }} />);
+  expect(screen.getByText("SQLite reported no query plan operations.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Tree" })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("region"), { key: "r" });
+  expect(screen.getByText("[]")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Copy plan"));
+  expect(copyText).toHaveBeenCalledWith("[]");
+  expect(await screen.findByText("Copied")).toBeInTheDocument();
+});

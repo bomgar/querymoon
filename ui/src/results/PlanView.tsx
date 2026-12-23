@@ -40,7 +40,8 @@ function describe(nodes: PlanNode[]) {
       node.actual !== null &&
       node.estimated !== null &&
       node.loops !== "0" &&
-      Math.max(a, e) >= 10 * Math.max(1, Math.min(a, e));
+      // Keep the ten-row threshold for zero, where a ratio is undefined.
+      Math.max(a, e) >= 10 * (Math.min(a, e) || 1);
     return {
       node,
       i,
@@ -60,7 +61,8 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
   const { nodes } = plan;
   const rows = useMemo(() => describe(nodes), [nodes]);
   const metrics = columns.filter(([key]) => nodes.some((n) => n[key] !== null));
-  const [raw, setRaw] = useState(!!plan.warning);
+  const hasTree = nodes.length > 0;
+  const [raw, setRaw] = useState(!hasTree);
   const [selected, select] = useState(0);
   const [closed, collapse] = useState(new Set<number>());
   const [notice, setNotice] = useState("");
@@ -93,7 +95,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
     const key = event.key;
     const chord = prefix.current + key;
     prefix.current = "";
-    if (key === "r" && !plan.warning) {
+    if (key === "r" && hasTree) {
       setRaw(!raw);
       event.preventDefault();
       return;
@@ -135,12 +137,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
         {plan.planningMs !== null && <span>Planning {plan.planningMs} ms</span>}
         {plan.executionMs !== null && <span>Execution {plan.executionMs} ms</span>}
         <span role="status">{notice}</span>
-        <button
-          type="button"
-          disabled={!!plan.warning}
-          aria-pressed={!raw}
-          onClick={() => setRaw(false)}
-        >
+        <button type="button" disabled={!hasTree} aria-pressed={!raw} onClick={() => setRaw(false)}>
           Tree
         </button>
         <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
@@ -150,6 +147,9 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
           Copy plan
         </button>
       </div>
+      {!hasTree && !plan.warning && (
+        <p className="placeholder">SQLite reported no query plan operations.</p>
+      )}
       {plan.warning && <div className="result-error">{plan.warning}</div>}
       <div className="plan-content">
         {/* biome-ignore lint/a11y/noStaticElementInteractions: keyboard focus stays here when switching between tree and raw. */}

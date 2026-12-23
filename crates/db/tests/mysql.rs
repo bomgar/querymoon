@@ -1537,7 +1537,10 @@ async fn explain_join_and_lookup() {
                 }
             }
         }
-        let scalar = format!("select replace(cast(v as char), '1', 'a') from {db}.t");
+        let scalar = format!(
+            "select replace(cast(v as char), '1', 'a'), insert('abc', 1, 1, 'x'),
+                    substring('abc' from 1 for v) from {db}.t"
+        );
         let p = capture(server.connect().await, &scalar, Mode::Analyze)
             .await
             .unwrap();

@@ -675,8 +675,16 @@ pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> Result<()
     let accepted = if analyze {
         matches!(head.as_str(), "SELECT" | "WITH")
             && !tokens.iter().enumerate().any(|(i, token)| match token {
-                // REPLACE can start a write or be a scalar function.
-                Sig::Word(w) if w == "REPLACE" => tokens.get(i + 1) != Some(&Sig::Punct(b'(')),
+                // Both names can also introduce scalar string functions.
+                Sig::Word(w) if w == "REPLACE" || (dialect == Dialect::Mysql && w == "INSERT") => {
+                    tokens.get(i + 1) != Some(&Sig::Punct(b'('))
+                }
+                // FOR also specifies a length in SUBSTRING and OVERLAY.
+                // Reject locking clauses and MariaDB's NEXT VALUE FOR sequence.
+                Sig::Word(w) if w == "FOR" => {
+                    matches!(tokens.get(i + 1), Some(Sig::Word(next)) if matches!(next.as_str(), "UPDATE" | "SHARE" | "NO" | "KEY"))
+                        || matches!(&tokens[..i], [.., Sig::Word(a), Sig::Word(b)] if a == "NEXT" && b == "VALUE")
+                }
                 Sig::Word(w) => matches!(
                     w.as_str(),
                     "INSERT"
@@ -685,7 +693,6 @@ pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> Result<()
                         | "MERGE"
                         | "UPSERT"
                         | "INTO"
-                        | "FOR"
                         | "LOCK"
                         | "NEXTVAL"
                         | "SETVAL"

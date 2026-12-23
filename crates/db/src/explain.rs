@@ -186,7 +186,7 @@ fn decode(rows: &[Vec<Cell>], format: Format) -> ExecutionPlan {
                 })
         }
     };
-    if parsed.is_none() || plan.nodes.is_empty() {
+    if parsed.is_none() || (plan.nodes.is_empty() && format != Format::Sqlite) {
         plan.nodes.clear();
         plan.warning =
             Some("Could not decode the execution plan. Showing the raw response.".into());
@@ -410,6 +410,34 @@ fn tree(raw: &str, nodes: &mut Vec<PlanNode>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn analyze_string_functions_without_allowing_writes_or_locks() {
+        for dialect in [Dialect::Postgres, Dialect::Mysql] {
+            for sql in [
+                "select substring(name from 1 for 3) from users",
+                "select substring(name from 1 for length(name)) from users",
+            ] {
+                validate(sql, dialect, Mode::Analyze).unwrap();
+            }
+            for sql in [
+                "select * from users for /* comment */ share",
+                "select * from users for key share",
+                "select * from users for no key update",
+                "select * from users for update",
+                "with x as (insert into users values (1) returning *) select * from x",
+            ] {
+                assert!(validate(sql, dialect, Mode::Analyze).is_err(), "{sql}");
+            }
+        }
+        validate(
+            "select insert('abc', 1, 1, 'x')",
+            Dialect::Mysql,
+            Mode::Analyze,
+        )
+        .unwrap();
+        assert!(validate("select next value for seq", Dialect::Mysql, Mode::Analyze).is_err());
+    }
+
     #[test]
     fn safety() {
         for sql in [

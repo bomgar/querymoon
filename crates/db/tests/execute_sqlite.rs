@@ -604,3 +604,17 @@ async fn explain_join_and_lookup() {
         }
     }
 }
+
+#[tokio::test]
+async fn empty_sqlite_plans_are_valid() {
+    use querymoon_db::explain::{Mode, capture};
+    for sql in ["insert into numbers values (42)", "delete from numbers"] {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = capture(session(&dir).await, sql, Mode::Estimate)
+            .await
+            .unwrap();
+        assert!(plan.warning.is_none());
+        assert_eq!(plan.nodes, []);
+        assert_eq!(plan.raw, "[]");
+    }
+}

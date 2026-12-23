@@ -2146,7 +2146,7 @@ async fn explain_join_and_lookup() {
     for mode in [Mode::Estimate, Mode::Analyze] {
         for sql in [
             format!("select * from {t} a join {t} b on a.v=b.id"),
-            format!("select * from {t} where id=2"),
+            format!("select substring(v::text from 1 for 3) from {t} where id=2"),
         ] {
             let p = capture(Session::connect(&target).await.unwrap(), &sql, mode)
                 .await
