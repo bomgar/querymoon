@@ -70,7 +70,7 @@ fn nothing_if_unavailable(text: Result<String, arboard::Error>) -> Result<String
 /// clipboard.
 #[derive(Default)]
 pub struct FileClipboard {
-    /// Reads the clipboard (and writes it on macOS); kept open.
+    /// Reads the clipboard and clears it after a move. Kept open.
     clipboard: Mutex<Option<arboard::Clipboard>>,
     put: Mutex<Option<(Put, Ownership)>>,
 }
@@ -96,12 +96,25 @@ struct Ownership(isize);
 
 #[cfg(target_os = "macos")]
 impl Ownership {
-    fn capture() -> Self {
-        Self(objc2_app_kit::NSPasteboard::generalPasteboard().changeCount())
+    fn publish(board: &objc2_app_kit::NSPasteboard, path: &Path) -> Result<Self, String> {
+        use objc2::runtime::ProtocolObject;
+        use objc2_foundation::{NSArray, NSString, NSURL};
+
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        let path = path.to_str().ok_or("invalid UTF-8 in clipboard path")?;
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let files = NSArray::from_retained_slice(&[ProtocolObject::from_retained(url)]);
+        // Capture the claim itself. Reading changeCount after writing could
+        // capture a different app's copy of this same URL.
+        let owner = Self(board.clearContents());
+        if !board.writeObjects(&files) {
+            return Err("cannot put the file on the clipboard".to_owned());
+        }
+        Ok(owner)
     }
 
     fn current(&self) -> bool {
-        self.0 == Self::capture().0
+        self.0 == objc2_app_kit::NSPasteboard::generalPasteboard().changeCount()
     }
 }
 
@@ -168,9 +181,8 @@ impl FileClipboard {
         #[cfg(target_os = "macos")]
         let (held, owner) = {
             let _ = app;
-            self.with(|c| c.set().file_list(&[path]))
-                .map_err(|e| e.to_string())?;
-            let owner = Ownership::capture();
+            let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+            let owner = Ownership::publish(&board, path)?;
             let read = self.with(|c| c.get().file_list()).unwrap_or_default();
             (held_as(read, path), owner)
         };
@@ -406,6 +418,19 @@ mod tests {
                 .unwrap_err()
                 .contains("held by another party")
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn publishing_the_same_url_again_changes_the_pasteboard_owner() {
+        let board = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let first = Ownership::publish(&board, file.path()).unwrap();
+        assert_eq!(first.0, board.changeCount());
+        let next = Ownership::publish(&board, file.path()).unwrap();
+        assert_ne!(first.0, board.changeCount());
+        assert_eq!(next.0, board.changeCount());
+        board.clearContents();
     }
 
     #[cfg(target_os = "linux")]
