@@ -1091,6 +1091,11 @@ button.danger {
   color: var(--color-muted);
 }
 
+.grid-row > .cell--edited.cell--selected {
+  background: var(--color-selection);
+  box-shadow: inset 0 -2px var(--color-accent);
+}
+
 .grid-row > .cell--edited {
   background: color-mix(in srgb, var(--color-accent) 22%, transparent);
 }

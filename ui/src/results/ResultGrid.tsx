@@ -21,8 +21,10 @@ import {
   isColumnSelected,
   isRowSelected,
   NO_SELECTION,
+  rangeAnchor,
   type Selection,
   selectColumn,
+  selectRange,
   selectRow,
 } from "./selection";
 
@@ -42,7 +44,7 @@ export type ResultGridProps = {
   sort?: SortOrder | null;
   /** A header was clicked (column = index in `columns`). */
   onSort?: (column: number) => void;
-  /** Rows, columns or a cell selected for copying. */
+  /** Rows, columns, a range or a cell selected for copying. */
   selection?: Selection;
   onSelection?: (selection: Selection) => void;
   /** `y` or Ctrl+C in the grid. */
@@ -135,11 +137,32 @@ export function ResultGrid({
     return changed !== undefined ? changed : (rows[row]?.[column] ?? null);
   };
   const dragFrom = useRef<number | null>(null);
+  const anchor = useRef<Cursor | null>(null);
+  // Release can happen outside the grid or after the starting row has scrolled away.
+  useEffect(() => {
+    const stop = () => {
+      anchor.current = null;
+    };
+    window.addEventListener("mouseup", stop, true);
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("mouseup", stop, true);
+      window.removeEventListener("blur", stop);
+    };
+  }, []);
   const fitted = useMemo(() => columnWidths(columns, rows), [columns, rows]);
   const widths = fitted.map((w, i) => resized[i] ?? w);
   // The row-number column grows with the row count unless the user resized it.
   const numberWidth = resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length);
   const shown = order.filter((i) => i < columns.length);
+  const startCorner = (cell: Cursor, shift: boolean) =>
+    shift ? (rangeAnchor(selection, shown) ?? cell) : cell;
+  const extendRange = (end: Cursor) => {
+    if (!anchor.current) return;
+    setCursorCol(end.col);
+    onSelect?.(end.row);
+    onSelection?.(selectRange(anchor.current, end, shown));
+  };
   const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
   const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
@@ -459,12 +482,9 @@ export function ResultGrid({
                   const target = e.target as HTMLElement;
                   const col = target.closest("td")?.dataset.col;
                   if (col !== undefined) {
-                    setCursorCol(Number(col));
-                    onSelection?.({
-                      type: "cell",
-                      row: rowIndex,
-                      column: shown[Number(col)] ?? 0,
-                    });
+                    const end = { row: rowIndex, col: Number(col) };
+                    setCursorCol(end.col);
+                    onSelection?.(selectRange(startCorner(end, e.shiftKey), end, shown));
                   } else if (target.closest("th")) {
                     // The row number selects whole rows (shift extends, ctrl toggles).
                     onSelection?.(
@@ -487,8 +507,13 @@ export function ResultGrid({
                   const cell = changed !== undefined ? changed : (row[index] ?? null);
                   const text = display(cell);
                   const cursor = rowIndex === selected && position === cursorCol;
+                  const inRange =
+                    selection.type === "range" &&
+                    rowIndex >= selection.first &&
+                    rowIndex <= selection.last &&
+                    selection.columns.includes(index);
                   const extra = `${cursor ? " cell--cursor" : ""}${
-                    isColumnSelected(selection, index) ? " cell--selected" : ""
+                    inRange || isColumnSelected(selection, index) ? " cell--selected" : ""
                   }${changed !== undefined ? " cell--edited" : ""}`;
                   if (inline && inline.row === rowIndex && inline.col === position) {
                     return (
@@ -541,6 +566,16 @@ export function ResultGrid({
                             : undefined
                       }
                       data-col={position}
+                      onMouseDown={(e) => {
+                        if (e.button === 0)
+                          anchor.current = startCorner(
+                            { row: rowIndex, col: position },
+                            e.shiftKey,
+                          );
+                      }}
+                      onMouseEnter={(e) => {
+                        if (e.buttons & 1) extendRange({ row: rowIndex, col: position });
+                      }}
                       onDoubleClick={(e) => {
                         if (editing && editing.blocker(rowIndex, index) === null) {
                           e.stopPropagation();

@@ -110,12 +110,16 @@ export function ResultToolbar({
   const exported = results.exports[exportKey(run.runId, index)];
   const exporting = exported?.status === "running" ? exported : null;
   const columns = statement.columns ?? [];
-  const payload = copyPayload(
-    selection,
-    columns,
-    editedRows(statement.rows, statement.edit.changes),
-    order,
-  );
+  // Build the clipboard data on demand, not on every drag over a cell.
+  const copy = () => {
+    const payload = copyPayload(
+      selection,
+      columns,
+      editedRows(statement.rows, statement.edit.changes),
+      order,
+    );
+    if (payload) onCopy(payload);
+  };
   const { settings } = results;
 
   const startExport = (format: ExportFormat) => {
@@ -132,9 +136,9 @@ export function ResultToolbar({
       <button
         type="button"
         className="result-toolbar-button"
-        disabled={!payload}
+        disabled={selection.type === "none"}
         title="Copy the selection (y or Ctrl+C in the grid)"
-        onClick={() => payload && onCopy(payload)}
+        onClick={copy}
       >
         Copy
       </button>

@@ -513,9 +513,11 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   part of it. After saving, the statement runs again. Key and binary columns,
   and values cut for the grid, are not edited; neither are results that read
   their table more than once (self-joins) or combine queries (`UNION`, …).
-- **Copy:** select a cell (click), rows (click row numbers; Shift extends, Ctrl
-  toggles; `Shift-J`/`Shift-K` from the cursor) or columns (Ctrl-click headers),
-  then `y`, `Ctrl+C` or the toolbar's Copy. Rows and columns are copied in the
+- **Copy:** click a cell. To select a rectangle, drag between corners or click
+  one corner and Shift-click the other. Click row numbers to select rows
+  (Shift extends, Ctrl toggles) or use `Shift-J`/`Shift-K` from the cursor.
+  Ctrl-click headers to select columns. Copy with `y`, `Ctrl+C` or the toolbar's
+  Copy button. Ranges, rows and columns use the
   toolbar's format (TSV pastes into spreadsheets; CSV; JSON Lines) with or without a
   header row; a single cell copies just its value. The choice is remembered
   (`~/.local/state/querymoon/state.toml`); the defaults are in `[results]`. Copy
