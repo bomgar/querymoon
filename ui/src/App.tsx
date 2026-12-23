@@ -1,3 +1,4 @@
+import styles from "./App.module.css";
 import { getWorkspaceInfo, type WorkspaceInfo } from "./backend";
 import type { ConnectionBackend } from "./connections/ConnectionDialog";
 import { ConnectionsPane, type FileBackend } from "./connections/ConnectionsPane";
@@ -70,9 +71,9 @@ export function App({
     <TransactionGuardProvider backend={sessionBackend}>
       <QuitGuard source={quitSource} />
       <PasswordPrompts source={passwordSource} />
-      <div className="app">
+      <div className={styles.app}>
         <ProblemsBanner problems={problemsOf(workspace)} />
-        <div className="app-main">
+        <div className={styles.main}>
           <AppLayout
             tree={
               <ConnectionsPane

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest";
 import { fakeSessionBackend, sessionState } from "../test/sessionBackend";
 import { ConnectionHeader, FAILED_HINT, LOST_HINT } from "./ConnectionHeader";
+import styles from "./ConnectionHeader.module.css";
 import type { SessionBackend } from "./useSessionState";
 
 const toolbar = () => screen.findByRole("toolbar", { name: "Connection" });
@@ -10,14 +11,14 @@ describe("ConnectionHeader", () => {
   it("keeps its strip for a buffer without a connection", () => {
     const fake = fakeSessionBackend();
     render(<ConnectionHeader connectionId={null} backend={fake.backend} />);
-    expect(screen.getByText("No connection")).toHaveClass("connection-header");
+    expect(screen.getByText("No connection").classList).toContain(styles.header);
     expect(screen.queryByRole("toolbar")).toBeNull();
   });
 
   it("keeps its strip while the session state of a connection loads", async () => {
     const fake = fakeSessionBackend();
     const { container } = render(<ConnectionHeader connectionId="pg" backend={fake.backend} />);
-    const strip = container.querySelector(".connection-header");
+    const strip = container.querySelector(`.${styles.header}`);
     expect(strip).toBeEmptyDOMElement();
     expect(screen.queryByText("No connection")).toBeNull();
     await toolbar();
@@ -28,7 +29,7 @@ describe("ConnectionHeader", () => {
     render(<ConnectionHeader connectionId="pg" backend={fake.backend} />);
     await toolbar();
     expect(screen.getByText("Local PG")).toHaveAttribute("title", "Connection pg");
-    expect(screen.getByText("shop")).toHaveClass("connection-header-database");
+    expect(screen.getByText("shop").classList).toContain(styles.database);
     expect(screen.getByRole("checkbox", { name: "Auto-commit" })).toBeChecked();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByRole("button", { name: "Commit" })).toBeDisabled();
@@ -42,7 +43,7 @@ describe("ConnectionHeader", () => {
     act(() => fake.push("pg", { database: "archive" }));
     expect(screen.getByText("archive")).toBeInTheDocument();
     act(() => fake.push("pg", { database: null }));
-    expect(container.querySelector(".connection-header-database")).toBeNull();
+    expect(container.querySelector(`.${styles.database}`)).toBeNull();
   });
 
   it("switches auto-commit and follows the transaction state", async () => {

@@ -2,6 +2,7 @@ import * as Menu from "@radix-ui/react-menu";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { describeError } from "../errorForwarding";
 import { useRestoreFocus } from "../focus";
+import styles from "./ContextMenu.module.css";
 
 export type MenuItem = {
   label: string;
@@ -19,7 +20,7 @@ export type MenuItem = {
 export type MenuGroup = MenuItem[];
 
 const placement = {
-  className: "context-menu",
+  className: styles.menu,
   collisionPadding: 5,
   sticky: "always",
   loop: true,
@@ -53,7 +54,7 @@ export function ContextMenu({
   useEffect(() => {
     // The editor cancels pointerdown and can stop it before Radix sees it.
     const outside = (event: PointerEvent) => {
-      if (!(event.target instanceof Element && event.target.closest(".context-menu"))) onClose();
+      if (!(event.target instanceof Element && event.target.closest(`.${styles.menu}`))) onClose();
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
@@ -83,7 +84,7 @@ export function ContextMenu({
             .filter((group) => group.length)
             .map((group, i) => (
               <Fragment key={group[0]?.label}>
-                {i > 0 && <Menu.Separator className="context-menu-separator" />}
+                {i > 0 && <Menu.Separator className={styles.separator} />}
                 <Items items={group} onClose={onClose} />
               </Fragment>
             ))}
@@ -105,7 +106,7 @@ function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
       />
     ) : (
       <Menu.Item
-        className={item.danger ? "context-menu-item danger" : "context-menu-item"}
+        className={item.danger ? `${styles.item} ${styles.danger}` : styles.item}
         key={item.label}
         disabled={item.disabled}
         textValue={item.label}
@@ -118,7 +119,7 @@ function Items({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
       >
         {item.label}
         {item.shortcut && (
-          <span className="context-menu-shortcut" aria-hidden="true">
+          <span className={styles.shortcut} aria-hidden="true">
             {item.shortcut}
           </span>
         )}
@@ -172,7 +173,7 @@ function Submenu({
   return (
     <Menu.Sub open={open} onOpenChange={change}>
       <Menu.SubTrigger
-        className="context-menu-item has-submenu"
+        className={`${styles.item} ${styles.hasSubmenu}`}
         disabled={disabled}
         onClick={(event) => {
           if (disabled) return;
@@ -191,7 +192,7 @@ function Submenu({
           {items ? (
             <Items items={items} onClose={onClose} />
           ) : (
-            <Menu.Item disabled className="context-menu-item">
+            <Menu.Item disabled className={styles.item}>
               Loading…
             </Menu.Item>
           )}

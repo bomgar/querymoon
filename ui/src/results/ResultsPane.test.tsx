@@ -5,6 +5,7 @@ import type { ActiveBuffer, Cell, QueryEvent } from "../backend";
 import { FOCUS_EDITOR_EVENT } from "../editor/focus";
 import { fakeResultsSource, NUMBER_COLUMN, numberRows, TEXT_COLUMN } from "../test/resultsSource";
 import { exportName, REJECTION_NOTICE_MS, ResultsPane } from "./ResultsPane";
+import styles from "./ResultsPane.module.css";
 import { NOT_EXPORTED } from "./ResultToolbar";
 import { useQueryResults } from "./useQueryResults";
 
@@ -97,8 +98,8 @@ describe("ResultsPane", () => {
     expect(screen.getByRole("columnheader", { name: "n" })).toHaveAttribute("title", "int4");
     const cells = screen.getAllByRole("cell");
     expect(cells.map((c) => c.textContent)).toEqual(["1", "Ada", "2", "NULL"]);
-    expect(cells[0]).toHaveClass("cell--number");
-    expect(cells[3]).toHaveClass("cell--null");
+    expect(cells[0]).toHaveAttribute("data-kind", "number");
+    expect(cells[3]).toHaveAttribute("data-kind", "null");
     expect(table).toHaveAttribute("aria-rowcount", "3");
     expect(screen.getByText("2 rows · 7 ms")).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
@@ -116,14 +117,13 @@ describe("ResultsPane", () => {
     fireEvent.keyDown(grid, { key: "G" });
     expect(grid.scrollTop).toBe(10001 * 22 - 400);
     fireEvent.scroll(grid);
-    expect(screen.getByText("10000", { selector: ".grid-number" }).closest("tr")).toHaveAttribute(
-      "aria-rowindex",
-      "10001",
-    );
+    expect(
+      screen.getByText("10000", { selector: 'th[scope="row"]' }).closest("tr"),
+    ).toHaveAttribute("aria-rowindex", "10001");
     grid.scrollTop = 5000 * 22;
     fireEvent.scroll(grid);
-    expect(screen.getByText("5001", { selector: ".grid-number" })).toBeInTheDocument();
-    expect(screen.queryByText("1", { selector: ".grid-number" })).not.toBeInTheDocument();
+    expect(screen.getByText("5001", { selector: 'th[scope="row"]' })).toBeInTheDocument();
+    expect(screen.queryByText("1", { selector: 'th[scope="row"]' })).not.toBeInTheDocument();
   });
 
   it("keeps the scroll offset when appending a page and resets it after a sort", async () => {
@@ -140,7 +140,7 @@ describe("ResultsPane", () => {
     fireEvent.scroll(grid);
     await screen.findByText("400 rows · 7 ms");
     expect(grid.scrollTop).toBe(160 * 22);
-    expect(screen.getByText("161", { selector: ".grid-number" })).toBeInTheDocument();
+    expect(screen.getByText("161", { selector: 'th[scope="row"]' })).toBeInTheDocument();
     fake.queueSorts({
       outcome: {
         type: "rows",
@@ -154,7 +154,7 @@ describe("ResultsPane", () => {
     await screen.findByText("400 rows · 3 ms");
     expect(grid.scrollTop).toBe(0);
     fireEvent.scroll(grid);
-    expect(screen.getByText("1", { selector: ".grid-number" })).toBeInTheDocument();
+    expect(screen.getByText("1", { selector: 'th[scope="row"]' })).toBeInTheDocument();
   });
 
   it("loads more rows near the end", async () => {
@@ -377,7 +377,7 @@ describe("ResultsPane", () => {
     // Double-click another row: its JSON is indented.
     fireEvent.doubleClick(dataRows()[2] as HTMLElement);
     const third = screen.getByRole("complementary", { name: "Row 3" });
-    expect(third.querySelector(".row-detail-value--json")?.textContent).toBe(
+    expect(third.querySelector('[data-kind="json"]')?.textContent).toBe(
       '{\n  "b": [\n    true\n  ]\n}',
     );
     fireEvent.keyDown(grid, { key: "End" });
@@ -541,7 +541,7 @@ describe("ResultsPane", () => {
     const grid = screen.getByRole("table").parentElement as HTMLElement;
     fireEvent.keyDown(grid, { key: "j" });
     fireEvent.keyDown(grid, { key: "l" });
-    const cursor = () => screen.getByRole("table").querySelector(".cell--cursor")?.textContent;
+    const cursor = () => screen.getByRole("table").querySelector("[data-cursor]")?.textContent;
     expect(cursor()).toBe("a");
     fireEvent.keyDown(grid, { key: "j" });
     expect(cursor()).toBe("b");
@@ -593,7 +593,7 @@ describe("ResultsPane", () => {
     fireEvent.click(one, { shiftKey: true });
     expect(screen.getByText("2 rows × 2 columns selected")).toBeInTheDocument();
     fireEvent.click(c, { shiftKey: true });
-    expect(one).not.toHaveClass("cell--selected");
+    expect(one).not.toHaveAttribute("data-selected");
     await userEvent.click(screen.getByRole("button", { name: "Copy" }));
     expect(fake.copied[0]).toMatchObject({ columns: [TEXT_COLUMN], rows: [["b"], ["c"]] });
     await userEvent.pointer([
@@ -602,8 +602,8 @@ describe("ResultsPane", () => {
       { keys: "[/MouseLeft]" },
     ]);
     fireEvent.click(b, { shiftKey: true });
-    expect(c).toHaveClass("cell--selected");
-    expect(one).not.toHaveClass("cell--selected");
+    expect(c).toHaveAttribute("data-selected");
+    expect(one).not.toHaveAttribute("data-selected");
     fireEvent.click(c, { shiftKey: true });
     expect(screen.getByText("1 cell selected")).toBeInTheDocument();
   });
@@ -625,9 +625,9 @@ describe("ResultsPane", () => {
     expect(fake.copied[0]).toMatchObject({ columns: [NUMBER_COLUMN], rows: [["2"], ["3"], ["4"]] });
     grid.scrollTop = 0;
     fireEvent.scroll(grid);
-    expect(cell(3)).toHaveClass("cell--selected");
+    expect(cell(3)).toHaveAttribute("data-selected");
     await userEvent.click(cell(4));
-    expect(cell(3)).not.toHaveClass("cell--selected");
+    expect(cell(3)).not.toHaveAttribute("data-selected");
     expect(screen.getByText("1 cell selected")).toBeInTheDocument();
   });
 
@@ -781,7 +781,7 @@ describe("ResultsPane", () => {
       expect(button).toHaveAttribute("title", NOT_EXPORTED);
     }
     const header = screen.getByRole("columnheader", { name: "n" });
-    expect(header).not.toHaveClass("grid-sortable");
+    expect(header).not.toHaveAttribute("data-sortable");
     await userEvent.click(header);
     expect(fake.sorts).toEqual([]);
     // Copying the loaded rows still works.
@@ -894,7 +894,7 @@ describe("ResultsPane", () => {
         { keys: "[/MouseLeft]" },
       ]);
       expect(screen.getByText("2 rows × 2 columns selected")).toBeInTheDocument();
-      for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveClass("cell--selected");
+      for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveAttribute("data-selected");
       await userEvent.selectOptions(screen.getByRole("combobox", { name: "Copy format" }), "csv");
       fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
       await userEvent.click(screen.getByRole("button", { name: "Copy" }));
@@ -929,13 +929,13 @@ describe("ResultsPane", () => {
       fireEvent.change(input, { target: { value: "draft" } });
       grid.scrollTop = 11000;
       fireEvent.scroll(grid);
-      expect(screen.queryByText("2", { selector: ".grid-number" })).toBeNull();
+      expect(screen.queryByText("2", { selector: 'th[scope="row"]' })).toBeNull();
       expect(input).toHaveFocus();
       grid.scrollTop = 0;
       fireEvent.scroll(grid);
       expect(input).toHaveValue("draft");
       fireEvent.keyDown(input, { key: "Enter" });
-      expect(screen.getByText("draft")).toHaveClass("cell--edited");
+      expect(screen.getByText("draft")).toHaveAttribute("data-edited");
     });
 
     it("edits a cell inline, saves through the editor and runs the statement again", async () => {
@@ -949,7 +949,7 @@ describe("ResultsPane", () => {
       await userEvent.clear(input);
       await userEvent.type(input, "Ada{Enter}");
       expect(texts()).toEqual(["1", "Ada", "2", "b"]);
-      expect(screen.getByText("Ada")).toHaveClass("cell--edited");
+      expect(screen.getByText("Ada")).toHaveAttribute("data-edited");
       expect(screen.getByText("Ada")).toHaveAttribute("title", "Changed (was a)");
       expect(screen.getByText("1 changed cell")).toBeInTheDocument();
       // Sorting would lose the changes: not offered meanwhile.
@@ -993,7 +993,7 @@ describe("ResultsPane", () => {
       expect(await screen.findByText("2 rows · 2 ms")).toBeInTheDocument();
       expect(fake.sorts).toEqual([{ runId: 1, index: 0, column: null, descending: false }]);
       expect(screen.getByText("pg: saved 1 row of public.t")).toBeInTheDocument();
-      expect(screen.getByText("Ada")).not.toHaveClass("cell--edited");
+      expect(screen.getByText("Ada")).not.toHaveAttribute("data-edited");
       expect(screen.getByText("Editable")).toBeInTheDocument();
     });
 
@@ -1054,7 +1054,7 @@ describe("ResultsPane", () => {
       fireEvent.change(screen.getByRole("textbox"), { target: { value: "B" } });
       fireEvent.keyDown(screen.getByRole("textbox"), { key: "Tab", shiftKey: true });
       expect(texts()).toEqual(["1", "a", "2", "B"]);
-      expect(grid.querySelector(".cell--cursor")?.textContent).toBe("2");
+      expect(grid.querySelector("[data-cursor]")?.textContent).toBe("2");
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       fake.push({ type: "editsAborted", runId: 1, index: 0 });
       expect(
@@ -1091,7 +1091,7 @@ describe("ResultsPane", () => {
       expect(screen.getByRole("textbox")).toHaveValue("");
       fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
       expect(screen.queryByText(/changed cell/)).not.toBeInTheDocument();
-      expect(screen.getByText("NULL")).not.toHaveClass("cell--edited");
+      expect(screen.getByText("NULL")).not.toHaveAttribute("data-edited");
       // Typing something is a change.
       fireEvent.keyDown(grid, { key: "i" });
       fireEvent.change(screen.getByRole("textbox"), { target: { value: "c" } });
@@ -1137,7 +1137,7 @@ describe("ResultsPane", () => {
       expect(screen.getByRole("complementary", { name: "Row 1" })).toBeInTheDocument();
       fireEvent.keyDown(grid, { key: "0" });
       fireEvent.keyDown(grid, { key: "i" });
-      expect(screen.getByText(KEY, { selector: ".result-toolbar-info" })).toBeInTheDocument();
+      expect(screen.getByText(KEY, { selector: `.${styles.toolbarInfo}` })).toBeInTheDocument();
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     });
 
@@ -1160,7 +1160,7 @@ describe("ResultsPane", () => {
         message: "Nothing saved: row 1 was changed or deleted since it was loaded",
       });
       expect(await screen.findByText(/row 1 was changed or deleted/)).toBeInTheDocument();
-      expect(screen.getAllByRole("row")[1]).toHaveClass("grid-row--failed");
+      expect(screen.getAllByRole("row")[1]).toHaveAttribute("data-failed");
       expect(screen.getByText("1 changed cell")).toBeInTheDocument();
     });
 
@@ -1173,7 +1173,7 @@ describe("ResultsPane", () => {
       fireEvent.keyDown(grid, { key: "j" });
       fireEvent.keyDown(grid, { key: "i" });
       expect(
-        screen.getByText("t has no primary key", { selector: ".result-toolbar-info" }),
+        screen.getByText("t has no primary key", { selector: `.${styles.toolbarInfo}` }),
       ).toBeInTheDocument();
       // No editing menu on read-only results.
       fireEvent.contextMenu(screen.getByText("a"));

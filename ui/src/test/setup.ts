@@ -1,6 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
+import grid from "../results/ResultGrid.module.css";
+import tree from "../tree/ConnectionTree.module.css";
 
 // jsdom does no layout and has no ResizeObserver; components that observe size
 // (e.g. react-resizable-panels) only need it to exist.
@@ -34,7 +36,7 @@ afterEach(() => {
 Object.defineProperty(HTMLElement.prototype, "clientHeight", {
   configurable: true,
   get() {
-    return this.matches(".tree, .grid") ? 400 : 0;
+    return this.matches(`.${tree.tree}, .${grid.grid}`) ? 400 : 0;
   },
 });
 HTMLElement.prototype.scrollTo = function (options: ScrollToOptions | number = {}, y?: number) {

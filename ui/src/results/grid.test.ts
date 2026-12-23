@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NUMBER_COLUMN, TEXT_COLUMN } from "../test/resultsSource";
 import {
-  cellClass,
+  cellKind,
   columnWidths,
   detailText,
   display,
@@ -43,9 +43,9 @@ describe("grid helpers", () => {
     expect(display(null)).toBe("NULL");
     expect(display("a\nb\r\nc")).toBe("a↵b↵c");
     expect(display("plain")).toBe("plain");
-    expect(cellClass(null, NUMBER_COLUMN)).toBe("cell cell--null");
-    expect(cellClass("1", NUMBER_COLUMN)).toBe("cell cell--number");
-    expect(cellClass("x", undefined)).toBe("cell cell--text");
+    expect(cellKind(null, NUMBER_COLUMN)).toBe("null");
+    expect(cellKind("1", NUMBER_COLUMN)).toBe("number");
+    expect(cellKind("x", undefined)).toBe("text");
   });
 
   it("clamps resized widths", () => {

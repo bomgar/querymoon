@@ -54,3 +54,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0042 | [Radix Dialog for modal prompts](0042-radix-dialog.md) | Accepted |
 | 0043 | [Radix Menu for tree and grid context menus](0043-context-menus.md) | Accepted |
 | 0044 | [Capture execution plans on a separate session](0044-execution-plans.md) | Accepted |
+| 0045 | [CSS Modules for component styles](0045-css-modules.md) | Accepted |

@@ -1,0 +1,139 @@
+.tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  /* WebKitGTK (the Linux webview) still needs the prefixed property. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Like Neovim's `Search` highlight. */
+.match {
+  background: var(--color-search-bg);
+  color: var(--color-search-fg);
+  border-radius: 2px;
+}
+
+/* The current match, like Neovim's `CurSearch`. */
+.row[aria-selected="true"] .match {
+  background: var(--color-search-current-bg);
+  color: var(--color-search-current-fg);
+}
+
+.row {
+  position: absolute;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding-right: 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.row[aria-selected="true"] {
+  background: var(--color-selection);
+}
+
+.tree:focus .row[aria-selected="true"] {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.message {
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.error {
+  color: var(--color-error);
+}
+
+.chevron {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  color: var(--color-muted);
+}
+
+.iconFill {
+  fill: currentColor;
+  fill-opacity: 0.45;
+  stroke: none;
+}
+
+.icon[data-icon="database"],
+.icon[data-icon="key"] {
+  color: var(--color-accent);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.detail {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--color-muted);
+  font-size: 11px;
+  /* Long details (index columns and conditions) shrink before the label. */
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-border);
+}
+
+.status[data-state="connected"] {
+  background: var(--color-accent);
+}
+
+.status[data-state="failed"],
+.status[data-state="invalid"] {
+  background: var(--color-error);
+}
+
+.empty {
+  margin: 0;
+  padding: 12px;
+  color: var(--color-muted);
+}
+
+.empty p {
+  margin: 0 0 8px;
+}
+
+[data-active] .label {
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+[data-default-schema] .label,
+[data-active-database] .label {
+  font-weight: 600;
+}
+
+[data-active-connection] .label {
+  font-weight: 600;
+}

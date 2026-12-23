@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import styles from "./Pane.module.css";
 
 export type PaneProps = {
   /** Shown in the pane header and used as the accessible region name. */
@@ -11,12 +12,12 @@ export type PaneProps = {
 /** A titled region of the main window. */
 export function Pane({ title, detail, children }: PaneProps) {
   return (
-    <section className="pane" aria-label={title}>
-      <header className="pane-header">
+    <section className={styles.pane} aria-label={title}>
+      <header className={styles.header}>
         <span>{title}</span>
-        {detail !== undefined && <span className="pane-detail">{detail}</span>}
+        {detail !== undefined && <span className={styles.detail}>{detail}</span>}
       </header>
-      <div className="pane-body">{children}</div>
+      <div className={styles.body}>{children}</div>
     </section>
   );
 }

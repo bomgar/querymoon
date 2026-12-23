@@ -1,0 +1,39 @@
+.error {
+  margin: 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--color-warning-fg);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+}
+
+.error p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+/* The connection header above the editor grid. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.stackBody {
+  flex: 1;
+  min-height: 0;
+}
+
+.stopped {
+  margin: 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--color-border);
+}
+
+.stopped p,
+.error p {
+  margin: 4px 0 8px;
+}
+
+.stoppedError {
+  color: var(--color-warning-fg);
+}

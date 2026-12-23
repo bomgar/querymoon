@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActiveBuffer, GroupKind, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
 import { type ConnectionActions, ConnectionTree } from "./ConnectionTree";
+import styles from "./ConnectionTree.module.css";
 import { type TreeBackend, useConnectionTree } from "./useConnectionTree";
 import { useTreeSearch } from "./useTreeSearch";
 
@@ -59,8 +60,8 @@ function actions(): ConnectionActions {
 }
 
 function text(el: Element | undefined): string {
-  const label = el?.querySelector(".tree-label")?.textContent ?? "";
-  const detail = el?.querySelector(".tree-detail")?.textContent ?? "";
+  const label = el?.querySelector(`.${styles.label}`)?.textContent ?? "";
+  const detail = el?.querySelector(`.${styles.detail}`)?.textContent ?? "";
   return label + detail;
 }
 
@@ -131,7 +132,7 @@ describe("ConnectionTree", () => {
     await waitFor(() => expect(items()).toContain("SQL files1"));
     expect(row).toHaveAttribute("aria-expanded", "true");
     const sql = screen.getByRole("treeitem", { name: /SQL files/ });
-    const chevron = sql.querySelector(".tree-chevron") as HTMLElement;
+    const chevron = sql.querySelector(`.${styles.chevron}`) as HTMLElement;
     fireEvent.click(chevron);
     await act(async () => release());
     await waitFor(() => expect(items()).toContain("report.sql"));
@@ -289,7 +290,7 @@ describe("ConnectionTree", () => {
     expect(folder).toHaveAttribute("aria-setsize", "1");
     fireEvent.keyDown(screen.getByRole("tree"), { key: "End" });
     expect(folder).toHaveAttribute("aria-selected", "true");
-    expect(message).toHaveClass("tree-error");
+    expect(message.classList).toContain(styles.error);
     fireEvent.contextMenu(message);
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.click(folder);
@@ -374,8 +375,8 @@ describe("ConnectionTree", () => {
     const fake = fakeTreeBackend([summary("pg", { engine: "postgres" })], pgChildren);
     render(<Harness backend={fake.backend} actions={actions()} />);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /pg/ }));
-    const active = await screen.findByRole("treeitem", { name: /^appactive/ });
-    expect(active).toHaveClass("tree-row--active-database");
+    const active = await screen.findByRole("treeitem", { name: /^app active/ });
+    expect(active).toHaveAttribute("data-active-database");
     expect(active).toHaveAttribute("aria-expanded", "false");
     const other = screen.getByRole("treeitem", { name: /^other/ });
     expect(other).not.toHaveAttribute("aria-expanded");
@@ -390,13 +391,13 @@ describe("ConnectionTree", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Switch to database" }));
     await waitFor(() => expect(fake.switched).toHaveLength(3));
     // The active database expands instead and offers no switch.
-    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /^appactive/ }));
+    fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /^app active/ }));
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
       "Copy nameCtrl+C",
       "Refresh connection",
     ]);
     fireEvent.keyDown(document, { key: "Escape" });
-    fireEvent.doubleClick(screen.getByRole("treeitem", { name: /^appactive/ }));
+    fireEvent.doubleClick(screen.getByRole("treeitem", { name: /^app active/ }));
     expect(await screen.findByRole("treeitem", { name: /public/ })).toBeInTheDocument();
   });
 
@@ -411,7 +412,7 @@ describe("ConnectionTree", () => {
     fireEvent.doubleClick(screen.getByRole("treeitem", { name: /^Indexes/ }));
     const index = await screen.findByRole("treeitem", { name: /users_name/ });
     expect(index).toHaveTextContent("name · unique");
-    expect(index.querySelector(".tree-icon--index")).not.toBeNull();
+    expect(index.querySelector("[data-icon='index']")).not.toBeNull();
     expect(within(index).getByText("name · unique")).toHaveAttribute("title", "name · unique");
     expect(fake.calls.at(-1)).toEqual({
       kind: "folder",
@@ -432,10 +433,10 @@ describe("ConnectionTree", () => {
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Constraints/ }));
     const primary = await screen.findByRole("treeitem", { name: /users_pkey/ });
     expect(primary).toHaveTextContent("id · primary key");
-    expect(primary.querySelector(".tree-icon--key")).not.toBeNull();
+    expect(primary.querySelector("[data-icon='key']")).not.toBeNull();
     const foreign = screen.getByRole("treeitem", { name: /users_team_fkey/ });
     expect(foreign).toHaveTextContent("team_id → teams(id) · on delete cascade");
-    expect(foreign.querySelector(".tree-icon--link")).not.toBeNull();
+    expect(foreign.querySelector("[data-icon='link']")).not.toBeNull();
   });
 
   it("shows a table's triggers in a folder", async () => {
@@ -448,7 +449,7 @@ describe("ConnectionTree", () => {
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Triggers/ }));
     const trigger = await screen.findByRole("treeitem", { name: /users_stamp/ });
     expect(trigger).toHaveTextContent("before insert or update");
-    expect(trigger.querySelector(".tree-icon--trigger")).not.toBeNull();
+    expect(trigger.querySelector("[data-icon='trigger']")).not.toBeNull();
     // A leaf: activating it does nothing (yet).
     const calls = fake.calls.length;
     fireEvent.doubleClick(trigger);
@@ -519,7 +520,7 @@ describe("ConnectionTree", () => {
     }
     const icon = (name: RegExp, icon: string) =>
       expect(
-        screen.getByRole("treeitem", { name }).querySelector(`.tree-icon--${icon}`),
+        screen.getByRole("treeitem", { name }).querySelector(`[data-icon='${icon}']`),
       ).not.toBeNull();
     expect(await screen.findByRole("treeitem", { name: /^snapshot/ })).toHaveTextContent(
       "materialized",
@@ -550,13 +551,13 @@ describe("ConnectionTree", () => {
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^users/ }));
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Columns/ }));
     const plain = await screen.findByRole("treeitem", { name: /^name/ });
-    expect(plain.querySelector(".tree-icon--column .tree-icon-fill")).not.toBeNull();
+    expect(plain.querySelector(`[data-icon="column"] .${styles.iconFill}`)).not.toBeNull();
     const key = screen.getByRole("treeitem", { name: /^id/ });
-    expect(key.querySelector(".tree-icon--key")).not.toBeNull();
-    expect(key.querySelector(".tree-icon-fill")).toBeNull();
+    expect(key.querySelector("[data-icon='key']")).not.toBeNull();
+    expect(key.querySelector(`.${styles.iconFill}`)).toBeNull();
     const foreign = screen.getByRole("treeitem", { name: /^team_id/ });
-    expect(foreign.querySelector(".tree-icon--link")).not.toBeNull();
-    expect(foreign.querySelector(".tree-icon-fill")).toBeNull();
+    expect(foreign.querySelector("[data-icon='link']")).not.toBeNull();
+    expect(foreign.querySelector(`.${styles.iconFill}`)).toBeNull();
   });
 
   it("copies, cuts, pastes, renames and deletes SQL files with OS shortcuts", async () => {
@@ -687,14 +688,14 @@ describe("ConnectionTree", () => {
       />,
     );
     const connection = await screen.findByRole("treeitem", { name: /local/ });
-    expect(connection).toHaveClass("tree-row--active-connection");
-    expect(screen.getByRole("treeitem", { name: /other/ })).not.toHaveClass(
-      "tree-row--active-connection",
+    expect(connection).toHaveAttribute("data-active-connection");
+    expect(screen.getByRole("treeitem", { name: /other/ })).not.toHaveAttribute(
+      "data-active-connection",
     );
     fireEvent.doubleClick(connection);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /SQL files/ }));
-    expect(await screen.findByRole("treeitem", { name: /report\.sql/ })).toHaveClass(
-      "tree-row--active",
+    expect(await screen.findByRole("treeitem", { name: /report\.sql/ })).toHaveAttribute(
+      "data-active",
     );
   });
 
@@ -713,7 +714,7 @@ describe("ConnectionTree", () => {
     render(<Harness backend={fake.backend} actions={a} />);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /pg/ }));
     const shop = await screen.findByRole("treeitem", { name: /shop/ });
-    expect(shop).toHaveClass("tree-row--default-schema");
+    expect(shop).toHaveAttribute("data-default-schema");
     expect(shop).toHaveTextContent("default");
     fireEvent.contextMenu(shop);
     fireEvent.click(screen.getByRole("menuitem", { name: "Clear default schema" }));

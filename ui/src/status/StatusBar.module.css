@@ -1,0 +1,13 @@
+.bar {
+  flex: none;
+  display: flex;
+  gap: 12px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.muted {
+  color: var(--color-muted);
+}

@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { copyText, type ExecutionPlan, type PlanNode } from "../backend";
+import styles from "./PlanView.module.css";
+import results from "./ResultsPane.module.css";
 
 const columns = [
   ["cost", "Cost"],
@@ -132,8 +134,8 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
     gridTemplateColumns: `minmax(max-content,1fr) repeat(${metrics.length || 1},max-content)`,
   };
   return (
-    <div className="result-set">
-      <div className="result-toolbar plan-tools">
+    <div className={results.set}>
+      <div className={`${results.toolbar} ${styles.tools}`}>
         {plan.planningMs !== null && <span>Planning {plan.planningMs} ms</span>}
         {plan.executionMs !== null && <span>Execution {plan.executionMs} ms</span>}
         <span role="status">{notice}</span>
@@ -150,13 +152,13 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
       {!hasTree && !plan.warning && (
         <p className="placeholder">SQLite reported no query plan operations.</p>
       )}
-      {plan.warning && <div className="result-error">{plan.warning}</div>}
-      <div className="plan-content">
+      {plan.warning && <div className={results.error}>{plan.warning}</div>}
+      <div className={styles.content}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: keyboard focus stays here when switching between tree and raw. */}
         {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: both dynamic roles accept a label. */}
         <div
           ref={tree}
-          className="plan-scroll"
+          className={styles.scroll}
           role={raw ? "region" : "tree"}
           aria-label="Execution plan"
           tabIndex={0}
@@ -166,8 +168,8 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
           {raw ? (
             <pre>{plan.raw}</pre>
           ) : (
-            <div className="plan-table" style={template}>
-              <div className="plan-line plan-head">
+            <div className={styles.table} style={template}>
+              <div className={`${styles.line} ${styles.head}`}>
                 <span>Operation</span>
                 {metrics.map(([key, title]) => (
                   <span key={key}>{title}</span>
@@ -180,7 +182,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
                   role="treeitem"
                   key={i}
                   id={`plan-${i}`}
-                  className="plan-line"
+                  className={styles.line}
                   aria-level={depth + 1}
                   aria-selected={selected === i}
                   aria-expanded={branch ? !closed.has(i) : undefined}
@@ -203,7 +205,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
                         {closed.has(i) ? "▸" : "▾"}
                       </button>
                     ) : (
-                      <span className="plan-leaf" />
+                      <span className={styles.leaf} />
                     )}
                     {node.operation}
                   </span>
@@ -215,7 +217,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
                           ? "Row estimate off by at least 10×"
                           : undefined;
                     return (
-                      <span key={key} className={hint ? "plan-highlight" : undefined} title={hint}>
+                      <span key={key} className={hint ? styles.highlight : undefined} title={hint}>
                         {node[key] ?? "—"}
                       </span>
                     );
@@ -225,7 +227,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
             </div>
           )}
         </div>
-        {!raw && active && <pre className="plan-detail">{details(active.node)}</pre>}
+        {!raw && active && <pre className={styles.detail}>{details(active.node)}</pre>}
       </div>
     </div>
   );

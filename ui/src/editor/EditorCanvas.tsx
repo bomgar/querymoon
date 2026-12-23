@@ -25,6 +25,7 @@ import { describeError } from "../errorForwarding";
 import { isMac } from "../platform";
 import { CursorBlinker, cursorStyle, restartsBlink } from "./blink";
 import { CursorAnimation, type Rect } from "./cursorAnimation";
+import styles from "./EditorCanvas.module.css";
 import { FOCUS_EDITOR_EVENT } from "./focus";
 import { applyMonoFont, DEFAULT_FONT, fontSpecFrom, loadBundledFont } from "./font";
 import { GridBuffer } from "./gridBuffer";
@@ -494,7 +495,7 @@ export function EditorCanvas({
     // biome-ignore lint/a11y/noStaticElementInteractions: pointer input goes to Neovim; keyboard input arrives through the textarea
     <div
       ref={containerRef}
-      className="editor-canvas"
+      className={styles.canvas}
       data-testid="editor-container"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -503,10 +504,10 @@ export function EditorCanvas({
       onContextMenu={(event) => event.preventDefault()}
     >
       <canvas ref={canvasRef} data-testid="editor-canvas" />
-      <canvas ref={overlayRef} className="editor-cursor" data-testid="editor-cursor" />
+      <canvas ref={overlayRef} className={styles.cursor} data-testid="editor-cursor" />
       <textarea
         ref={inputRef}
-        className="editor-input"
+        className={styles.input}
         aria-label="Editor input"
         autoCapitalize="off"
         autoComplete="off"

@@ -1,9 +1,9 @@
+import "./fonts.css";
+import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { installErrorForwarding } from "./errorForwarding";
-import "./fonts.css";
-import "./styles.css";
 
 installErrorForwarding();
 
