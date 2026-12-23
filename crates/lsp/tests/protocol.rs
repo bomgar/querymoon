@@ -411,6 +411,8 @@ async fn initialize_reports_capabilities() {
         result["capabilities"]["executeCommandProvider"]["commands"],
         json!([
             "querymoon.run",
+            "querymoon.explain",
+            "querymoon.explainAnalyze",
             "querymoon.cancel",
             "querymoon.commit",
             "querymoon.rollback",
@@ -968,7 +970,16 @@ async fn offers_run_code_actions() {
         .iter()
         .map(|a| a["title"].as_str().unwrap())
         .collect();
-    assert_eq!(titles, ["Run statement", "Run file", "Format statement"]);
+    assert_eq!(
+        titles,
+        [
+            "Run statement",
+            "Run file",
+            "Explain (estimated plan)",
+            "Analyze (executes read-only query)",
+            "Format statement"
+        ]
+    );
     let command = &at_cursor[0]["command"];
     assert_eq!(command["command"], "querymoon.run");
     assert_eq!(

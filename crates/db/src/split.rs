@@ -87,11 +87,12 @@ impl Scanner<'_> {
                 }
                 (Token::Trivia, j)
             }
-            // MySQL runs `/*! ... */` (versioned code) and reads `/*+ ... */`
+            // Keep MySQL and MariaDB executable comments and `/*+ ... */`
             // (optimizer hints): statement text, not comments.
             b'/' if next == Some(b'*')
                 && self.dialect == Dialect::Mysql
-                && matches!(s.get(i + 2), Some(b'!' | b'+')) =>
+                && (matches!(s.get(i + 2), Some(b'!' | b'+'))
+                    || matches!(s.get(i + 2..i + 4), Some(b"M!" | b"m!"))) =>
             {
                 (Token::Atom, self.block_comment(i))
             }
@@ -625,6 +626,104 @@ pub fn statement_at(sql: &str, statements: &[Statement], offset: usize) -> Optio
                 .iter()
                 .position(|s| s.range.start > offset && line_of(sql, s.range.start) == line)
         })
+}
+
+/// Why a statement cannot be planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unplannable {
+    /// It contains text that could hide a second statement or a token from the
+    /// checks (named for the user).
+    Text(&'static str),
+    /// Not a single statement of a kind the mode accepts.
+    Statement,
+}
+
+/// Plans use the text protocol, so fail closed on embedded delimiters and
+/// executable comments (including ones the splitter might hide). Analyze also
+/// fails closed on backslashes and lone carriage returns, where the server's
+/// quoting or line ends could differ from the scanner's and hide a word from
+/// the read-only check. A plain estimate executes nothing, and with no `;` the
+/// text is one statement, so those are allowed there. `\r\n` line ends
+/// (`fileformat=dos`) are fine: both sides end a line at the `\n`.
+pub(crate) fn plannable(sql: &str, dialect: Dialect, analyze: bool) -> Result<(), Unplannable> {
+    if sql.contains(';') {
+        return Err(Unplannable::Text("a semicolon"));
+    }
+    if sql.contains('\0') {
+        return Err(Unplannable::Text("a NUL character"));
+    }
+    if dialect == Dialect::Mysql
+        && (sql.contains("/*!") || sql.to_ascii_uppercase().contains("/*M!"))
+    {
+        return Err(Unplannable::Text("an executable comment"));
+    }
+    if analyze {
+        if sql.contains('\\') {
+            return Err(Unplannable::Text("a backslash"));
+        }
+        if sql
+            .match_indices('\r')
+            .any(|(i, _)| sql.as_bytes().get(i + 1) != Some(&b'\n'))
+        {
+            return Err(Unplannable::Text("a carriage return without a line feed"));
+        }
+    }
+    let tokens = significant(sql, dialect);
+    let Some(Sig::Word(head)) = tokens.first() else {
+        return Err(Unplannable::Statement);
+    };
+    let accepted = if analyze {
+        matches!(head.as_str(), "SELECT" | "WITH")
+            && !tokens.iter().enumerate().any(|(i, token)| match token {
+                // Both names can also introduce scalar string functions.
+                Sig::Word(w) if w == "REPLACE" || (dialect == Dialect::Mysql && w == "INSERT") => {
+                    tokens.get(i + 1) != Some(&Sig::Punct(b'('))
+                }
+                // FOR also specifies a length in SUBSTRING and OVERLAY.
+                // Reject locking clauses and MariaDB's NEXT VALUE FOR sequence.
+                Sig::Word(w) if w == "FOR" => {
+                    matches!(tokens.get(i + 1), Some(Sig::Word(next)) if matches!(next.as_str(), "UPDATE" | "SHARE" | "NO" | "KEY"))
+                        || matches!(&tokens[..i], [.., Sig::Word(a), Sig::Word(b)] if a == "NEXT" && b == "VALUE")
+                }
+                Sig::Word(w) => matches!(
+                    w.as_str(),
+                    "INSERT"
+                        | "DELETE"
+                        | "UPDATE"
+                        | "MERGE"
+                        | "UPSERT"
+                        | "INTO"
+                        | "LOCK"
+                        | "NEXTVAL"
+                        | "SETVAL"
+                        | "OUTFILE"
+                        | "DUMPFILE"
+                ),
+                // MySQL variables can be assigned in SELECT. PostgreSQL uses
+                // @ in operators such as JSON containment (@>).
+                Sig::Punct(b'@') => dialect == Dialect::Mysql,
+                Sig::Semicolon => true,
+                _ => false,
+            })
+    } else {
+        matches!(
+            head.as_str(),
+            "SELECT"
+                | "WITH"
+                | "VALUES"
+                | "TABLE"
+                | "UPDATE"
+                | "INSERT"
+                | "DELETE"
+                | "MERGE"
+                | "REPLACE"
+        )
+    };
+    if accepted {
+        Ok(())
+    } else {
+        Err(Unplannable::Statement)
+    }
 }
 
 #[cfg(test)]

@@ -2124,3 +2124,97 @@ async fn shows_ddl_that_recreates_the_objects() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn explain_join_and_lookup() {
+    use querymoon_db::explain::{Mode, capture};
+    let (config, password) = require_postgres!();
+    let target = ConnectTarget::Postgres { config, password };
+    let setup = Session::connect(&target).await.unwrap();
+    let t = format!("qm_plan_{}", std::process::id());
+    setup
+        .execute(&format!("create table {t}(id int primary key, v int)"), 1)
+        .await
+        .unwrap();
+    setup
+        .execute(
+            &format!("insert into {t} select i,i from generate_series(1,10000) i"),
+            1,
+        )
+        .await
+        .unwrap();
+    for mode in [Mode::Estimate, Mode::Analyze] {
+        for sql in [
+            format!("select * from {t} a join {t} b on a.v=b.id"),
+            format!("select substring(v::text from 1 for 3) from {t} where id=2"),
+        ] {
+            let p = capture(Session::connect(&target).await.unwrap(), &sql, mode)
+                .await
+                .unwrap();
+            assert!(p.raw.contains("Node Type") && p.nodes[0].cost.is_some());
+            assert_eq!(p.nodes[0].actual.is_some(), mode == Mode::Analyze);
+            if sql.contains("join") {
+                assert_eq!(p.nodes[1].parent, Some(0));
+            } else {
+                assert!(p.raw.contains("Index"));
+            }
+        }
+    }
+    let json = capture(
+        Session::connect(&target).await.unwrap(),
+        "select '{}'::jsonb @> '{}'::jsonb",
+        Mode::Analyze,
+    )
+    .await
+    .unwrap();
+    assert_eq!(json.nodes[0].actual.as_deref(), Some("1"));
+    // A real, decodable plan larger than the grid cell cap. Plain Explain
+    // can plan a write without executing it.
+    let marker = "x".repeat(MAX_CELL_CHARS + 100);
+    let update = format!("update {t} set v=42 where v::text='{marker}'");
+    let large = capture(
+        Session::connect(&target).await.unwrap(),
+        &update,
+        Mode::Estimate,
+    )
+    .await
+    .unwrap();
+    assert!(large.warning.is_none() && large.raw.contains(&marker));
+    assert!(
+        large
+            .nodes
+            .iter()
+            .any(|node| node.details.contains(&marker))
+    );
+    let err = capture(
+        Session::connect(&target).await.unwrap(),
+        "select nonexistent_field",
+        Mode::Estimate,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.position, Some(7));
+    setup.execute(&format!("drop table {t}"), 1).await.unwrap();
+    setup.close().await;
+}
+
+#[tokio::test]
+async fn cancel_explain_analyze() {
+    use querymoon_db::explain::{Mode, capture};
+    let (config, password) = require_postgres!();
+    let session = Session::connect(&ConnectTarget::Postgres { config, password })
+        .await
+        .unwrap();
+    session.prepare_execution().await.unwrap();
+    let cancel = session.canceller();
+    let plan = capture(session, "select pg_sleep(30)", Mode::Analyze);
+    tokio::select! {
+        result=plan=>assert!(result.unwrap_err().message.contains("cancel")),
+        ()=async{
+            for _ in 0..30{
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                cancel.cancel().await;
+            }
+        }=>panic!("cancel did not reach Analyze")
+    }
+}

@@ -582,3 +582,39 @@ async fn updates_report_matched_rows() {
         .unwrap_err();
     assert_eq!(err.message, "not an UPDATE statement");
 }
+
+#[tokio::test]
+async fn explain_join_and_lookup() {
+    use querymoon_db::explain::{Mode, capture};
+    for sql in [
+        "select * from numbers join items on n=id",
+        "select * from items where id=2",
+        "select * from items where id in (select n from numbers)",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let p = capture(session(&dir).await, sql, Mode::Estimate)
+            .await
+            .unwrap();
+        assert!(
+            p.raw.contains("SEARCH") && p.nodes[0].cost.is_none(),
+            "{p:?}"
+        );
+        if sql.contains(" in ") {
+            assert!(p.nodes.iter().any(|n| n.parent.is_some()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn empty_sqlite_plans_are_valid() {
+    use querymoon_db::explain::{Mode, capture};
+    for sql in ["insert into numbers values (42)", "delete from numbers"] {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = capture(session(&dir).await, sql, Mode::Estimate)
+            .await
+            .unwrap();
+        assert!(plan.warning.is_none());
+        assert_eq!(plan.nodes, []);
+        assert_eq!(plan.raw, "[]");
+    }
+}

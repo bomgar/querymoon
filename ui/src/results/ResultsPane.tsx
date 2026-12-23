@@ -13,6 +13,7 @@ import {
   summarize,
   tabLabel,
 } from "./model";
+import { PlanView } from "./PlanView";
 import { type GridEditing, ResultGrid } from "./ResultGrid";
 import { ResultToolbar } from "./ResultToolbar";
 import { RowDetail } from "./RowDetail";
@@ -253,6 +254,7 @@ function StatementView({
         </div>
       );
     case "done":
+      if (statement.plan) return <PlanView key={run.runId} plan={statement.plan} />;
       if (statement.columns === null) {
         return <p className="placeholder">{summarize(statement)}</p>;
       }
@@ -290,7 +292,7 @@ function RunView({
           results={results}
         />
       )}
-      {run.statements.length > 1 && (
+      {(run.statements.length > 1 || statement?.plan) && (
         <div className="result-tabs" role="tablist" aria-label="Statements">
           {run.statements.map((s, i) => (
             <button
@@ -303,7 +305,7 @@ function RunView({
               title={s.sql}
               onClick={() => results.select(path, i)}
             >
-              {tabLabel(s.sql, i)}
+              {s.plan ? "Execution Plan" : tabLabel(s.sql, i)}
             </button>
           ))}
         </div>

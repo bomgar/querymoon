@@ -36,6 +36,8 @@ local state = {
 
 -- What each mapping action does: mode and <Plug> mapping.
 local actions = {
+  explain = { mode = { "n", "x" }, plug = "<Plug>(querymoon-explain)", desc = "Explain (estimated plan)" },
+  explain_analyze = { mode = { "n", "x" }, plug = "<Plug>(querymoon-explain-analyze)", desc = "Analyze (executes read-only query)" },
   statement = { mode = "n", plug = "<Plug>(querymoon-run-statement)", desc = "Run SQL statement" },
   selection = { mode = "x", plug = "<Plug>(querymoon-run-selection)", desc = "Run selected SQL" },
   file = { mode = "n", plug = "<Plug>(querymoon-run-file)", desc = "Run SQL file" },
@@ -178,7 +180,7 @@ end
 --- Runs SQL in the current buffer: mode is "statement" (under the cursor),
 --- "selection" (the last visual selection, or the whole lines `lines` =
 --- { first, last } (1-based, inclusive) when given) or "file".
-function M.run(mode, lines)
+function M.run(mode, lines, command)
   local buf = vim.api.nvim_get_current_buf()
   local client = client_for(buf)
   if not client then
@@ -204,7 +206,7 @@ function M.run(mode, lines)
   else
     error("querymoon.run: unknown mode " .. tostring(mode))
   end
-  client:request("workspace/executeCommand", { command = "querymoon.run", arguments = { args } }, nil, buf)
+  client:request("workspace/executeCommand", { command = command or "querymoon.run", arguments = { args } }, nil, buf)
 end
 
 --- The client command `querymoon.format` of the "Format statement" / "Format
@@ -467,7 +469,7 @@ local function define_commands()
   vim.keymap.set("n", actions.rollback.plug, M.rollback, { desc = actions.rollback.desc })
   vim.keymap.set("n", actions.auto_commit.plug, M.toggle_auto_commit, { desc = actions.auto_commit.desc })
 
-  vim.api.nvim_create_user_command("QuerymoonRun", function(cmd)
+  local function run_range(cmd, command)
     if cmd.range > 0 then
       -- The range is the last visual selection's lines (`:'<,'>`, typed after
       -- selecting): run the selection itself, characterwise included. Any other
@@ -475,14 +477,24 @@ local function define_commands()
       local s = vim.api.nvim_buf_get_mark(0, "<")[1]
       local e = vim.api.nvim_buf_get_mark(0, ">")[1]
       if s > 0 and math.min(s, e) == cmd.line1 and math.max(s, e) == cmd.line2 then
-        M.run("selection")
+        M.run("selection", nil, command)
       else
-        M.run("selection", { cmd.line1, cmd.line2 })
+        M.run("selection", { cmd.line1, cmd.line2 }, command)
       end
     else
-      M.run("statement")
+      M.run("statement", nil, command)
     end
-  end, { range = true, desc = "Run the SQL statement under the cursor, or the lines in the range" })
+  end
+  vim.api.nvim_create_user_command("QuerymoonRun", run_range, { range = true, desc = actions.statement.desc })
+  local function plan_command(action, name, command)
+    vim.api.nvim_create_user_command(name, function(cmd)
+      run_range(cmd, command)
+    end, { range = true, desc = action.desc })
+    vim.keymap.set("n", action.plug, "<Cmd>" .. name .. "<CR>", { desc = action.desc })
+    vim.keymap.set("x", action.plug, ":" .. name .. "<CR>", { silent = true, desc = action.desc })
+  end
+  plan_command(actions.explain, "QuerymoonExplain", "querymoon.explain")
+  plan_command(actions.explain_analyze, "QuerymoonExplainAnalyze", "querymoon.explainAnalyze")
   vim.api.nvim_create_user_command("QuerymoonRunFile", function()
     M.run("file")
   end, { desc = "Run the whole SQL file" })
@@ -582,6 +594,8 @@ local welcome_actions = {
   { "statement", "run the statement under the cursor" },
   { "selection", "run the selection (visual mode)" },
   { "file", "run the whole file" },
+  { "explain", "show the estimated plan (statement or selection)" },
+  { "explain_analyze", "execute a read-only query and show the actual plan" },
   { "cancel", "cancel the running SQL" },
   { "commit", "commit the transaction" },
   { "rollback", "roll back the transaction" },
@@ -621,6 +635,7 @@ function M._welcome_lines()
     add(("  %-" .. width .. "s  %s"):format(row[1], row[2]), "Special", 2, 2 + #row[1])
   end
   add("  :QuerymoonRun  :QuerymoonRunFile  :QuerymoonCancel", "Special", 2)
+  add("  :QuerymoonExplain  :QuerymoonExplainAnalyze", "Special", 2)
   add("  :QuerymoonCommit  :QuerymoonRollback  :QuerymoonAutoCommit", "Special", 2)
   add("")
   if state.working_dir then

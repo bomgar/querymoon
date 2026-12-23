@@ -339,6 +339,36 @@ describe("results reducer", () => {
     expect(unknown).toBe(rejected);
   });
 
+  it("keeps a captured plan as the statement's result", () => {
+    const node = {
+      parent: null,
+      operation: "Seq Scan",
+      details: "",
+      timeMs: null,
+      cost: "1.5",
+      estimated: "10",
+      actual: null,
+      loops: null,
+    };
+    const plan = { raw: "[]", warning: null, planningMs: null, executionMs: null, nodes: [node] };
+    const state = apply(
+      { ...started, statements: ["select n from t"], readOnly: [true] },
+      {
+        type: "statementFinished",
+        runId: 1,
+        index: 0,
+        elapsedMs: 3,
+        result: { type: "plan", plan },
+      },
+    );
+    const statement = run(state).statements[0] as StatementState;
+    expect(statement).toMatchObject({ status: "done", plan, columns: null });
+    expect(summarize(statement)).toBe("Execution Plan · 1 operation · 3 ms");
+    expect(summarize({ ...statement, plan: { ...plan, nodes: [node, node] } })).toBe(
+      "Execution Plan · 2 operations · 3 ms",
+    );
+  });
+
   it("shows results closed because another statement ran as complete as loaded", () => {
     const twoQueries = { ...started, statements: ["select n from t", "select n from u"] };
     let state = apply(

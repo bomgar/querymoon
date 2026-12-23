@@ -1,6 +1,7 @@
 import type {
   Cell,
   Editability,
+  ExecutionPlan,
   Page,
   QueryEvent,
   ResultColumn,
@@ -133,6 +134,7 @@ export function rowEdits(statement: StatementState): RowEdit[] {
 
 /** One statement of a run, as the panel shows it. */
 export type StatementState = {
+  plan?: ExecutionPlan;
   sql: string;
   /** It only reads: sorting and export (which run it again) are offered. */
   readOnly: boolean;
@@ -219,6 +221,8 @@ function finished(
 ): StatementState {
   const base = { ...statement, elapsedMs };
   switch (result.type) {
+    case "plan":
+      return { ...base, status: "done", plan: result.plan };
     case "error":
       return { ...base, status: "error", message: result.message };
     case "cancelled":
@@ -630,6 +634,8 @@ export function summarize(statement: StatementState): string {
     case "error":
       return `Failed${time}`;
     case "done":
+      if (statement.plan)
+        return `Execution Plan · ${plural(statement.plan.nodes.length, "operation")}${time}`;
       if (statement.columns !== null) {
         const rows = plural(statement.rows.length, "row");
         if (statement.rowsDropped !== null) {

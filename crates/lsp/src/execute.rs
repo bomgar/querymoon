@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use tower_lsp_server::ls_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 
-/// Command that runs SQL; arguments: one [`RunArgs`].
+/// Plan and run commands take one [`RunArgs`].
+pub const EXPLAIN_COMMAND: &str = "querymoon.explain";
+pub const ANALYZE_COMMAND: &str = "querymoon.explainAnalyze";
 pub const RUN_COMMAND: &str = "querymoon.run";
 /// Command that cancels the running SQL of a document; arguments: one [`CancelArgs`].
 pub const CANCEL_COMMAND: &str = "querymoon.cancel";
@@ -177,6 +179,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A run handed to the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRequest {
+    pub explain: Option<querymoon_db::explain::Mode>,
     pub uri: String,
     pub path: Option<PathBuf>,
     pub connection: ConnectionId,
@@ -213,6 +216,10 @@ pub trait Executor: Send + Sync + 'static {
     ///
     /// The connection does not exist or its config is invalid.
     fn dialect(&self, connection: &ConnectionId) -> Result<Dialect, String>;
+
+    fn supports_analyze<'a>(&'a self, connection: &'a ConnectionId) -> BoxFuture<'a, bool> {
+        Box::pin(async move { matches!(self.dialect(connection), Ok(Dialect::Postgres)) })
+    }
 
     /// Runs the statements in order, stopping at the first failure.
     fn run(&self, request: RunRequest, progress: ProgressSink) -> BoxFuture<'_, RunOutcome>;
@@ -368,6 +375,33 @@ mod tests {
             plan(TEXT, Dialect::Postgres, &a, Encoding::Utf16),
             Err(PlanError::MissingArgument(..))
         ));
+    }
+
+    #[test]
+    fn mariadb_executable_comments_survive_planning_for_validation() {
+        use querymoon_db::explain::{Mode, validate};
+        let mut cursor = args(RunMode::Statement);
+        cursor.position = Some(Position::new(0, 3));
+        for sql in [
+            "select * from t /*M! WHERE id = 1 */",
+            "/*M! SQL */ select 1",
+        ] {
+            let planned = plan(sql, Dialect::Mysql, &cursor, Encoding::Utf8).unwrap();
+            assert_eq!(sqls(&planned), [sql]);
+            for mode in [Mode::Estimate, Mode::Analyze] {
+                assert!(validate(&planned[0].sql, Dialect::Mysql, mode).is_err());
+            }
+        }
+        let mut selection = args(RunMode::Selection);
+        selection.range = Some(Range::new(Position::new(0, 0), Position::new(1, 0)));
+        let planned = plan(
+            "select 1; /*M! SELECT 2 */;",
+            Dialect::Mysql,
+            &selection,
+            Encoding::Utf8,
+        )
+        .unwrap();
+        assert_eq!(sqls(&planned), ["select 1", "/*M! SELECT 2 */"]);
     }
 
     #[test]

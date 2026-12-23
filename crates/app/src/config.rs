@@ -38,6 +38,8 @@ pub struct Keymaps {
     pub run_selection: String,
     /// Normal mode: run the whole file.
     pub run_file: String,
+    pub explain: String,
+    pub explain_analyze: String,
     /// Normal mode: cancel the running query.
     pub cancel: String,
     /// Normal mode: commit the connection's transaction.
@@ -59,6 +61,8 @@ impl Default for Keymaps {
             run_statement: "<C-CR>".into(),
             run_selection: "<C-CR>".into(),
             run_file: "<C-S-CR>".into(),
+            explain: "<C-F5>".into(),
+            explain_analyze: "<C-S-F5>".into(),
             cancel: "<C-F2>".into(),
             commit: "<C-F3>".into(),
             rollback: "<C-F4>".into(),
@@ -77,6 +81,8 @@ impl Keymaps {
             ("statement", &self.run_statement),
             ("selection", &self.run_selection),
             ("file", &self.run_file),
+            ("explain", &self.explain),
+            ("explain_analyze", &self.explain_analyze),
             ("cancel", &self.cancel),
             ("commit", &self.commit),
             ("rollback", &self.rollback),
@@ -245,6 +251,8 @@ mod tests {
                 ("statement".to_owned(), "<C-CR>".to_owned()),
                 ("selection".to_owned(), "<C-CR>".to_owned()),
                 ("file".to_owned(), "<C-S-CR>".to_owned()),
+                ("explain".to_owned(), "<C-F5>".to_owned()),
+                ("explain_analyze".to_owned(), "<C-S-F5>".to_owned()),
                 ("cancel".to_owned(), "<C-F2>".to_owned()),
                 ("commit".to_owned(), "<C-F3>".to_owned()),
                 ("rollback".to_owned(), "<C-F4>".to_owned()),
