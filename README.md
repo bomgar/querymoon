@@ -295,7 +295,8 @@ end
 - **Files and windows** are Neovim's: buffers, splits, tabs and your plugins work as
   usual.
 - **Mouse and IME:** clicks, drags and scrolling are forwarded when `mouse` is
-  enabled (Neovim's default); dead keys and input methods are supported.
+  enabled (Neovim's default). Set `mousescroll` in Neovim to adjust the distance
+  per wheel notch (three lines by default). Dead keys and input methods are supported.
 - **Paste like in a terminal:** Ctrl+Shift+V or Shift+Insert (Linux) and Cmd+V
   (macOS) paste the clipboard; on Linux a middle click pastes the primary
   selection at the cursor. The text is sent as a paste (`nvim_paste`, like a

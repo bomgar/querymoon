@@ -25,6 +25,26 @@ describe("mouse helpers", () => {
 });
 
 describe("WheelAccumulator", () => {
+  it("forwards WebKitGTK notches independently of font size and pixel distance", () => {
+    const wheel = new WheelAccumulator();
+    const notch = { deltaX: 0, deltaY: 124, deltaMode: 0, wheelDeltaY: -120 };
+    for (const height of [14, 24]) {
+      expect(wheel.add(notch, { ...m, height })).toEqual(["down"]);
+      expect(wheel.add({ ...notch, deltaY: -200, wheelDeltaY: 240 }, { ...m, height })).toEqual([
+        "up",
+        "up",
+      ]);
+    }
+  });
+
+  it("accumulates smooth WebKit deltas without losing a subsequent opposite notch", () => {
+    const wheel = new WheelAccumulator();
+    const smooth = { deltaX: 0, deltaY: 12.4, deltaMode: 0, wheelDeltaY: -12 };
+    expect(wheel.add(smooth, m)).toEqual([]);
+    expect(wheel.add(smooth, m)).toEqual(["down"]);
+    expect(wheel.add({ ...smooth, deltaY: -124, wheelDeltaY: 120 }, m)).toEqual(["up"]);
+  });
+
   it("accumulates pixel deltas into whole cells", () => {
     const wheel = new WheelAccumulator();
     expect(wheel.add({ deltaX: 0, deltaY: 15, deltaMode: 0 }, m)).toEqual([]);

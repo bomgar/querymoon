@@ -508,6 +508,16 @@ describe("EditorCanvas", () => {
       expect(fake.mouse).not.toHaveBeenCalled();
     });
 
+    it("uses the native WebKit wheel count for a discrete notch", () => {
+      const { fake, container } = setupMouse();
+      const event = new WheelEvent("wheel", { bubbles: true, deltaY: 124, clientX: 9 });
+      Object.defineProperty(event, "wheelDeltaY", { value: -120 });
+      fireEvent(container, event);
+      expect(fake.mouse.mock.calls.map(([input]) => input)).toEqual([
+        { button: "wheel", action: "down", modifier: "", row: 0, col: 1 },
+      ]);
+    });
+
     it("turns wheel deltas into scroll steps at the pointer's cell", () => {
       const { fake, container } = setupMouse();
       fireEvent.wheel(container, {

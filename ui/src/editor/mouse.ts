@@ -34,6 +34,14 @@ const MAX_STEPS = 20;
 /** Lines per page for page-based wheel deltas. */
 const LINES_PER_PAGE = 20;
 
+// WebKit reports a discrete notch as 120 wheel units even when the pixel
+// distance varies with the viewport. The native event uses the opposite sign.
+const UNITS_PER_NOTCH = 120;
+
+type WheelDelta = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode"> & {
+  readonly wheelDeltaY?: number;
+};
+
 /**
  * Turns wheel deltas into whole scroll steps. Trackpads send many small pixel
  * deltas; they are accumulated until they add up to a cell.
@@ -42,7 +50,7 @@ export class WheelAccumulator {
   private x = 0;
   private y = 0;
 
-  add(e: { deltaX: number; deltaY: number; deltaMode: number }, m: CellMetrics): WheelAction[] {
+  add(e: WheelDelta, m: CellMetrics): WheelAction[] {
     const [dx, dy] =
       e.deltaMode === 1
         ? [e.deltaX, e.deltaY]
@@ -50,11 +58,19 @@ export class WheelAccumulator {
           ? [e.deltaX * LINES_PER_PAGE, e.deltaY * LINES_PER_PAGE]
           : [e.deltaX / m.width, e.deltaY / m.height];
     this.x += dx;
-    this.y += dy;
     const stepsX = Math.trunc(this.x);
-    const stepsY = Math.trunc(this.y);
+    const notches = -(e.wheelDeltaY ?? 0) / UNITS_PER_NOTCH;
+    let stepsY: number;
+    if (e.deltaMode === 0 && notches && Number.isInteger(notches)) {
+      // A partial trackpad gesture must not swallow a notch in the other direction.
+      stepsY = notches;
+      this.y = 0;
+    } else {
+      this.y += dy;
+      stepsY = Math.trunc(this.y);
+      this.y -= stepsY;
+    }
     this.x -= stepsX;
-    this.y -= stepsY;
     const repeat = (n: number, action: WheelAction) =>
       Array.from({ length: Math.min(MAX_STEPS, Math.abs(n)) }, () => action);
     return [
