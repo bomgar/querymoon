@@ -132,6 +132,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 ### Result grid
 - Virtualized grid with type-aware cells, resizable and reorderable columns,
   row detail view with formatted JSON.
+- The resizable row-number column stays pinned at the left edge when scrolling
+  horizontally.
 - Sorting re-runs the statement with `ORDER BY` (correct for the whole result);
   only read-only statements are run again (sort, export).
 - Vim-like keys inside the grid; select cells, rows or columns, or select a

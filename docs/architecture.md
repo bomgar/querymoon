@@ -164,7 +164,9 @@ The connection tree and result grid share `ui/src/useVirtualRows.ts` (ADR 0041).
 TanStack Virtual tracks the vertical viewport and overscan. The tree maps keys
 to display indices after inserting loading and error rows. Keyboard navigation
 uses the original flattened nodes. The grid accounts for its sticky header and
-requests more rows based on the visible range.
+requests more rows based on the visible range. The row headers and corner cell
+use CSS sticky positioning within the same scroll container and share a column
+width with the rest of the table layout.
 
 The tree loads children lazily, one level per expand (`Connections::children`):
 connection → (PostgreSQL: databases →) schemas (MySQL: its databases, ADR 0030) → groups

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
 import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu";
 import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
@@ -115,6 +115,7 @@ export function ResultGrid({
   editing,
 }: ResultGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
   // Widths the user dragged, by column index (in `columns`).
   const [resized, setResized] = useState<Record<number, number>>({});
   // Display order: position → index in `columns`.
@@ -153,8 +154,21 @@ export function ResultGrid({
   }, []);
   const fitted = useMemo(() => columnWidths(columns, rows), [columns, rows]);
   const widths = fitted.map((w, i) => resized[i] ?? w);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const measure = () => setViewportWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   // The row-number column grows with the row count unless the user resized it.
-  const numberWidth = resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length);
+  // Cap the displayed width so the pinned column cannot cover all the data.
+  const numberWidth = Math.min(
+    resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length),
+    viewportWidth > 0 ? Math.floor(viewportWidth / 2) : Infinity,
+  );
   const shown = order.filter((i) => i < columns.length);
   const startCorner = (cell: Cursor, shift: boolean) =>
     shift ? (rangeAnchor(selection, shown) ?? cell) : cell;
@@ -192,12 +206,11 @@ export function ResultGrid({
       return;
     }
     virtual.scrollToIndex(cursor.row);
-    const left =
-      numberWidth + shown.slice(0, cursor.col).reduce((sum, i) => sum + (widths[i] ?? 0), 0);
+    const left = shown.slice(0, cursor.col).reduce((sum, i) => sum + (widths[i] ?? 0), 0);
     const width = widths[shown[cursor.col] ?? 0] ?? 0;
     // The row numbers stay in view on the left; scroll the rest.
     element.scrollLeft = scrollToSpan(
-      left - numberWidth,
+      left,
       width,
       element.scrollLeft,
       Math.max(0, element.clientWidth - numberWidth),
@@ -214,6 +227,9 @@ export function ResultGrid({
     if (reason !== null) {
       editing.onRefused(reason);
       return;
+    }
+    if (!replace) {
+      reveal({ row, col });
     }
     setCursorCol(col);
     onSelect?.(row);

@@ -462,21 +462,37 @@ describe("ResultsPane", () => {
     }
   });
 
-  it("resizes the row-number column", async () => {
+  it("resizes the row-number column in the header and body after horizontal scrolling", async () => {
     const { fake } = await setup();
-    fake.push(startRun(["select n, name from t"]), rows(0, [["1", "Ada"]]));
-    const numberWidth = () =>
-      (
-        screen.getByRole("table").querySelector("thead tr") as HTMLElement
-      ).style.gridTemplateColumns.split(" ")[0];
-    const before = numberWidth();
+    const viewport = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    try {
+      fake.push(startRun(["select n, name from t"]), rows(0, [["1", "Ada"]]));
+    } finally {
+      viewport.mockRestore();
+    }
+    const table = screen.getByRole("table");
+    const grid = table.parentElement as HTMLElement;
+    grid.scrollLeft = 80;
+    fireEvent.scroll(grid);
+
+    const header = screen.getByRole("columnheader", { name: "Row number" }).parentElement;
+    const row = screen.getByRole("rowheader", { name: "1" }).parentElement;
+    const numberWidth = (element: HTMLElement | null) =>
+      element?.style.gridTemplateColumns.split(" ")[0];
+    const before = numberWidth(header) ?? "0";
     const grip = screen.getByTestId("resize-number");
     fireEvent.pointerDown(grip, { clientX: 10, pointerId: 1 });
     fireEvent.pointerMove(grip, { clientX: 40, pointerId: 1 });
-    fireEvent.pointerUp(grip, { clientX: 40, pointerId: 1 });
-    expect(numberWidth()).toBe(`${Number.parseInt(before ?? "0", 10) + 30}px`);
+    const resized = `${Number.parseInt(before, 10) + 30}px`;
+    expect(numberWidth(header)).toBe(resized);
+    expect(numberWidth(row)).toBe(resized);
+    fireEvent.pointerMove(grip, { clientX: 300, pointerId: 1 });
+    fireEvent.pointerUp(grip, { clientX: 300, pointerId: 1 });
+    expect(numberWidth(header)).toBe("100px");
+    expect(numberWidth(row)).toBe("100px");
     fireEvent.doubleClick(grip);
-    expect(numberWidth()).toBe(before);
+    expect(numberWidth(header)).toBe(before);
+    expect(numberWidth(row)).toBe(before);
   });
 
   it("sorts by re-running when a header is clicked", async () => {
@@ -943,8 +959,11 @@ describe("ResultsPane", () => {
       expect(fake.editabilityAsked).toEqual([{ runId: 1, index: 0 }]);
       fireEvent.keyDown(grid, { key: "j" });
       fireEvent.keyDown(grid, { key: "l" });
+      grid.scrollLeft = 1000;
+      fireEvent.scroll(grid);
       fireEvent.keyDown(grid, { key: "i" });
       const input = screen.getByRole("textbox", { name: "New value of name" });
+      expect(grid.scrollLeft).toBeLessThan(1000);
       expect(input).toHaveValue("a");
       await userEvent.clear(input);
       await userEvent.type(input, "Ada{Enter}");
