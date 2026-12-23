@@ -442,6 +442,17 @@ impl Execution {
         connection: &ConnectionId,
         cancelled: &Arc<AtomicBool>,
     ) -> Option<RunningGuard> {
+        self.claim_session(connection, cancelled, false)
+    }
+
+    // Publish the session choice atomically with the claim. Even a transient
+    // busy error makes the results panel give up paging a different buffer.
+    fn claim_session(
+        &self,
+        connection: &ConnectionId,
+        cancelled: &Arc<AtomicBool>,
+        separate: bool,
+    ) -> Option<RunningGuard> {
         let mut running = lock(&self.running);
         if running.contains_key(connection) {
             return None;
@@ -449,7 +460,7 @@ impl Execution {
         running.insert(
             connection.clone(),
             Running {
-                separate: false,
+                separate,
                 cancelled: Arc::clone(cancelled),
                 canceller: None,
             },
@@ -1108,7 +1119,9 @@ impl Execution {
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         // Busy from here on, so a cancel while connecting is not lost.
-        let Some(guard) = self.claim(&request.connection, &cancelled) else {
+        let Some(guard) =
+            self.claim_session(&request.connection, &cancelled, request.explain.is_some())
+        else {
             return reject(format!(
                 "A query is already running on {connection_id}; cancel it first"
             ));
@@ -1118,9 +1131,6 @@ impl Execution {
                 return reject("Select exactly one statement".into());
             }
             self.displace_grid(&request).await;
-            if let Some(run) = lock(&self.running).get_mut(&request.connection) {
-                run.separate = true;
-            }
             return self.run_plan(&request, mode, &guard, &progress).await;
         }
         let session = match self.sessions.session(&request.connection).await {
@@ -1736,6 +1746,13 @@ mod tests {
             .run(request("plan-gate", &["select v from n"]), sink().0)
             .await;
         let result_id = open_result_id(&lock(&f.events));
+        // Immediately after the claim, before the plan has started connecting.
+        let guard = f
+            .execution
+            .claim_session(&db, &Arc::default(), true)
+            .unwrap();
+        assert!(f.execution.fetch(&db, result_id).await.unwrap().more);
+        drop(guard);
         let mut plan = request("plan-gate", &["select 1"]);
         plan.path = Some("/w/other.sql".into());
         plan.explain = Some(explain::Mode::Estimate);
