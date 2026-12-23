@@ -3,7 +3,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogOutline, ConnectionSummary, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
-import { ConnectionTree, TYPE_AHEAD_MS } from "./ConnectionTree";
+import { ConnectionTree } from "./ConnectionTree";
 import styles from "./ConnectionTree.module.css";
 import { searchStatus } from "./TreeSearchBox";
 import { type TreeBackend, useConnectionTree } from "./useConnectionTree";
@@ -174,27 +174,30 @@ describe("tree search", () => {
   });
 });
 
-describe("type-ahead", () => {
-  it("jumps to rows starting with the typed characters", async () => {
-    setup([summary("alpha"), summary("beta"), summary("bravo")]);
-    await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(3));
-    const tree = screen.getByRole("tree");
-    let now = 10_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    fireEvent.keyDown(tree, { key: "b" });
-    expect(selected()).toBe("beta");
-    now += 100;
-    fireEvent.keyDown(tree, { key: "r" });
-    expect(selected()).toBe("bravo");
-    now += TYPE_AHEAD_MS + 1;
-    fireEvent.keyDown(tree, { key: "a" });
-    expect(selected()).toBe("alpha");
-    now += TYPE_AHEAD_MS + 1;
-    // A space starts nothing; unknown prefixes keep the selection.
-    fireEvent.keyDown(tree, { key: " " });
-    fireEvent.keyDown(tree, { key: "z" });
-    expect(selected()).toBe("alpha");
-  });
+it("reserves letters for commands and jumps among visible rows", async () => {
+  setup([summary("alpha"), summary("beta"), summary("gamma")]);
+  await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(3));
+  const tree = screen.getByRole("tree");
+  const press = (key: string, ctrlKey = false) => fireEvent.keyDown(tree, { key, ctrlKey });
+  Object.defineProperty(tree, "clientHeight", { value: 88 });
+  tree.focus();
+  press("j");
+  press("b");
+  expect(selected()).toBe("alpha");
+  press("d", true);
+  expect(selected()).toBe("gamma");
+  press("u", true);
+  expect(selected()).toBe("alpha");
+  press("G");
+  press("k");
+  expect(selected()).toBe("beta");
+  press("g");
+  box().focus();
+  tree.focus();
+  press("g");
+  expect(selected()).toBe("beta");
+  press("g");
+  expect(selected()).toBe("alpha");
 });
 
 describe("searchStatus", () => {

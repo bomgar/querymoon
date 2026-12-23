@@ -138,3 +138,24 @@ it("explains an empty SQLite plan and keeps the raw result copyable", async () =
   expect(copyText).toHaveBeenCalledWith("[]");
   expect(await screen.findByText("Copied")).toBeInTheDocument();
 });
+
+it("pages through visible operations and shows only the active view's bindings", async () => {
+  render(<PlanView plan={plan} />);
+  const tree = screen.getByRole("tree");
+  tree.focus();
+  await userEvent.keyboard("o");
+  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+  await userEvent.keyboard("o{Control>}d{/Control}");
+  expect(tree).toHaveAttribute("aria-activedescendant", "plan-1");
+  await userEvent.keyboard("?");
+  const dialog = screen.getByRole("dialog", { name: "Execution plan shortcuts" });
+  expect(dialog).toHaveTextContent("zM zR");
+  expect(dialog).not.toHaveTextContent("Context menu");
+  await userEvent.keyboard("{Escape}");
+  expect(tree).toHaveFocus();
+  expect(tree).toHaveAttribute("aria-activedescendant", "plan-1");
+  await userEvent.keyboard("{Control>}u{/Control}");
+  expect(tree).toHaveAttribute("aria-activedescendant", "plan-0");
+  await userEvent.keyboard("r?");
+  expect(screen.getByRole("dialog", { name: "Raw plan shortcuts" })).not.toHaveTextContent("zM");
+});

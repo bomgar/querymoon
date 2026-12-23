@@ -15,6 +15,7 @@ export const NOT_EXPORTED =
   "Export runs the statement again; this one changes data, so it is not exported (copy the loaded rows instead)";
 
 export type ResultToolbarProps = {
+  help?: React.ReactNode;
   run: RunState;
   statement: StatementState;
   /** The statement's position in the run. */
@@ -97,6 +98,7 @@ function EditControls({
 
 /** Actions above a result set: copy (format, header), export, cancel, editing. */
 export function ResultToolbar({
+  help,
   run,
   statement,
   index,
@@ -134,6 +136,7 @@ export function ResultToolbar({
 
   return (
     <div className={styles.toolbar} role="toolbar" aria-label="Result actions">
+      {help}
       <button
         type="button"
         className="toolbar-button"

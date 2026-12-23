@@ -81,7 +81,10 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 - Search above the tree (`/`, Ctrl+F): fuzzy, finds connections and, in connected
   connections, SQL files, schemas, tables and views (also not yet loaded ones from
   the schema catalog); jumps to matches in the tree (Enter / F3, Shift for back).
-  Never connects. Type-ahead in the tree jumps to rows by their first letters.
+  Never connects.
+- The connection tree, result grid and EXPLAIN tree share Vim navigation and
+  show shortcuts with `?` or a header button. The tree and editable grid open
+  their context menus with `m`, Shift+F10 or the Menu key.
 - The tree remembers its expanded and selected nodes per working directory across
   restarts; under a connection they come back once it is connected (startup never
   connects).

@@ -1,0 +1,23 @@
+.group {
+  font-size: 13px;
+  margin: 14px 0 4px;
+  color: var(--color-muted);
+}
+.list {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.list div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.list dd {
+  margin: 0;
+  text-align: right;
+}
+.list kbd {
+  font-family: var(--font-mono);
+  color: var(--color-accent);
+}

@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ActiveBuffer, DdlObject } from "../backend";
+import { keys, panelKey } from "../panelKeys";
 import { isMac as onMac } from "../platform";
 import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
 import styles from "./ConnectionTree.module.css";
@@ -7,14 +8,11 @@ import { ContextMenu, type MenuGroup, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
 import { ddlTargetOf, displayRows, type Row } from "./model";
 import { subtreeScroll } from "./scroll";
-import { matchedRows, typeAhead } from "./search";
+import { matchedRows } from "./search";
 import { shortcutLabel, type TreeShortcut, treeShortcut } from "./shortcuts";
 import { TreeSearchBox } from "./TreeSearchBox";
 import type { ConnectionTreeState } from "./useConnectionTree";
 import type { TreeSearchState } from "./useTreeSearch";
-
-/** Characters typed within this time form one type-ahead prefix. */
-export const TYPE_AHEAD_MS = 500;
 
 export type ConnectionActions = {
   onNew: () => void;
@@ -181,6 +179,7 @@ export function ConnectionTree({
   active,
   search,
   isMac = onMac,
+  onHelp,
 }: {
   tree: ConnectionTreeState;
   actions: ConnectionActions;
@@ -190,12 +189,13 @@ export function ConnectionTree({
   search?: TreeSearchState;
   /** Cmd instead of Ctrl in shortcuts. */
   isMac?: boolean;
+  onHelp?: () => void;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const expanding = useRef<string | null>(null);
-  const typed = useRef({ text: "", at: 0 });
+  const pendingG = useRef(false);
   const { rows: flat, children, selected } = tree;
   const { rows, entries, indices } = useMemo(() => displayRows(flat, children), [flat, children]);
   const virtual = useVirtualRows(
@@ -496,7 +496,28 @@ export function ConnectionTree({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    switch (event.key) {
+    const key = panelKey(event);
+    const first = pendingG.current && key === "g";
+    pendingG.current = key === "g" && !first;
+    switch (first ? "Home" : key) {
+      case "g":
+        break;
+      case keys.help:
+        onHelp?.();
+        break;
+      case keys.down:
+      case keys.up: {
+        const half = Math.max(1, Math.floor(event.currentTarget.clientHeight / (2 * ROW_HEIGHT)));
+        move(index + (key === keys.down ? half : -half));
+        break;
+      }
+      case "/":
+      case "Ctrl+f":
+      case "Ctrl+F":
+        if (!search) return;
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        break;
       case "ArrowDown":
         move(index + 1);
         break;
@@ -529,8 +550,8 @@ export function ConnectionTree({
         }
         break;
       case "ContextMenu":
-      case "F10":
-        if (current && (event.key === "ContextMenu" || event.shiftKey)) {
+        if (current) {
+          virtual.scrollToIndex(indices.get(current.key) ?? 0);
           const rect = document.getElementById(rowDomId(current.key))?.getBoundingClientRect();
           openMenu(current, rect?.left ?? 0, rect?.bottom ?? 0);
         } else {
@@ -538,7 +559,7 @@ export function ConnectionTree({
         }
         break;
       default: {
-        const shortcut = treeShortcut(event, isMac);
+        const shortcut = key === keys.copy ? "copy" : treeShortcut(event, isMac);
         if (shortcut && event.repeat) {
           // A held key does it once (one paste, one dialog).
           break;
@@ -549,48 +570,12 @@ export function ConnectionTree({
             return;
           }
           action();
-        } else if (!onTyped(event)) {
+        } else {
           return;
         }
       }
     }
     event.preventDefault();
-  };
-
-  /** `/` or Ctrl+F: to the search box; other characters: type-ahead. Handled? */
-  const onTyped = (event: KeyboardEvent): boolean => {
-    if (event.altKey || event.metaKey) {
-      return false;
-    }
-    if (event.ctrlKey) {
-      if (search && event.key.toLowerCase() === "f") {
-        searchRef.current?.focus();
-        searchRef.current?.select();
-        return true;
-      }
-      return false;
-    }
-    if (event.key.length !== 1) {
-      return false;
-    }
-    if (search && event.key === "/") {
-      searchRef.current?.focus();
-      searchRef.current?.select();
-      return true;
-    }
-    const now = Date.now();
-    const text =
-      now - typed.current.at <= TYPE_AHEAD_MS ? typed.current.text + event.key : event.key;
-    if (text.trim() === "") {
-      // A space starts nothing.
-      return false;
-    }
-    typed.current = { text, at: now };
-    const target = typeAhead(rows, index, text);
-    if (target !== null) {
-      move(target);
-    }
-    return true;
   };
 
   const move = (to: number) => {
@@ -619,6 +604,9 @@ export function ConnectionTree({
         tabIndex={0}
         aria-activedescendant={current ? rowDomId(current.key) : undefined}
         onKeyDown={onKeyDown}
+        onBlur={() => {
+          pendingG.current = false;
+        }}
       >
         <div role="none" style={{ height: virtual.getTotalSize(), position: "relative" }}>
           {virtual.getVirtualItems().map(({ index, start }) => {
