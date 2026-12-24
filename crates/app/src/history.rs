@@ -1,0 +1,222 @@
+//! Private, best-effort SQL history. Only execution metadata crosses into storage.
+use crate::config::HistoryConfig;
+use querymoon_db::config::ConnectionId;
+use querymoon_lsp::execute::{HistoryAction, HistoryEntry};
+use rusqlite::{Connection, params};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Clone)]
+pub(crate) struct History {
+    path: PathBuf,
+    workspace: PathBuf,
+    limit: u32,
+}
+
+type StorageResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+impl History {
+    pub fn new(state: &Path, workspace: &Path, config: &HistoryConfig) -> Option<Self> {
+        config.enabled.then(|| Self {
+            path: state.join("history.sqlite"),
+            workspace: workspace
+                .canonicalize()
+                .unwrap_or_else(|_| workspace.to_owned()),
+            limit: config.max_entries.get(),
+        })
+    }
+
+    fn open(&self) -> StorageResult<Connection> {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(self.path.parent().unwrap())?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&self.path)?;
+        let db = Connection::open(&self.path)?;
+        db.busy_timeout(Duration::from_millis(100))?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS history (
+            id INTEGER PRIMARY KEY, workspace BLOB NOT NULL, connection TEXT NOT NULL,
+            sql TEXT NOT NULL, timestamp INTEGER NOT NULL, duration INTEGER NOT NULL,
+            outcome TEXT NOT NULL, rows INTEGER, source TEXT, database TEXT
+        );
+        CREATE INDEX IF NOT EXISTS recent ON history(workspace, connection, id);",
+        )?;
+        Ok(db)
+    }
+
+    async fn access<T: Send + 'static>(
+        &self,
+        id: ConnectionId,
+        operation: impl FnOnce(&mut Connection, &[u8], &str) -> StorageResult<T> + Send + 'static,
+    ) -> Result<T, String> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            store
+                .open()
+                .and_then(|mut db| {
+                    operation(
+                        &mut db,
+                        store.workspace.as_os_str().as_encoded_bytes(),
+                        id.as_str(),
+                    )
+                })
+                .map_err(|e| format!("Cannot access query history: {e}"))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn record(&self, id: ConnectionId, entry: HistoryEntry) {
+        let limit = self.limit;
+        let result = self
+            .access(id, move |db, workspace, connection| {
+                let tx = db.transaction()?;
+                tx.execute(
+                    "INSERT INTO history
+                 (workspace, connection, sql, timestamp, duration, outcome, rows, source, database)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    params![
+                        workspace,
+                        connection,
+                        entry.sql,
+                        entry.timestamp,
+                        entry.duration,
+                        entry.outcome,
+                        entry.rows,
+                        entry.source,
+                        entry.database
+                    ],
+                )?;
+                tx.execute(
+                    "DELETE FROM history WHERE workspace = ?1 AND connection = ?2 AND id <=
+                 (SELECT id FROM history WHERE workspace = ?1 AND connection = ?2
+                  ORDER BY id DESC LIMIT 1 OFFSET ?3)",
+                    params![workspace, connection, limit],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await;
+        if let Err(error) = result {
+            tracing::warn!("{error}");
+        }
+    }
+
+    pub async fn query(
+        &self,
+        id: ConnectionId,
+        action: HistoryAction,
+    ) -> Result<Vec<HistoryEntry>, String> {
+        self.access(id, move |db, workspace, connection| {
+            let scope = params![workspace, connection];
+            // SQLite takes bare columns from the row containing the unique MAX(id).
+            let sql = match action {
+                HistoryAction::Clear => {
+                    db.execute("DELETE FROM history WHERE workspace = ? AND connection = ?", scope)?;
+                    return Ok(vec![]);
+                }
+                HistoryAction::List => {
+                    "SELECT sql, timestamp, duration, outcome, rows, source, database, count(*), max(id)
+                     FROM history WHERE workspace = ? AND connection = ?
+                     GROUP BY sql ORDER BY max(id) DESC"
+                }
+                HistoryAction::All => {
+                    "SELECT sql, timestamp, duration, outcome, rows, source, database, 1
+                     FROM history WHERE workspace = ? AND connection = ? ORDER BY id DESC"
+                }
+            };
+            let mut statement = db.prepare(sql)?;
+            let entries = statement.query_map(scope, |row| {
+                Ok(HistoryEntry {
+                    sql: row.get(0)?,
+                    timestamp: row.get(1)?,
+                    duration: row.get(2)?,
+                    outcome: row.get(3)?,
+                    rows: row.get(4)?,
+                    source: row.get(5)?,
+                    database: row.get(6)?,
+                    count: row.get(7)?,
+                })
+            })?;
+            Ok(entries.collect::<rusqlite::Result<_>>()?)
+        }).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::parse;
+
+    #[tokio::test]
+    async fn retention_grouping_and_clear_are_local_to_a_connection_and_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let config = parse("[history]\nmax_entries=3\n[keymaps]\nhistory='<F8>'").unwrap();
+        assert!(
+            config
+                .keymaps
+                .enabled()
+                .contains(&("history".into(), "<F8>".into()))
+        );
+        assert!(parse("[history]\nmax_entries=0").is_err());
+        let disabled = parse("[history]\nenabled=false").unwrap();
+        assert!(History::new(state, state, &disabled.history).is_none());
+        let store = History::new(state, state, &config.history).unwrap();
+        let other = History::new(state, &state.join("other"), &config.history).unwrap();
+        let db = ConnectionId::new("one").unwrap();
+        let second = ConnectionId::new("two").unwrap();
+        let entry = |sql: &str, timestamp| HistoryEntry {
+            sql: sql.into(),
+            timestamp,
+            duration: 12,
+            outcome: "ok".into(),
+            rows: None,
+            source: None,
+            database: Some("demo".into()),
+            count: 1,
+        };
+        other.record(db.clone(), entry("other", 1)).await;
+        store.record(second.clone(), entry("second", 2)).await;
+        for (i, sql) in [(1, "old"), (2, "a"), (3, "b"), (4, "a")] {
+            store.record(db.clone(), entry(sql, i)).await;
+        }
+        let list = store.query(db.clone(), HistoryAction::List).await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            (list[0].sql.as_str(), list[0].timestamp, list[0].count),
+            ("a", 4, 2)
+        );
+        assert_eq!(list[0].database.as_deref(), Some("demo"));
+        assert_eq!(
+            store
+                .query(db.clone(), HistoryAction::All)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+        store.query(db.clone(), HistoryAction::Clear).await.unwrap();
+        assert!(
+            store
+                .query(db.clone(), HistoryAction::All)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            other.query(db, HistoryAction::List).await.unwrap()[0].sql,
+            "other"
+        );
+        assert_eq!(
+            store.query(second, HistoryAction::List).await.unwrap()[0].sql,
+            "second"
+        );
+    }
+}

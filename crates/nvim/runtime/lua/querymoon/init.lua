@@ -36,6 +36,7 @@ local state = {
 
 -- What each mapping action does: mode and <Plug> mapping.
 local actions = {
+  history = { mode = "n", plug = "<Plug>(querymoon-history)", desc = "Insert SQL from query history" },
   explain = { mode = { "n", "x" }, plug = "<Plug>(querymoon-explain)", desc = "Explain (estimated plan)" },
   explain_analyze = { mode = { "n", "x" }, plug = "<Plug>(querymoon-explain-analyze)", desc = "Analyze (executes read-only query)" },
   statement = { mode = "n", plug = "<Plug>(querymoon-run-statement)", desc = "Run SQL statement" },
@@ -469,6 +470,23 @@ local function define_commands()
   vim.keymap.set("n", actions.rollback.plug, M.rollback, { desc = actions.rollback.desc })
   vim.keymap.set("n", actions.auto_commit.plug, M.toggle_auto_commit, { desc = actions.auto_commit.desc })
 
+  local function history(action)
+    local buf = vim.api.nvim_get_current_buf()
+    local client = client_for(buf)
+    if client then
+      require("querymoon.history")(client, buf, action)
+    end
+  end
+  vim.keymap.set("n", actions.history.plug, function()
+    history("list")
+  end, { desc = actions.history.desc })
+  vim.api.nvim_create_user_command("QuerymoonHistory", function(cmd)
+    history(cmd.bang and "all" or "list")
+  end, { bang = true, desc = actions.history.desc })
+  vim.api.nvim_create_user_command("QuerymoonHistoryClear", function()
+    history("clear")
+  end, { desc = "Clear query history for this connection" })
+
   local function run_range(cmd, command)
     if cmd.range > 0 then
       -- The range is the last visual selection's lines (`:'<,'>`, typed after
@@ -594,6 +612,7 @@ local welcome_actions = {
   { "statement", "run the statement under the cursor" },
   { "selection", "run the selection (visual mode)" },
   { "file", "run the whole file" },
+  { "history", "insert SQL from query history" },
   { "explain", "show the estimated plan (statement or selection)" },
   { "explain_analyze", "execute a read-only query and show the actual plan" },
   { "cancel", "cancel the running SQL" },

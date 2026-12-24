@@ -182,6 +182,7 @@ mod tests {
 
     fn planned(text: &str, sql: &str) -> PlannedStatement {
         PlannedStatement {
+            original: sql.to_owned(),
             sql: sql.to_owned(),
             start: text.find(sql).unwrap(),
         }

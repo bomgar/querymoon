@@ -76,6 +76,7 @@ nvim = "/opt/homebrew/bin/nvim"
 # Keys for running SQL, set in every SQL buffer (Neovim key notation).
 # An empty string turns a mapping off. Shown are the defaults.
 [keymaps]
+history = ""                # optional normal-mode key for :QuerymoonHistory
 explain = "<C-F5>"
 explain_analyze = "<C-S-F5>" # executes a read-only query
 run_statement = "<C-CR>"    # normal mode: the statement under the cursor
@@ -87,6 +88,10 @@ rollback = "<C-F4>"         # normal mode: roll back the connection's transactio
 toggle_auto_commit = ""     # normal mode: switch auto-commit on/off (off by default)
 apply_edits = "<CR>"        # in the preview of edited cells: apply them
 abort_edits = "q"           # in that preview: close it without applying (<Esc> too)
+
+[history]
+enabled = true
+max_entries = 10000         # positive number of executions per connection
 
 [results]
 page_size = 500             # rows fetched at once (more load on scroll), max 10000
@@ -474,6 +479,29 @@ database that no longer exists, or a lost connection) is not saved.
 MySQL statements are split at `;` outside strings, backtick names, comments and
 the `BEGIN … END` bodies of procedures, functions, triggers and events. `DELIMITER`
 is a command of the `mysql` client, not SQL: leave it out.
+
+### Query history
+
+In a connection's SQL file, run `:QuerymoonHistory` to see the latest execution
+of each distinct statement, newest first. Use `:QuerymoonHistory!` to see every
+execution. Choose an entry to insert its original SQL at the cursor. It stays
+editable and only runs when you run it. Undo once to remove it.
+
+The picker uses `vim.ui.select` with kind `querymoon_history`. Each line includes
+the timestamp, outcome and full SQL, so a search-capable picker can find words
+on any line. Pickers supporting `preview_item` can show the formatted source,
+execution count, duration through the first page, row count when known, source
+file and database context. Set `history` under `[keymaps]` or map
+`<Plug>(querymoon-history)` in Neovim.
+
+**SQL can contain sensitive data.** Querymoon saves SQL in plain text in
+`$XDG_STATE_HOME/querymoon/history.sqlite` (normally
+`~/.local/state/querymoon/history.sqlite`). It records successful, failed and
+cancelled statements, including those in selections and files. Result data
+is never saved. The default limit is 10,000 executions per working directory
+and connection. Use `:QuerymoonHistoryClear` and confirm to clear just that
+connection. To stop recording, set `enabled = false` under `[history]` and
+restart. Clear first if you also want to remove existing entries.
 
 ### Execution plans
 

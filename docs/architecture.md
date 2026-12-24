@@ -255,6 +255,14 @@ its session or error is discarded (`CLOSED_WHILE_CONNECTING`; background work ju
 gets no session), so it cannot bring
 back a closed connection or the database switched away from.
 
+## Query history
+
+The language server keeps the source slice for recall alongside the statement
+sent to the driver. The app records each attempted user statement in
+`history.rs` on a blocking worker (ADR 0047). The `querymoon/history` LSP
+request resolves the document binding for list, all and clear operations.
+The Lua picker inserts the chosen SQL with one Neovim buffer edit.
+
 ## Running SQL
 
 1. A keymap or code action sends `workspace/executeCommand` `querymoon.run`
@@ -409,6 +417,7 @@ and `styles.css` first for fonts, theme defaults, base rules and shared controls
 |---|---|
 | Config (read once at startup) | `$XDG_CONFIG_HOME/querymoon/config.toml` |
 | Working directory (connections, SQL files) | `working_dir`, default `$XDG_DATA_HOME/querymoon`; `QUERYMOON_WORKING_DIR` overrides it for one run |
+| Query history per workspace and connection | `$XDG_STATE_HOME/querymoon/history.sqlite` |
 | Remembered UI settings (copy format, header) | `$XDG_STATE_HOME/querymoon/state.toml` |
 | Remembered tree (expanded and selected nodes), per working directory | `<working-dir>/.querymoon/tree.json` (folder ignored by git) |
 | Runtime (LSP socket, Lua runtime) | `$XDG_RUNTIME_DIR/querymoon-<random>/` |

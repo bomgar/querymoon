@@ -12,6 +12,7 @@ pub use transactions::{
 };
 
 use crate::connections::Connections;
+use crate::history::History;
 use querymoon_db::config::{ConnectionId, Engine};
 use querymoon_db::driver::catalog::Catalog;
 use querymoon_db::driver::{
@@ -23,6 +24,7 @@ use querymoon_lsp::execute::{
     BoxFuture, CheckUnavailable, Executor, Problem, ProgressSink, RunOutcome, RunRequest,
     TransactionAction,
 };
+use querymoon_lsp::execute::{HistoryAction, HistoryEntry};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -237,6 +239,10 @@ pub trait Sessions: Send + Sync + 'static {
     fn label(&self, id: &ConnectionId) -> String {
         id.to_string()
     }
+    /// Database name or file to show alongside a history entry.
+    fn history_database(&self, id: &ConnectionId) -> Option<String> {
+        self.database(id)
+    }
     /// The database the connection's session uses (PostgreSQL; `None` for
     /// SQLite): the one switched to in the tree or the configured one.
     fn database(&self, _id: &ConnectionId) -> Option<String> {
@@ -282,6 +288,14 @@ impl Sessions for Connections {
             .ok()
             .and_then(|config| config.name)
             .unwrap_or_else(|| id.to_string())
+    }
+
+    fn history_database(&self, id: &ConnectionId) -> Option<String> {
+        match self.store().load(id).ok()?.engine {
+            Engine::Postgres(_) => self.active_database(id),
+            Engine::Mysql(config) => config.database,
+            Engine::Sqlite(config) => Some(config.path),
+        }
     }
 
     fn database(&self, id: &ConnectionId) -> Option<String> {
@@ -375,6 +389,7 @@ type OpenResults = Arc<Mutex<HashMap<ConnectionId, OpenResult>>>;
 
 /// Runs SQL; implements the language server's [`Executor`].
 pub struct Execution {
+    history: Option<History>,
     sessions: Arc<dyn Sessions>,
     events: EventSink,
     page_size: usize,
@@ -506,6 +521,7 @@ impl Execution {
         idle_timeout: Option<Duration>,
     ) -> Self {
         Self {
+            history: None,
             sessions,
             events,
             page_size,
@@ -522,6 +538,11 @@ impl Execution {
             pending_edits: Mutex::default(),
             me: std::sync::Weak::new(),
         }
+    }
+
+    pub(crate) fn with_history(mut self, history: Option<History>) -> Self {
+        self.history = history;
+        self
     }
 
     /// Puts the execution in the `Arc` it is used from; commit, rollback and
@@ -951,6 +972,10 @@ impl Execution {
         cancelled: &AtomicBool,
         progress: &ProgressSink,
     ) -> RunOutcome {
+        let database = self
+            .history
+            .as_ref()
+            .and_then(|_| self.sessions.history_database(&request.connection));
         for (index, sql) in request.statements.iter().enumerate() {
             if cancelled.load(Ordering::SeqCst) {
                 return RunOutcome::Cancelled;
@@ -959,8 +984,43 @@ impl Execution {
             self.emit(QueryEvent::StatementStarted { run_id, index });
             self.replace_open_result(&request.connection);
             let started = Instant::now();
+            let timestamp = std::time::SystemTime::now();
             let result = session.execute(sql, self.page_size).await;
             let elapsed_ms = millis(started);
+            let interrupted = cancelled.load(Ordering::SeqCst);
+            if let Some(history) = &self.history {
+                let (outcome, rows) = match &result {
+                    Ok(Outcome::Done { rows_affected, .. }) => ("ok", *rows_affected),
+                    Ok(Outcome::Rows { page, .. }) => (
+                        "ok",
+                        (!page.more).then(|| {
+                            page.rows.len() as u64 + page.rows_dropped.unwrap_or_default()
+                        }),
+                    ),
+                    Err(_) if interrupted => ("cancelled", None),
+                    Err(_) => ("failed", None),
+                };
+                history
+                    .record(
+                        request.connection.clone(),
+                        HistoryEntry {
+                            sql: request.originals.get(index).unwrap_or(sql).clone(),
+                            timestamp: timestamp
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs()
+                                .try_into()
+                                .unwrap_or_default(),
+                            duration: elapsed_ms,
+                            outcome: outcome.into(),
+                            rows,
+                            count: 1,
+                            source: request.path.as_ref().map(|p| p.display().to_string()),
+                            database: database.clone(),
+                        },
+                    )
+                    .await;
+            }
             match result {
                 Ok(outcome) => {
                     let more = matches!(&outcome, Outcome::Rows { page, .. } if page.more);
@@ -980,7 +1040,7 @@ impl Execution {
                     });
                 }
                 Err(ExecError { message, position }) => {
-                    if cancelled.load(Ordering::SeqCst) {
+                    if interrupted {
                         self.emit(QueryEvent::StatementFinished {
                             run_id,
                             index,
@@ -1262,6 +1322,20 @@ impl Execution {
 }
 
 impl Executor for Execution {
+    fn history(
+        &self,
+        connection: ConnectionId,
+        action: HistoryAction,
+    ) -> BoxFuture<'_, Result<Vec<HistoryEntry>, String>> {
+        Box::pin(async move {
+            self.history
+                .as_ref()
+                .ok_or("Query history is disabled")?
+                .query(connection, action)
+                .await
+        })
+    }
+
     fn dialect(&self, connection: &ConnectionId) -> Result<Dialect, String> {
         self.sessions.dialect(connection)
     }
@@ -1483,6 +1557,11 @@ mod tests {
             page_size,
             idle_timeout,
         )
+        .with_history(History::new(
+            dir.path(),
+            dir.path(),
+            &crate::config::HistoryConfig::default(),
+        ))
         .with_session_events(Arc::new(move |s| record_state.lock().unwrap().push(s)))
         .shared();
         Fixture {
@@ -1500,6 +1579,7 @@ mod tests {
 
     fn request(connection: &str, statements: &[&str]) -> RunRequest {
         RunRequest {
+            originals: vec![],
             explain: None,
             uri: "file:///w/q.sql".into(),
             path: Some("/w/q.sql".into()),
@@ -1564,6 +1644,117 @@ mod tests {
             matches!(session.execute("select count(*) from n",1).await.unwrap(),Outcome::Rows{page,..} if page.rows[0][0].as_deref()==Some("0"))
         );
         session.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn history_over_the_neovim_socket() {
+        let f = fixture(10);
+        let work = f.dir.path();
+        let sql = work.join("connections/db/sql");
+        std::fs::create_dir_all(&sql).unwrap();
+        std::fs::write(sql.join("q.sql"), "-- comment\nselect  1\n  as needle;\n").unwrap();
+        querymoon_nvim::runtime::write(&work.join("runtime")).unwrap();
+        let context =
+            querymoon_lsp::Context::new(querymoon_lsp::Documents::new(work), f.execution.clone());
+        let _socket =
+            querymoon_lsp::socket::LspSocket::bind(&work.join("lsp.sock"), context).unwrap();
+        std::fs::write(
+            work.join("history.lua"),
+            include_str!("execution/history_test.lua"),
+        )
+        .unwrap();
+        let mut cmd = std::process::Command::new("nvim");
+        cmd.current_dir(work)
+            .env("HOME", work)
+            .env("XDG_STATE_HOME", work)
+            .env("XDG_CACHE_HOME", work)
+            .args([
+                "--headless",
+                "-u",
+                "NONE",
+                "-i",
+                "NONE",
+                "-l",
+                "history.lua",
+            ]);
+        let output = tokio::task::spawn_blocking(move || cmd.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            f.execution
+                .history(id("db"), HistoryAction::All)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn history_records_only_attempted_statements_and_survives_restart() {
+        let f = fixture(2);
+        let sql = "-- test\nselect  1\n as needle;";
+        for _ in 0..2 {
+            let mut req = request(
+                "db",
+                &[
+                    "select  1\n as needle",
+                    "select * from n",
+                    "select * frm n",
+                    "select 3",
+                ],
+            );
+            req.originals.push(sql.into());
+            assert!(matches!(
+                f.execution.run(req, sink().0).await,
+                RunOutcome::Failed { index: 2, .. }
+            ));
+        }
+        let history = History::new(
+            f.dir.path(),
+            f.dir.path(),
+            &crate::config::HistoryConfig::default(),
+        )
+        .unwrap();
+        let list = history.query(id("db"), HistoryAction::List).await.unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].outcome, "failed");
+        assert_eq!(list[1].rows, None);
+        assert_eq!(list[2].rows, Some(1));
+        assert_eq!(list[2].count, 2);
+        assert_eq!(list[2].sql, sql);
+        assert_eq!(list[2].source.as_deref(), Some("/w/q.sql"));
+        let all = f
+            .execution
+            .history(id("db"), HistoryAction::All)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 6);
+        assert_eq!(all[5].sql, sql);
+        assert_eq!(all[2].sql, sql);
+    }
+
+    #[tokio::test]
+    async fn inaccessible_history_does_not_stop_execution() {
+        let f = fixture(2);
+        std::fs::create_dir(f.dir.path().join("history.sqlite")).unwrap();
+        assert_eq!(
+            f.execution
+                .run(request("db", &["select 1", "select 2"]), sink().0)
+                .await,
+            RunOutcome::Completed
+        );
+        assert!(
+            f.execution
+                .history(id("db"), HistoryAction::List)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -1972,6 +2163,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(outcome, RunOutcome::Cancelled);
+        let entries = f
+            .execution
+            .history(id("db"), HistoryAction::All)
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].outcome, "cancelled");
         let events = f.events.lock().unwrap().clone();
         assert!(events.iter().any(|e| matches!(
             e,
