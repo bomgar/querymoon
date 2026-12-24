@@ -47,7 +47,7 @@ assert(vim.api.nvim_get_current_line() == 'αβ')
 local snacks = {config={picker={enabled=true}}, picker={}}
 package.loaded.snacks = snacks
 snacks.picker.select = function(items, opts, choose)
-  assert(opts.snacks.layout.preset == 'vertical')
+  assert(opts.snacks.source == 'querymoon_history' and opts.snacks.layout == nil)
   assert(opts.format_item(items[1]):find('needle'))
   local preview = {}
   function preview:reset() self.lines = {} end

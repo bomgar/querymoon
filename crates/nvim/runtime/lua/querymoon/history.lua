@@ -44,7 +44,7 @@ local function pick(items, choose)
   if snacks and snacks.config.picker.enabled then
     -- Snacks ignores preview_item and hides the select preview by default (#243).
     opts.snacks = {
-      layout = { preset = "vertical" },
+      source = opts.kind, -- Inherit the normal picker layout instead of the select preset.
       preview = function(ctx)
         ctx.preview:reset()
         ctx.preview:set_lines(preview_lines(ctx.item.item))
