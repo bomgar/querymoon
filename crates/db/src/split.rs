@@ -361,40 +361,77 @@ pub fn trailing_comment_end(gap: &str, dialect: Dialect) -> usize {
     end
 }
 
-/// Database named by a successful MySQL USE. Unknown forms must not leave
-/// the previous database in history.
-pub(crate) fn mysql_use_target(sql: &str) -> Option<String> {
+fn mysql_tokens(sql: &str) -> impl Iterator<Item = &str> {
     let scanner = Scanner {
         s: sql.as_bytes(),
         dialect: Dialect::Mysql,
     };
     let mut i = 0;
-    let mut command = true;
-    while i < sql.len() {
-        let (token, next) = scanner.token(i);
-        let text = &sql[i..next];
-        i = next;
-        if matches!(token, Token::Trivia) {
-            continue;
-        }
-        if command {
-            if !text.eq_ignore_ascii_case("use") {
-                return None;
+    std::iter::from_fn(move || {
+        while i < sql.len() {
+            let start = i;
+            let (token, next) = scanner.token(i);
+            i = next;
+            if !matches!(token, Token::Trivia) {
+                return Some(&sql[start..next]);
             }
-            command = false;
-            continue;
         }
-        return match token {
-            Token::Word(_) => Some(text.to_owned()),
-            Token::Atom if text.starts_with(['`', '"']) => {
-                let quote = text.chars().next()?;
-                let name = text.strip_prefix(quote)?.strip_suffix(quote)?;
-                Some(name.replace(&format!("{quote}{quote}"), &quote.to_string()))
-            }
-            _ => None,
-        };
+        None
+    })
+}
+
+fn mysql_identifier(text: &str) -> Option<String> {
+    let quote = text.chars().next()?;
+    if matches!(quote, '`' | '"') {
+        let name = text.strip_prefix(quote)?.strip_suffix(quote)?;
+        Some(name.replace(&format!("{quote}{quote}"), &quote.to_string()))
+    } else {
+        is_ident(text.as_bytes()[0]).then(|| text.to_owned())
     }
-    None
+}
+
+/// Update history's database after a successful command. A version guard
+/// can make a command a no-op, so a conditional USE has no known target.
+pub(crate) fn update_mysql_database(sql: &str, database: &mut Option<String>) {
+    let mut tokens = mysql_tokens(sql).filter(|token| !token.starts_with("/*+"));
+    let Some(first) = tokens.next() else { return };
+    let body = first
+        .strip_prefix("/*!")
+        .or_else(|| first.strip_prefix("/*M!"))
+        .or_else(|| first.strip_prefix("/*m!"))
+        .map(|body| {
+            body.trim_end_matches("*/")
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+        });
+    // A comment can wrap just the command or the whole statement.
+    let mut tokens = mysql_tokens(body.unwrap_or(first)).chain(tokens).peekable();
+    let Some(command) = tokens.next() else { return };
+    if command.eq_ignore_ascii_case("use") {
+        *database = if body.is_some() {
+            None
+        } else {
+            tokens.next().and_then(mysql_identifier)
+        };
+    } else if command.eq_ignore_ascii_case("drop")
+        && tokens.next().is_some_and(|kind| {
+            kind.eq_ignore_ascii_case("database") || kind.eq_ignore_ascii_case("schema")
+        })
+    {
+        if tokens
+            .next_if(|word| word.eq_ignore_ascii_case("if"))
+            .is_some()
+        {
+            tokens.next(); // EXISTS
+        }
+        if let Some(target) = tokens.next().and_then(mysql_identifier)
+            && database
+                .as_ref()
+                .is_some_and(|name| !name.eq_ignore_ascii_case(&target))
+        {
+            return;
+        }
+        *database = None;
+    }
 }
 
 /// Whether a statement changes data, judged from its words (outside strings and
@@ -794,13 +831,34 @@ mod tests {
     }
 
     #[test]
-    fn mysql_use_names_preserve_case_and_quoting() {
-        assert_eq!(mysql_use_target("USE sales").as_deref(), Some("sales"));
-        assert_eq!(
-            mysql_use_target("use /* note */ `My``DB`;").as_deref(),
-            Some("My`DB")
-        );
-        assert_eq!(mysql_use_target("use /*! sales */"), None);
+    fn mysql_history_tracks_database_commands() {
+        let mut db = None;
+        update_mysql_database("USE sales", &mut db);
+        assert_eq!(db.as_deref(), Some("sales"));
+        update_mysql_database("use /* note */ `My``DB`;", &mut db);
+        for sql in [
+            "DROP DATABASE other",
+            "DROP TABLE users",
+            "/*!40000 DROP TABLE users */",
+            "/*!40000 DROP DATABASE other */",
+            "/*! SELECT USER() */",
+            "/*M!100100 SELECT 'use' */",
+            "/*+ hint */ SELECT * FROM users",
+        ] {
+            update_mysql_database(sql, &mut db);
+            assert_eq!(db.as_deref(), Some("My`DB"), "{sql}");
+        }
+        for sql in [
+            "DROP DATABASE `My``DB`",
+            "drop /* note */ schema if exists `My``DB`",
+            "use /*! sales */",
+            "/*!80000 USE sales */",
+            "/*M!100100 use sales */",
+        ] {
+            db = Some("My`DB".into());
+            update_mysql_database(sql, &mut db);
+            assert_eq!(db, None, "{sql}");
+        }
     }
 
     #[test]

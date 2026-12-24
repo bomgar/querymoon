@@ -969,6 +969,8 @@ async fn default_database_applies_to_running_checking_and_the_catalog() {
         session.set_default_schema(Some(db.clone())).await.unwrap();
         assert!(session.execute("select x from only_here", 1).await.is_ok());
         assert_eq!(mysql.execution_database().as_ref(), Some(&db));
+        session.execute("/*! SELECT USER() */", 1).await.unwrap();
+        assert_eq!(mysql.execution_database().as_ref(), Some(&db));
         session.execute("/*! USE mysql */", 1).await.unwrap();
         assert_eq!(mysql.execution_database(), None);
         // Clearing it: the metadata connection has no database anymore.
@@ -982,6 +984,26 @@ async fn default_database_applies_to_running_checking_and_the_catalog() {
         );
         session.close().await;
         server.drop_database(setup, &db).await;
+    }
+}
+
+#[tokio::test]
+async fn history_forgets_the_dropped_execution_database() {
+    for server in servers() {
+        let (session, db) = server.with_database("qm_history_drop").await;
+        let Session::Mysql(mysql) = &session else {
+            unreachable!()
+        };
+        session.execute("select database()", 1).await.unwrap();
+        assert_eq!(mysql.execution_database().as_ref(), Some(&db));
+        session
+            .execute(&format!("drop schema if exists `{db}`"), 1)
+            .await
+            .unwrap();
+        let (_, page) = rows(session.execute("select database()", 1).await.unwrap());
+        assert_eq!(page.rows[0][0], None);
+        assert_eq!(mysql.execution_database(), None);
+        session.close().await;
     }
 }
 
