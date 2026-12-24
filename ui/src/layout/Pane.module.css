@@ -6,15 +6,17 @@
   background: var(--color-surface);
 }
 
-/* The active pane. The editor shows focus with its cursor, so it is only framed
-   when the pane itself has focus (Neovim stopped). An overlay, because rows and
+/* The active pane, unless something inside already shows where focus is: a
+   selected row or cell, or the editor's cursor. An overlay, because rows and
    sticky headers would cover an outline. */
 .pane:focus {
   outline: none;
 }
 
 .pane:focus-visible::after,
-.pane:is([data-pane="tree"], [data-pane="results"]):focus-within::after {
+.pane:is([data-pane="tree"], [data-pane="results"]):focus-within:not(
+  :has([role="treeitem"][aria-selected="true"], tr[aria-selected="true"], [data-selected])
+)::after {
   content: "";
   position: absolute;
   inset: 0;
