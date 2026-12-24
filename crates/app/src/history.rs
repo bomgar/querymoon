@@ -32,12 +32,26 @@ impl History {
             .recursive(true)
             .mode(0o700)
             .create(self.path.parent().unwrap())?;
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&self.path)?;
-        let db = Connection::open(&self.path)?;
+        // Closing a non-SQLite descriptor releases this process's SQLite locks.
+        // Only open a new file, and close it before another worker can use it.
+        {
+            static CREATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = CREATE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&self.path)
+            {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let db =
+            Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(Duration::from_millis(100))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS history (
@@ -153,6 +167,36 @@ impl History {
 mod tests {
     use super::*;
     use crate::config::parse;
+
+    #[test]
+    fn opening_history_preserves_another_workers_write_lock() {
+        const PROBE: &str = "QUERYMOON_TEST_HISTORY_LOCK_PROBE";
+        if let Some(path) = std::env::var_os(PROBE) {
+            let db = Connection::open(path).unwrap();
+            db.busy_timeout(Duration::ZERO).unwrap();
+            let error = db.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+            assert_eq!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = History::new(dir.path(), dir.path(), &HistoryConfig::default()).unwrap();
+        let writer = store.open().unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let _reader = store.open().unwrap();
+
+        // POSIX locks are process-wide, so probe from a separate test process.
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(PROBE, &store.path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        writer.execute_batch("COMMIT").unwrap();
+    }
 
     #[tokio::test]
     async fn retention_grouping_and_clear_are_local_to_a_connection_and_workspace() {
