@@ -87,18 +87,23 @@ it("returns to the same editor input and tree selection, consumes edges and togg
   expect(input).toHaveBeenCalledWith("<C-w>");
 });
 
-it("leaves focus alone on query events and restores the grid selection", async () => {
-  const { editor, fake } = await setup();
-  fake.push(
-    {
-      type: "runStarted",
-      runId: 1,
-      path: null,
-      connectionId: "pg",
-      statements: ["select n"],
-      readOnly: [true],
-    },
-    {
+it.each([true, false])(
+  "restores selection and keeps focus in the chosen pane (entered while running: %s)",
+  async (entered) => {
+    const { editor, fake } = await setup();
+    fake.push(
+      {
+        type: "runStarted",
+        runId: 1,
+        path: null,
+        connectionId: "pg",
+        statements: ["select n"],
+        readOnly: [true],
+      },
+      { type: "statementStarted", runId: 1, index: 0 },
+    );
+    if (entered) alt("j");
+    fake.push({
       type: "statementFinished",
       runId: 1,
       index: 0,
@@ -112,21 +117,23 @@ it("leaves focus alone on query events and restores the grid selection", async (
         },
         resultId: null,
       },
-    },
-  );
-  const grid = screen.getByRole("table").parentElement;
-  expect(editor).toHaveFocus();
-  alt("j");
-  expect(grid).toHaveFocus();
-  const cell = screen.getByText("42");
-  fireEvent.click(screen.getByText("41"));
-  fireEvent.click(cell, { shiftKey: true });
-  alt("h");
-  alt("l");
-  expect(grid).toHaveFocus();
-  expect(cell).toHaveAttribute("data-selected");
-  expect(cell).toHaveAttribute("data-cursor");
-});
+    });
+    const grid = screen.getByRole("table").parentElement;
+    if (!entered) {
+      expect(editor).toHaveFocus();
+      alt("j");
+    }
+    expect(grid).toHaveFocus();
+    const cell = screen.getByText("42");
+    fireEvent.click(screen.getByText("41"));
+    fireEvent.click(cell, { shiftKey: true });
+    alt("h");
+    alt("l");
+    expect(grid).toHaveFocus();
+    expect(cell).toHaveAttribute("data-selected");
+    expect(cell).toHaveAttribute("data-cursor");
+  },
+);
 
 it("respects Mac character input, composition, disabled keys, search and help", async () => {
   const { editor, tree, input } = await setup({
