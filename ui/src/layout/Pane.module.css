@@ -1,14 +1,26 @@
 .pane {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   background: var(--color-surface);
 }
 
-/* Drawn inside: the surrounding panel clips anything outside. */
-.pane:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: -1px;
+/* The active pane. The editor shows focus with its cursor, so it is only framed
+   when the pane itself has focus (Neovim stopped). An overlay, because rows and
+   sticky headers would cover an outline. */
+.pane:focus {
+  outline: none;
+}
+
+.pane:focus-visible::after,
+.pane:is([data-pane="tree"], [data-pane="results"]):focus-within::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border: 1px solid var(--color-accent);
+  pointer-events: none;
 }
 
 /* Fixed height, so headers side by side line up whatever buttons they hold. */
