@@ -1,9 +1,14 @@
-//! The app's Neovim runtime files (the `querymoon` Lua plugin), embedded in the binary.
+//! The app's Neovim runtime files (Lua plugin and offline help), embedded in the binary.
 
 use std::path::Path;
 
 /// Runtime files as (relative path, contents).
 pub const FILES: &[(&str, &str)] = &[
+    (
+        "doc/querymoon.txt",
+        include_str!("../runtime/doc/querymoon.txt"),
+    ),
+    ("doc/tags", include_str!("../runtime/doc/tags")),
     (
         "lua/querymoon/init.lua",
         include_str!("../runtime/lua/querymoon/init.lua"),

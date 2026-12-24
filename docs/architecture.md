@@ -51,8 +51,9 @@ handles keyboard navigation. See [ADR 0043](decisions/0043-context-menus.md).
    problem) and resolve the working directory.
 2. Create a private runtime directory (`$XDG_RUNTIME_DIR/querymoon-<random>/`, else
    the temp dir; created exclusively with an unpredictable name, mode 0700, owner
-   and mode verified), write the embedded Lua runtime into it and start the
-   language server on a Unix socket there. Each instance holds an exclusive lock on
+   and mode verified), write the Lua plugin and native help (including
+   `doc/tags`) into it and start the language server on a Unix socket there.
+   Each instance holds an exclusive lock on
    `<dir>/lock` for its lifetime (released by the kernel however the process ends);
    directories of our own whose lock is free are removed. Other users' entries are
    never touched.

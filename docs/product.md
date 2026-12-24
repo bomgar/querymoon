@@ -136,6 +136,10 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 - Formatting (file, range, statement), whitespace only: line breaks by syntax,
   never by width.
 
+### Offline help
+- `:help querymoon` opens the bundled manual, with links to GUI topics and
+  individual help tags for commands and `<Plug>` mappings.
+
 ### Result grid
 - Virtualized grid with type-aware cells, resizable and reorderable columns,
   row detail view with formatted JSON.

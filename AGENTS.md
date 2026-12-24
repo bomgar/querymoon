@@ -206,6 +206,10 @@ not on the allowlist in `about.toml`. Extending the allowlist is a reviewed chan
 - **Keep `docs/product.md` and `docs/architecture.md` current** when features or
   structure change, and the user-facing `README.md` when behaviour or configuration
   changes.
+- **Keep the offline manual current** in the same change whenever user-facing
+  features, behavior, commands, shortcuts or configuration change. Edit
+  `crates/nvim/runtime/doc/querymoon.txt` and regenerate the bundled tags with
+  `NVIM_LOG_FILE=/dev/null nvim --headless -u NONE -i NONE +'helptags crates/nvim/runtime/doc' +qa`.
 - Prefer small vertical slices that can be run and looked at over broad scaffolding.
 - Keep Rust and frontend code formatted and lint-clean.
 - **Types crossing the Tauri boundary are defined once, in Rust.** Give a new one
@@ -264,6 +268,12 @@ MySQL and MariaDB integration tests run against each server whose URL is set
 and
 `docker run -d --rm --network host --name querymoon-test-mariadb -e MARIADB_ROOT_PASSWORD=querymoon mariadb:10.11 --port=33070 --bind-address=127.0.0.1`
 then `QUERYMOON_TEST_MYSQL_URL=mysql://root:querymoon@127.0.0.1:33069 QUERYMOON_TEST_MARIADB_URL=mysql://root:querymoon@127.0.0.1:33070 just test`.
+
+In a sandbox where Neovim cannot write to its state directory, set
+`NVIM_LOG_FILE=/dev/null` for every command that launches Neovim, including
+`nvim --version`, Cargo tests and `just check`. Otherwise Neovim falls back to
+creating `nvim.log` in the current directory. For debugging, point the variable
+at a writable temporary file outside the checkout instead.
 
 When driving a dev run from scripts, identify the app's processes by exact name or
 parent (`pgrep -x querymoon`, `pgrep -P <pid>`), never with `pgrep -f <pattern>`:

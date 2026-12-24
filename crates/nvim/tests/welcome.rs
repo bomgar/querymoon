@@ -129,6 +129,42 @@ async fn wait_for_not_a_sql_file(session: &Session, count: usize) {
     }
 }
 
+#[tokio::test]
+async fn bundled_help_resolves_topics_links_commands_and_mappings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut session, _) = start(dir.path(), "").await;
+    lua(
+        &session,
+        r"
+        local function lookup(tag)
+          vim.cmd.help(tag)
+          local path = vim.env.QUERYMOON_RUNTIME .. '/doc/querymoon.txt'
+          assert(vim.fn.resolve(vim.fn.expand('%:p')) == vim.fn.resolve(path), tag)
+          assert(vim.api.nvim_get_current_line():find('*' .. tag .. '*', 1, true), tag)
+        end
+        lookup('querymoon')
+        local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        lookup('querymoon-grid')
+        lookup(':QuerymoonRun')
+        for _, line in ipairs(lines) do
+          for tag in line:gmatch('|([^|]+)|') do
+            lookup(tag)
+          end
+        end
+        for name in pairs(vim.api.nvim_get_commands({})) do
+          if vim.startswith(name, 'Querymoon') then lookup(':' .. name) end
+        end
+        for _, mode in ipairs({'n', 'x'}) do
+          for _, map in ipairs(vim.api.nvim_get_keymap(mode)) do
+            if vim.startswith(map.lhs, '<Plug>(querymoon-') then lookup(map.lhs) end
+          end
+        end
+    ",
+    )
+    .await;
+    session.kill().await;
+}
+
 const IS_WELCOME: &str = "return vim.bo.filetype == 'querymoon_welcome'";
 
 #[tokio::test]
@@ -173,6 +209,7 @@ async fn welcome_page_replaces_the_blank_start_buffer() {
     assert!(text.contains(":QuerymoonRun"), "{text}");
     assert!(text.contains(":QuerymoonCommit"), "{text}");
     assert!(text.contains("vim.g.querymoon_welcome = false"), "{text}");
+    assert!(text.contains(":help querymoon"), "{text}");
     assert!(text.contains("README"), "{text}");
     assert_eq!(probe[7].as_bool(), Some(false), "the blank buffer is gone");
     assert_eq!(probe[8].as_u64(), Some(0), "no listed buffers");
