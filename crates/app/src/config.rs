@@ -16,6 +16,8 @@ pub struct AppConfig {
     /// Keys for running SQL in SQL buffers (buffer-local, Neovim key notation).
     #[serde(default)]
     pub keymaps: Keymaps,
+    #[serde(default)]
+    pub history: HistoryConfig,
     /// How results are fetched.
     #[serde(default)]
     pub results: ResultsConfig,
@@ -25,6 +27,22 @@ pub struct AppConfig {
     /// Theme token overrides, e.g. `accent = "#c4a7e7"` (see `theme::TOKENS`).
     #[serde(default)]
     pub theme: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HistoryConfig {
+    pub enabled: bool,
+    pub max_entries: std::num::NonZeroU32,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_entries: std::num::NonZeroU32::new(10_000).unwrap(),
+        }
+    }
 }
 
 /// Keys of the querymoon plugin's mappings in SQL buffers. An empty string disables
@@ -38,6 +56,7 @@ pub struct Keymaps {
     pub run_selection: String,
     /// Normal mode: run the whole file.
     pub run_file: String,
+    pub history: String,
     pub explain: String,
     pub explain_analyze: String,
     /// Normal mode: cancel the running query.
@@ -61,6 +80,7 @@ impl Default for Keymaps {
             run_statement: "<C-CR>".into(),
             run_selection: "<C-CR>".into(),
             run_file: "<C-S-CR>".into(),
+            history: String::new(),
             explain: "<C-F5>".into(),
             explain_analyze: "<C-S-F5>".into(),
             cancel: "<C-F2>".into(),
@@ -81,6 +101,7 @@ impl Keymaps {
             ("statement", &self.run_statement),
             ("selection", &self.run_selection),
             ("file", &self.run_file),
+            ("history", &self.history),
             ("explain", &self.explain),
             ("explain_analyze", &self.explain_analyze),
             ("cancel", &self.cancel),

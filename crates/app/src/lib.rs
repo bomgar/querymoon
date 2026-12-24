@@ -16,6 +16,7 @@ pub mod execution;
 pub mod export;
 pub mod files;
 pub mod fonts;
+mod history;
 pub mod logging;
 pub mod passwords;
 pub mod paths;
@@ -80,7 +81,8 @@ pub fn run() {
     let (execution, language) = language_context(
         &connections,
         &documents,
-        &loaded.config.results,
+        &loaded.config,
+        &loaded.dirs.state,
         Arc::clone(&events),
     );
     let closer = (
@@ -428,15 +430,21 @@ fn watch_connections(handle: &AppHandle, connections: &Arc<connections::Connecti
 fn language_context(
     connections: &Arc<connections::Connections>,
     documents: &querymoon_lsp::Documents,
-    results: &config::ResultsConfig,
+    config: &config::AppConfig,
+    state: &std::path::Path,
     events: Arc<Mutex<Option<AppHandle>>>,
 ) -> (Arc<execution::Execution>, querymoon_lsp::Context) {
     let execution = execution::Execution::new(
         Arc::clone(connections) as Arc<dyn execution::Sessions>,
         query_event_sink(Arc::clone(&events)),
-        results.page_size,
-        results.idle_timeout(),
+        config.results.page_size,
+        config.results.idle_timeout(),
     )
+    .with_history(history::History::new(
+        state,
+        documents.working_dir(),
+        &config.history,
+    ))
     .with_reveal(reveal_sink(Arc::clone(&events)))
     .with_session_events(session_sink(events))
     .shared();

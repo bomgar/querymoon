@@ -166,6 +166,10 @@ async fn welcome_page_replaces_the_blank_start_buffer() {
     );
     assert!(text.contains("  <F5>    run the whole file\n"), "{text}");
     assert!(!text.contains("cancel the running SQL"), "{text}");
+    assert!(
+        text.contains(":QuerymoonHistory  insert previous SQL"),
+        "{text}"
+    );
     assert!(text.contains(":QuerymoonRun"), "{text}");
     assert!(text.contains(":QuerymoonCommit"), "{text}");
     assert!(text.contains("vim.g.querymoon_welcome = false"), "{text}");

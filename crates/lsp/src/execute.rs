@@ -98,6 +98,8 @@ pub type CancelArgs = DocumentArgs;
 /// One statement to run, located in the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedStatement {
+    /// Source including comments and the delimiter, for recall only.
+    pub original: String,
     pub sql: String,
     /// Byte offset of the statement in the document.
     pub start: usize,
@@ -127,13 +129,31 @@ pub fn plan(
     args: &RunArgs,
     encoding: Encoding,
 ) -> Result<Vec<PlannedStatement>, PlanError> {
-    let located = |base: usize, source: &str, statements: Vec<querymoon_db::split::Statement>| {
-        statements
-            .into_iter()
-            .map(|s| PlannedStatement {
+    let located =
+        |base: usize, source: &str, statements: &[querymoon_db::split::Statement], index: usize| {
+            let s = &statements[index];
+            // Keep comments and delimiters for recall. A comment after a delimiter
+            // on the same line belongs to that statement; later lines lead the next.
+            let boundary = |i: usize| {
+                let end = statements[i].end;
+                let Some(next) = statements.get(i + 1) else {
+                    return source.len();
+                };
+                let gap = &source[end..next.range.start];
+                end + querymoon_db::split::trailing_comment_end(gap, dialect)
+            };
+            let start = index.checked_sub(1).map_or(0, boundary);
+            let original = source[start..boundary(index)].trim_matches(['\r', '\n']);
+            PlannedStatement {
+                original: original.to_owned(),
                 sql: s.text(source).to_owned(),
                 start: base + s.range.start,
-            })
+            }
+        };
+    let all = |base, source: &str| {
+        let statements = split(source, dialect);
+        (0..statements.len())
+            .map(|i| located(base, source, &statements, i))
             .collect::<Vec<_>>()
     };
     match args.mode {
@@ -146,7 +166,7 @@ pub fn plan(
             let statements = split(text, dialect);
             let index =
                 statement_at(text, &statements, offset).ok_or(PlanError::NoStatementAtCursor)?;
-            Ok(located(0, text, vec![statements[index].clone()]))
+            Ok(vec![located(0, text, &statements, index)])
         }
         RunMode::Selection => {
             let range = args
@@ -155,7 +175,7 @@ pub fn plan(
             let start = offset_of(text, range.start, encoding);
             let end = offset_of(text, range.end, encoding).max(start);
             let selected = &text[start..end];
-            let planned = located(start, selected, split(selected, dialect));
+            let planned = all(start, selected);
             if planned.is_empty() {
                 Err(PlanError::EmptySelection)
             } else {
@@ -163,7 +183,7 @@ pub fn plan(
             }
         }
         RunMode::Buffer => {
-            let planned = located(0, text, split(text, dialect));
+            let planned = all(0, text);
             if planned.is_empty() {
                 Err(PlanError::EmptyBuffer)
             } else {
@@ -184,6 +204,7 @@ pub struct RunRequest {
     pub path: Option<PathBuf>,
     pub connection: ConnectionId,
     pub statements: Vec<String>,
+    pub originals: Vec<String>,
 }
 
 /// How a run ended.
@@ -207,9 +228,40 @@ pub enum RunOutcome {
 /// Reports which statement (by index) is starting.
 pub type ProgressSink = tokio::sync::mpsc::UnboundedSender<usize>;
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HistoryAction {
+    List,
+    All,
+    Clear,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HistoryEntry {
+    pub sql: String,
+    pub timestamp: i64,
+    pub duration: u64,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    pub count: u64,
+}
+
 /// Executes runs; implemented by the app, which owns the connections and shows
 /// the results.
 pub trait Executor: Send + Sync + 'static {
+    fn history(
+        &self,
+        _connection: ConnectionId,
+        _action: HistoryAction,
+    ) -> BoxFuture<'_, Result<Vec<HistoryEntry>, String>> {
+        Box::pin(async { Err("Query history is disabled".into()) })
+    }
+
     /// The dialect of a connection (from its config; does not connect).
     ///
     /// # Errors
@@ -359,6 +411,41 @@ mod tests {
     }
 
     #[test]
+    fn history_keeps_trailing_block_comments_with_their_statement() {
+        for comment in ["/* first */", "/* first\n /* nested */ end */"] {
+            let text = format!("select 1; {comment}\nselect 2;");
+            let plans = plan(
+                &text,
+                Dialect::Postgres,
+                &args(RunMode::Buffer),
+                Encoding::Utf8,
+            )
+            .unwrap();
+            assert_eq!(plans[0].original, format!("select 1; {comment}"));
+            assert_eq!(plans[1].original, "select 2;");
+        }
+    }
+
+    #[test]
+    fn history_preserves_source_for_each_statement() {
+        let text = "select 1; -- first\n-- comment\n  select  2\n as two;\nselect 3";
+        let mut a = args(RunMode::Statement);
+        a.position = Some(Position::new(2, 4));
+        let one = plan(text, Dialect::Postgres, &a, Encoding::Utf16).unwrap();
+        let all = plan(
+            text,
+            Dialect::Postgres,
+            &args(RunMode::Buffer),
+            Encoding::Utf16,
+        )
+        .unwrap();
+        assert_eq!(all[0].original, "select 1; -- first");
+        assert_eq!(one[0], all[1]);
+        assert_eq!(one[0].original, "-- comment\n  select  2\n as two;");
+        assert_eq!(one[0].sql, "select  2\n as two");
+    }
+
+    #[test]
     fn plans_the_statement_at_the_cursor() {
         let mut a = args(RunMode::Statement);
         a.position = Some(Position::new(1, 3));
@@ -456,6 +543,7 @@ mod tests {
     fn diagnostics_cover_the_token_or_the_statement() {
         let statement = PlannedStatement {
             sql: "select * frm t".into(),
+            original: "select * frm t".into(),
             start: 10,
         };
         let at = failure_diagnostic(TEXT, &statement, "syntax error", Some(9), Encoding::Utf16);

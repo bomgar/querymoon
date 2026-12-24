@@ -51,6 +51,12 @@ pub const NOT_BOUND: &str = "This file belongs to no connection, so there is not
     on. SQL runs in files under connections/<id>/sql/ in the working directory: open one from \
     the connection tree, or create one (right-click a connection: New SQL file…).";
 
+#[derive(Deserialize)]
+struct HistoryParams {
+    uri: String,
+    action: crate::execute::HistoryAction,
+}
+
 /// Parameters of the `querymoon/bufferInfo` request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -473,7 +479,6 @@ impl<'a> RunSigns<'a> {
 async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explain::Mode>) {
     let client = shared.client.clone();
     let context = shared.context.clone();
-    let negotiated = Arc::clone(&shared.negotiated);
     if Uri::from_str(&args.uri).is_err() {
         client
             .show_message(MessageType::ERROR, format!("Invalid URI: {}", args.uri))
@@ -520,8 +525,8 @@ async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explai
     }
     shared.publish(&args.uri).await;
     let total = planned.len();
-    let progress =
-        begin_progress(&client, negotiated.progress.load(Ordering::Relaxed), total).await;
+    let supported = shared.negotiated.progress.load(Ordering::Relaxed);
+    let progress = begin_progress(&client, supported, total).await;
     let (sink, mut started) = tokio::sync::mpsc::unbounded_channel();
     let signs = RunSigns::new(&shared, &args.uri, &document.text, &planned);
     let request = RunRequest {
@@ -529,6 +534,7 @@ async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explai
         uri: args.uri.clone(),
         path: document.path.clone(),
         connection: connection.clone(),
+        originals: planned.iter().map(|p| p.original.clone()).collect(),
         statements: planned.iter().map(|p| p.sql.clone()).collect(),
     };
     let report = async {
@@ -601,6 +607,22 @@ fn run_action(command: &str, title: &str, args: &RunArgs) -> CodeActionOrCommand
 
 #[allow(clippy::unused_async_trait_impl, clippy::unused_async)] // Handlers are async by protocol.
 impl Backend {
+    async fn history(&self, params: HistoryParams) -> Result<Vec<crate::execute::HistoryEntry>> {
+        let connection = self
+            .shared
+            .context
+            .documents
+            .get(&params.uri)
+            .and_then(|doc| doc.connection)
+            .ok_or_else(|| Error::invalid_params(NOT_BOUND))?;
+        self.shared
+            .context
+            .executor
+            .history(connection, params.action)
+            .await
+            .map_err(Error::invalid_params)
+    }
+
     /// Answers `querymoon/bufferInfo`; works for documents that are not open, too.
     ///
     /// # Errors
@@ -1036,6 +1058,7 @@ pub fn service(context: Context) -> (LspService<Backend>, tower_lsp_server::Clie
             diagnostics: Arc::default(),
         },
     })
+    .custom_method("querymoon/history", Backend::history)
     .custom_method("querymoon/bufferInfo", Backend::buffer_info)
     .finish()
 }

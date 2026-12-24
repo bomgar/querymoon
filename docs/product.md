@@ -98,6 +98,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   open transaction is settled first. The connection header shows the database.
 
 ### Running SQL
+- Recall SQL for the current connection with `:QuerymoonHistory`. Pick the latest
+  of each statement or browse all executions with `!`. Choosing inserts SQL
+  without executing it. History can be cleared, limited or disabled.
 - Explain one statement in a keyboard-navigable Execution Plan tab. Analyze
   executes a trusted read-only query on PostgreSQL, MySQL 8.0.18+ and MariaDB.
   SQLite provides estimates only. Both commands use a separate session.

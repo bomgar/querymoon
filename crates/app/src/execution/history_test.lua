@@ -1,0 +1,77 @@
+local cwd = vim.fn.getcwd()
+vim.opt.runtimepath:prepend(cwd .. '/runtime')
+require('querymoon')._attach({socket=cwd .. '/lsp.sock', working_dir=cwd, keymaps={history='<F8>'}})
+vim.cmd.edit('connections/db/sql/q.sql')
+vim.bo.filetype = 'sql'
+assert(vim.wait(5000, function() return vim.b.querymoon_connection == 'db' end))
+assert(vim.fn.maparg('<F8>', 'n') == '<Plug>(querymoon-history)')
+local done = 0
+local client = vim.lsp.get_clients({name='querymoon'})[1]
+client.handlers['querymoon/runState'] = function(_, params)
+  if params.statements[1].state == 'ok' then done = params.run end
+end
+for _ = 1, 2 do
+  local before = done
+  vim.cmd.QuerymoonRunFile()
+  assert(vim.wait(5000, function() return done > before end))
+end
+local picked = 0
+vim.ui.select = function(items, opts, choose)
+  assert(opts.kind == 'querymoon_history')
+  local line = opts.format_item(items[1])
+  assert(line:find('needle') and line:find('ok') and not line:find('\n'))
+  local buf = opts.preview_item(items[1]).buf
+  local text = table.concat(vim.api.nvim_buf_get_lines(buf,0,-1,false),'\n')
+  assert(vim.bo[buf].syntax == 'sql' and text:find('Rows: 1') and text:find('q.sql'))
+  assert(text:sub(-#items[1].sql) == items[1].sql)
+  vim.api.nvim_buf_delete(buf, {force=true})
+  if #items == 1 then
+    assert(items[1].count == 2 and text:find('Executions: 2'))
+    choose(nil)
+  else
+    choose(items[1])
+  end
+  picked = #items
+end
+vim.api.nvim_buf_set_lines(0,0,-1,false,{'αβ'})
+vim.api.nvim_win_set_cursor(0,{1,2})
+vim.cmd.QuerymoonHistory()
+assert(vim.wait(5000, function() return picked == 1 end))
+assert(vim.api.nvim_get_current_line() == 'αβ' and vim.api.nvim_win_get_cursor(0)[2] == 2)
+vim.cmd('QuerymoonHistory!')
+assert(vim.wait(5000, function() return picked == 2 end))
+assert(table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false),'|') == 'α-- comment|select  1|  as needle;β')
+vim.cmd.undo()
+assert(vim.api.nvim_get_current_line() == 'αβ')
+-- An enabled Snacks picker takes precedence even with a separate vim.ui.select.
+local snacks = {config={picker={enabled=true}}, picker={}}
+package.loaded.snacks = snacks
+snacks.picker.select = function(items, opts, choose)
+  assert(opts.snacks.source == 'querymoon_history' and opts.snacks.layout == nil)
+  assert(opts.format_item(items[1]):find('needle'))
+  local preview = {}
+  function preview:reset() self.lines = {} end
+  function preview:set_lines(lines) vim.list_extend(self.lines, lines) end
+  function preview:highlight(options) self.ft = options.ft end
+  opts.snacks.preview({preview=preview, item={item=items[1]}})
+  local text = table.concat(preview.lines, '\n')
+  assert(preview.ft == 'sql' and text:find('Executions: 2'))
+  assert(text:sub(-#items[1].sql) == items[1].sql)
+  choose(items[1])
+end
+vim.api.nvim_win_set_cursor(0,{1,2})
+vim.cmd.QuerymoonHistory()
+assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(0,0,1,false)[1] == 'α-- comment' end))
+vim.cmd.undo()
+assert(vim.api.nvim_get_current_line() == 'αβ')
+snacks.config.picker.enabled = false
+vim.fn.confirm = function() return 2 end
+vim.cmd.QuerymoonHistoryClear()
+picked = 0
+vim.cmd.QuerymoonHistory()
+assert(vim.wait(5000, function() return picked == 1 end))
+vim.fn.confirm = function() return 1 end
+local cleared = false
+vim.notify = function(msg) cleared = msg:find('history cleared') end
+vim.cmd.QuerymoonHistoryClear()
+assert(vim.wait(5000, function() return cleared end))

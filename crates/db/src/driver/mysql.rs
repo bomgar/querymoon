@@ -264,6 +264,8 @@ pub struct MySession {
     killer: Killer,
     /// The default database (`USE`).
     default_database: Mutex<Option<String>>,
+    /// The execution connection can override the default with USE.
+    execution_database: Mutex<Option<String>>,
     /// The default changed: `USE` it on the execution connection before the
     /// next statement (until then a `USE` of the user's stays). Cleared only
     /// once the `USE` succeeded (`USE` is not transactional, so that is for good).
@@ -296,10 +298,26 @@ impl MySession {
             exec: tokio::sync::Mutex::new(None),
             killer: Killer::default(),
             default_database: Mutex::new(config.database.clone()),
+            execution_database: Mutex::new(None),
             exec_db_stale: std::sync::atomic::AtomicBool::new(false),
             exec_generation: std::sync::atomic::AtomicU64::new(0),
             watch: TransactionWatch::default(),
         })
+    }
+
+    /// Last known database on the execution connection, including user USE statements.
+    pub fn execution_database(&self) -> Option<String> {
+        self.execution_database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn remember_database(&self, database: Option<String>) {
+        *self
+            .execution_database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = database;
     }
 
     fn database(&self) -> Option<String> {
@@ -430,6 +448,7 @@ impl MySession {
             let killer_opts = OptsBuilder::from_opts(opts).db_name(None::<String>);
             self.killer.set(Some((killer_opts.into(), conn.id())));
             *exec = Some(MyExec::start(conn, self.killer.clone()));
+            self.remember_database(database);
             self.exec_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
@@ -462,6 +481,15 @@ impl MySession {
             // implicit commit (DDL) count before the run ends (#103).
             Ok((outcome, state)) => {
                 self.watch.observed(state);
+                if matches!(outcome, Outcome::Done { .. }) {
+                    crate::split::update_mysql_database(
+                        sql,
+                        &mut self
+                            .execution_database
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner),
+                    );
+                }
                 Ok(outcome)
             }
             // Failed because the connection was lost: with a transaction, that
@@ -489,7 +517,9 @@ impl MySession {
         };
         exec.batch(&use_sql(&database)).await.inspect_err(|_| {
             self.exec_db_stale.store(true, SeqCst);
-        })
+        })?;
+        self.remember_database(Some(database));
+        Ok(())
     }
 
     /// Which execution connection is open (changes when it is replaced).
