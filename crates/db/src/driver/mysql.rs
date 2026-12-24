@@ -483,6 +483,15 @@ impl MySession {
                 self.watch.observed(state);
                 if super::command_of(sql) == "USE" {
                     self.remember_database(crate::split::mysql_use_target(sql));
+                } else if sql.trim_start().starts_with("/*")
+                    && sql
+                        .as_bytes()
+                        .windows(3)
+                        .any(|w| w.eq_ignore_ascii_case(b"use"))
+                {
+                    // A version-gated executable comment can switch databases.
+                    // Success alone cannot tell us whether the server ran its USE.
+                    self.remember_database(None);
                 }
                 Ok(outcome)
             }

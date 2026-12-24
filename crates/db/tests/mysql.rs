@@ -969,6 +969,8 @@ async fn default_database_applies_to_running_checking_and_the_catalog() {
         session.set_default_schema(Some(db.clone())).await.unwrap();
         assert!(session.execute("select x from only_here", 1).await.is_ok());
         assert_eq!(mysql.execution_database().as_ref(), Some(&db));
+        session.execute("/*! USE mysql */", 1).await.unwrap();
+        assert_eq!(mysql.execution_database(), None);
         // Clearing it: the metadata connection has no database anymore.
         session.set_default_schema(None).await.unwrap();
         assert!(
