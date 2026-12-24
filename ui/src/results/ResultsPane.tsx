@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ActiveBuffer } from "../backend";
 import { Pane } from "../layout/Pane";
 import { useShortcutHelp } from "../ShortcutHelp";
@@ -104,6 +104,14 @@ function RowsView({
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState(false);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  // Back to the grid: the detail view takes a focused close button with it.
+  const closeDetail = () => {
+    setDetail(false);
+    rowsRef.current
+      ?.querySelector<HTMLElement>("[data-pane-target]")
+      ?.focus({ preventScroll: true });
+  };
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
   const [notice, setNotice] = useState<string | null>(null);
   const columns = statement.columns ?? [];
@@ -155,10 +163,11 @@ function RowsView({
       />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape closes the detail view from anywhere inside. */}
       <div
+        ref={rowsRef}
         className={styles.rows}
         onKeyDown={(e) => {
           if (e.key === "Escape" && !e.defaultPrevented && detail) {
-            setDetail(false);
+            closeDetail();
           }
         }}
       >
@@ -203,12 +212,7 @@ function RowsView({
           editing={editing}
         />
         {detail && row && selected !== null && (
-          <RowDetail
-            columns={columns}
-            row={row}
-            index={selected}
-            onClose={() => setDetail(false)}
-          />
+          <RowDetail columns={columns} row={row} index={selected} onClose={closeDetail} />
         )}
       </div>
     </div>

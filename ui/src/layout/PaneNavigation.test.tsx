@@ -8,6 +8,7 @@ import { useQueryResults } from "../results/useQueryResults";
 import { workspaceInfo } from "../test/fixtures";
 import { fakeResultsSource, NUMBER_COLUMN, numberRows } from "../test/resultsSource";
 import { fakeTreeBackend, summary } from "../test/treeBackend";
+import { Pane } from "./Pane";
 import { PaneNavigation } from "./PaneNavigation";
 
 let mac = false;
@@ -246,6 +247,20 @@ it("navigates from the last pane when nothing has focus", async () => {
   results.blur();
   alt("h");
   expect(tree).toHaveFocus();
+});
+
+it("returns to the editor when the first navigation started without focus", () => {
+  render(
+    <PaneNavigation bindings={workspaceInfo().panes}>
+      <Pane pane="editor" title="Editor" />
+      <Pane pane="results" title="Results" />
+    </PaneNavigation>,
+  );
+  expect(document.body).toHaveFocus();
+  alt("j");
+  expect(screen.getByRole("region", { name: "Results" })).toHaveFocus();
+  alt("p");
+  expect(screen.getByRole("region", { name: "Editor" })).toHaveFocus();
 });
 
 it("leaves punctuation on a letter's physical key to Neovim", async () => {
