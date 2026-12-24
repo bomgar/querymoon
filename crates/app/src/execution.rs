@@ -293,7 +293,7 @@ impl Sessions for Connections {
     fn history_database(&self, id: &ConnectionId) -> Option<String> {
         match self.store().load(id).ok()?.engine {
             Engine::Postgres(_) => self.active_database(id),
-            Engine::Mysql(config) => config.database,
+            Engine::Mysql(_) => None, // The execution session tracks USE.
             Engine::Sqlite(config) => Some(config.path),
         }
     }
@@ -1016,7 +1016,10 @@ impl Execution {
                             rows,
                             count: 1,
                             source: request.path.as_ref().map(|p| p.display().to_string()),
-                            database: database.clone(),
+                            database: match session {
+                                Session::Mysql(mysql) => mysql.execution_database(),
+                                _ => database.clone(),
+                            },
                         },
                     )
                     .await;

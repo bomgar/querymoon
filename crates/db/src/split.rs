@@ -338,6 +338,65 @@ pub fn split(sql: &str, dialect: Dialect) -> Vec<Statement> {
     statements
 }
 
+/// End of comments starting on the same line after a statement delimiter.
+/// A block comment may span lines and, on PostgreSQL, contain nested comments.
+#[must_use]
+pub fn trailing_comment_end(gap: &str, dialect: Dialect) -> usize {
+    let scanner = Scanner {
+        s: gap.as_bytes(),
+        dialect,
+    };
+    let mut end = 0;
+    while end < gap.len() {
+        let start = gap.len() - gap[end..].trim_start_matches([' ', '\t']).len();
+        if start == gap.len() || gap.as_bytes()[start].is_ascii_whitespace() {
+            break;
+        }
+        let (token, next) = scanner.token(start);
+        if !matches!(token, Token::Trivia) {
+            break;
+        }
+        end = next;
+    }
+    end
+}
+
+/// Database named by a successful MySQL USE. Unknown forms must not leave
+/// the previous database in history.
+pub(crate) fn mysql_use_target(sql: &str) -> Option<String> {
+    let scanner = Scanner {
+        s: sql.as_bytes(),
+        dialect: Dialect::Mysql,
+    };
+    let mut i = 0;
+    let mut command = true;
+    while i < sql.len() {
+        let (token, next) = scanner.token(i);
+        let text = &sql[i..next];
+        i = next;
+        if matches!(token, Token::Trivia) {
+            continue;
+        }
+        if command {
+            if !text.eq_ignore_ascii_case("use") {
+                return None;
+            }
+            command = false;
+            continue;
+        }
+        return match token {
+            Token::Word(_) => Some(text.to_owned()),
+            Token::Atom if text.starts_with(['`', '"']) => {
+                let quote = text.chars().next()?;
+                let name = text.strip_prefix(quote)?.strip_suffix(quote)?;
+                Some(name.replace(&format!("{quote}{quote}"), &quote.to_string()))
+            }
+            _ => None,
+        };
+    }
+    None
+}
+
 /// Whether a statement changes data, judged from its words (outside strings and
 /// comments): it starts with `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `REPLACE` or
 /// `UPSERT`, or it is a `WITH` query containing one of `INSERT`, `UPDATE`,
@@ -732,6 +791,16 @@ mod tests {
 
     fn texts(sql: &str, dialect: Dialect) -> Vec<&str> {
         split(sql, dialect).iter().map(|s| s.text(sql)).collect()
+    }
+
+    #[test]
+    fn mysql_use_names_preserve_case_and_quoting() {
+        assert_eq!(mysql_use_target("USE sales").as_deref(), Some("sales"));
+        assert_eq!(
+            mysql_use_target("use /* note */ `My``DB`;").as_deref(),
+            Some("My`DB")
+        );
+        assert_eq!(mysql_use_target("use /*! sales */"), None);
     }
 
     #[test]

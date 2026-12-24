@@ -140,13 +140,7 @@ pub fn plan(
                     return source.len();
                 };
                 let gap = &source[end..next.range.start];
-                if let Some((line, _)) = gap.split_once('\n')
-                    && (line.trim_start().starts_with("--")
-                        || (dialect == Dialect::Mysql && line.trim_start().starts_with('#')))
-                {
-                    return end + line.len();
-                }
-                end
+                end + querymoon_db::split::trailing_comment_end(gap, dialect)
             };
             let start = index.checked_sub(1).map_or(0, boundary);
             let original = source[start..boundary(index)].trim_matches(['\r', '\n']);
@@ -414,6 +408,22 @@ mod tests {
 
     fn sqls(planned: &[PlannedStatement]) -> Vec<&str> {
         planned.iter().map(|p| p.sql.as_str()).collect()
+    }
+
+    #[test]
+    fn history_keeps_trailing_block_comments_with_their_statement() {
+        for comment in ["/* first */", "/* first\n /* nested */ end */"] {
+            let text = format!("select 1; {comment}\nselect 2;");
+            let plans = plan(
+                &text,
+                Dialect::Postgres,
+                &args(RunMode::Buffer),
+                Encoding::Utf8,
+            )
+            .unwrap();
+            assert_eq!(plans[0].original, format!("select 1; {comment}"));
+            assert_eq!(plans[1].original, "select 2;");
+        }
     }
 
     #[test]
