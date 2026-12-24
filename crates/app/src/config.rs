@@ -17,6 +17,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub keymaps: Keymaps,
     #[serde(default)]
+    pub panes: PaneShortcuts,
+    #[serde(default)]
     pub history: HistoryConfig,
     /// How results are fetched.
     #[serde(default)]
@@ -42,6 +44,80 @@ impl Default for HistoryConfig {
             enabled: true,
             max_entries: std::num::NonZeroU32::new(10_000).unwrap(),
         }
+    }
+}
+
+/// Application shortcuts, independent of Neovim mappings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default, deny_unknown_fields)]
+pub struct PaneShortcuts {
+    pub left: String,
+    pub down: String,
+    pub up: String,
+    pub right: String,
+    pub previous: String,
+}
+
+impl Default for PaneShortcuts {
+    fn default() -> Self {
+        Self::for_platform(cfg!(target_os = "macos"))
+    }
+}
+
+impl PaneShortcuts {
+    fn for_platform(mac: bool) -> Self {
+        let prefix = if mac { "Ctrl+Cmd" } else { "Alt" };
+        Self {
+            left: format!("{prefix}+H"),
+            down: format!("{prefix}+J"),
+            up: format!("{prefix}+K"),
+            right: format!("{prefix}+L"),
+            previous: format!("{prefix}+P"),
+        }
+    }
+
+    fn normalize(&mut self) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for binding in [
+            &mut self.left,
+            &mut self.down,
+            &mut self.up,
+            &mut self.right,
+            &mut self.previous,
+        ] {
+            if binding.is_empty() {
+                continue;
+            }
+            let invalid = || {
+                format!(
+                    "invalid [panes] shortcut {binding:?}, expected modifiers and a letter, e.g. Ctrl+Alt+J"
+                )
+            };
+            let (mods, key) = binding.rsplit_once('+').ok_or_else(invalid)?;
+            let mut parts: Vec<_> = mods.split('+').collect();
+            let mut normalized = String::new();
+            for name in ["Ctrl", "Alt", "Cmd", "Shift"] {
+                if let Some(i) = parts.iter().position(|m| m.eq_ignore_ascii_case(name)) {
+                    parts.remove(i);
+                    normalized.push_str(name);
+                    normalized.push('+');
+                }
+            }
+            if !parts.is_empty()
+                || normalized == "Shift+"
+                || key.len() != 1
+                || !key.as_bytes()[0].is_ascii_alphabetic()
+            {
+                return Err(invalid());
+            }
+            normalized.push_str(&key.to_ascii_uppercase());
+            if !seen.insert(normalized.clone()) {
+                return Err(format!("duplicate [panes] shortcut {normalized}"));
+            }
+            *binding = normalized;
+        }
+        Ok(())
     }
 }
 
@@ -207,8 +283,9 @@ pub struct LoadedConfig {
 ///
 /// Returns the parser's message if `text` is not a valid config.
 pub fn parse(text: &str) -> Result<AppConfig, String> {
-    let config: AppConfig =
+    let mut config: AppConfig =
         toml::from_str(text).map_err(|err| err.to_string().trim_end().to_owned())?;
+    config.panes.normalize()?;
     crate::theme::validate(&config.theme)?;
     Ok(config)
 }
@@ -259,6 +336,40 @@ mod tests {
     fn parses_nvim_path() {
         let config = parse("nvim = \"/opt/nvim/bin/nvim\"").unwrap();
         assert_eq!(config.nvim.as_deref(), Some("/opt/nvim/bin/nvim"));
+    }
+
+    #[test]
+    fn pane_shortcuts() {
+        assert_eq!(super::PaneShortcuts::for_platform(true).left, "Ctrl+Cmd+H");
+        assert_eq!(super::PaneShortcuts::for_platform(false).previous, "Alt+P");
+        let config = parse(
+            r#"[panes]
+left = "shift+ctrl+b"
+previous = ""
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.panes.left, "Ctrl+Shift+B");
+        assert_eq!(config.panes.down, super::PaneShortcuts::default().down);
+        assert_eq!(config.panes.previous, "");
+        for key in ["H", "Shift+H", "Alt+Alt+H", "Ctrl+", "Other+H", "Ctrl+ab"] {
+            assert!(
+                parse(&format!(
+                    r#"[panes]
+up = "{key}""#
+                ))
+                .is_err()
+            );
+        }
+        assert!(
+            parse(
+                r#"[panes]
+up = "Ctrl+B"
+down = "ctrl+b""#
+            )
+            .unwrap_err()
+            .contains("duplicate")
+        );
     }
 
     #[test]

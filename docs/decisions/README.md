@@ -57,3 +57,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0045 | [CSS Modules for component styles](0045-css-modules.md) | Accepted |
 | 0046 | [Local shortcuts and help in the tree and results](0046-panel-shortcuts.md) | Accepted |
 | 0047 | [Per-connection SQL history in SQLite](0047-query-history.md) | Accepted |
+| 0048 | [Keyboard focus across application panes](0048-pane-navigation.md) | Accepted |

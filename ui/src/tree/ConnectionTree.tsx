@@ -597,6 +597,7 @@ export function ConnectionTree({
         />
       )}
       <div
+        data-pane-target=""
         ref={treeRef}
         className={styles.tree}
         role="tree"

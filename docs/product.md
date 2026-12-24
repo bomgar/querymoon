@@ -83,6 +83,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   the schema catalog). Ctrl+N and Ctrl+P cycle through matches. Enter and F3
   also advance, with Shift to go back.
   Never connects.
+- Move focus between the connection tree, editor and results with Alt on
+  Linux or Ctrl+Cmd on macOS plus H/J/K/L. P with the same modifiers switches
+  back to the previous pane. Each shortcut can be changed or disabled.
 - The connection tree, result grid and EXPLAIN tree share Vim navigation and
   show shortcuts with `?` or a header button. The tree and editable grid open
   their context menus with `m`, Shift+F10 or the Menu key.

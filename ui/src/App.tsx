@@ -7,6 +7,7 @@ import { EditorPane } from "./editor/EditorPane";
 import { type ActiveBufferSource, useActiveBuffer } from "./editor/useActiveBuffer";
 import { type EditorStatusSource, useEditorStatus } from "./editor/useEditorStatus";
 import { AppLayout } from "./layout/AppLayout";
+import { PaneNavigation } from "./layout/PaneNavigation";
 import { ResultsPane } from "./results/ResultsPane";
 import { type ResultsSource, useQueryResults } from "./results/useQueryResults";
 import { TransactionGuardProvider, useTransactionGuard } from "./session/TransactionGuard";
@@ -73,7 +74,10 @@ export function App({
       <PasswordPrompts source={passwordSource} />
       <div className={styles.app}>
         <ProblemsBanner problems={problemsOf(workspace)} />
-        <div className={styles.main}>
+        <PaneNavigation
+          className={styles.main}
+          bindings={workspace.status === "ready" ? workspace.info.panes : undefined}
+        >
           <AppLayout
             tree={
               <ConnectionsPane
@@ -86,7 +90,7 @@ export function App({
             editor={<EditorPane status={editor} active={active} sessionBackend={sessionBackend} />}
             results={<ResultsPane results={results} active={active} />}
           />
-        </div>
+        </PaneNavigation>
         <StatusBar workspace={workspace} />
       </div>
     </TransactionGuardProvider>

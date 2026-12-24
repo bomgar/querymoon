@@ -346,7 +346,7 @@ export function ResultsPane({ results, active }: ResultsPaneProps) {
     </span>
   ) : undefined;
   return (
-    <Pane title="Results" detail={detail}>
+    <Pane pane="results" title="Results" detail={detail}>
       {!shown && <p className="placeholder">Run a query to see results</p>}
       {shown?.kind === "rejected" && (
         <div className={styles.error} role="alert">

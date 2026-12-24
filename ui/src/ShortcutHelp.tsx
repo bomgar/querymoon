@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Modal } from "./connections/Modal";
+import { PaneBindings } from "./layout/PaneNavigation";
 import { keys } from "./panelKeys";
 import { isMac } from "./platform";
 import styles from "./ShortcutHelp.module.css";
@@ -30,6 +31,7 @@ export function useShortcutHelp(
   view: View,
   { editable = false, hasTree = true }: { editable?: boolean; hasTree?: boolean } = {},
 ) {
+  const panes = useContext(PaneBindings);
   const [open, setOpen] = useState(false);
   const show = () => setOpen(true);
   const tree = view === "Connections";
@@ -80,6 +82,18 @@ export function useShortcutHelp(
               />
             )}
             <Group title="Actions" bindings={actions} />
+            {panes && (
+              <Group
+                title="Pane focus"
+                bindings={[
+                  ["Left to connections", panes.left || "Disabled"],
+                  ["Down to results", panes.down || "Disabled"],
+                  ["Up to editor", panes.up || "Disabled"],
+                  ["Return from connections", panes.right || "Disabled"],
+                  ["Previous pane", panes.previous || "Disabled"],
+                ]}
+              />
+            )}
             {tree && (
               <>
                 <Group

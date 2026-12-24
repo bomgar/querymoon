@@ -175,6 +175,7 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
         {/* biome-ignore lint/a11y/noStaticElementInteractions: keyboard focus stays here when switching between tree and raw. */}
         {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: both dynamic roles accept a label. */}
         <div
+          data-pane-target=""
           ref={tree}
           className={styles.scroll}
           role={raw ? "region" : "tree"}

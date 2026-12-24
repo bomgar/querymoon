@@ -440,6 +440,7 @@ export function ResultGrid({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the grid takes vim-like keys to move the cursor.
     <div
+      data-pane-target=""
       ref={scroller}
       className={styles.grid}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so it can take those keys.
