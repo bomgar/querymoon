@@ -5,7 +5,7 @@ local function label(item)
   return os.date("%Y-%m-%d %H:%M:%S", item.timestamp) .. "  " .. item.outcome
 end
 
-local function preview(item)
+local function preview_lines(item)
   local lines = {
     ("-- %s  %d ms  Executions: %d"):format(label(item), item.duration, item.count),
   }
@@ -19,13 +19,42 @@ local function preview(item)
   end
   table.insert(lines, "")
   vim.list_extend(lines, vim.split(item.sql, "\n", { plain = true }))
+  return lines
+end
+
+local function preview(item)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
-  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  api.nvim_buf_set_lines(buf, 0, -1, false, preview_lines(item))
   vim.bo[buf].filetype = "sql"
   vim.bo[buf].syntax = "sql"
   vim.bo[buf].modifiable = false
   return { buf = buf }
+end
+
+local function pick(items, choose)
+  local opts = {
+    prompt = "Insert SQL from query history",
+    kind = "querymoon_history",
+    format_item = function(item)
+      return label(item) .. "  " .. item.sql:gsub("%s+", " ")
+    end,
+  }
+  local snacks = package.loaded.snacks
+  if snacks and snacks.config.picker.enabled then
+    -- Snacks ignores preview_item and hides the select preview by default (#243).
+    opts.snacks = {
+      layout = { preset = "vertical" },
+      preview = function(ctx)
+        ctx.preview:reset()
+        ctx.preview:set_lines(preview_lines(ctx.item.item))
+        ctx.preview:highlight({ ft = "sql" })
+      end,
+    }
+    return snacks.picker.select(items, opts, choose)
+  end
+  opts.preview_item = preview
+  return vim.ui.select(items, opts, choose)
 end
 
 return function(client, buf, action)
@@ -43,14 +72,7 @@ return function(client, buf, action)
     elseif #items == 0 then
       vim.notify("querymoon: no query history for this connection")
     else
-      vim.ui.select(items, {
-        prompt = "Insert SQL from query history",
-        kind = "querymoon_history",
-        format_item = function(item)
-          return label(item) .. "  " .. item.sql:gsub("%s+", " ")
-        end,
-        preview_item = preview,
-      }, function(choice)
+      pick(items, function(choice)
         if not choice then
           return
         end

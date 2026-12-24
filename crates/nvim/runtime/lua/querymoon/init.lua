@@ -654,6 +654,7 @@ function M._welcome_lines()
     add(("  %-" .. width .. "s  %s"):format(row[1], row[2]), "Special", 2, 2 + #row[1])
   end
   add("  :QuerymoonRun  :QuerymoonRunFile  :QuerymoonCancel", "Special", 2)
+  add("  :QuerymoonHistory  insert previous SQL (! for all executions)", "Special", 2, 19)
   add("  :QuerymoonExplain  :QuerymoonExplainAnalyze", "Special", 2)
   add("  :QuerymoonCommit  :QuerymoonRollback  :QuerymoonAutoCommit", "Special", 2)
   add("")

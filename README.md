@@ -487,9 +487,11 @@ of each distinct statement, newest first. Use `:QuerymoonHistory!` to see every
 execution. Choose an entry to insert its original SQL at the cursor. It stays
 editable and only runs when you run it. Undo once to remove it.
 
-The picker uses `vim.ui.select` with kind `querymoon_history`. Each line includes
-the timestamp, outcome and full SQL, so a search-capable picker can find words
-on any line. Pickers supporting `preview_item` can show the formatted source,
+If the snacks.nvim picker is enabled, Querymoon opens it directly with a SQL
+preview. Otherwise it uses `vim.ui.select` with kind `querymoon_history`.
+Each entry includes the timestamp, outcome and full SQL, so you can search
+across lines in pickers that support search. Snacks and pickers that support
+`preview_item` can show the formatted source,
 execution count, duration through the first page, row count when known, source
 file and database context. Set `history` under `[keymaps]` or map
 `<Plug>(querymoon-history)` in Neovim.

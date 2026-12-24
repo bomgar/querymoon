@@ -22,9 +22,10 @@ Run storage on a blocking worker with a short lock timeout. Failures are logged
 and leave the query outcome unchanged.
 
 Resolve the requesting document through LSP. Return either every execution or
-the latest per exact SQL text with its retained count. Neovim delegates to
-`vim.ui.select` and inserts the choice as one buffer edit. Clearing needs
-confirmation and uses the same scope as listing.
+the latest per exact SQL text with its retained count. Neovim uses the enabled
+Snacks picker directly for SQL previews until it supports `preview_item` (#243).
+Otherwise it calls `vim.ui.select`. The choice is inserted as one buffer edit.
+Clearing needs confirmation and uses the same scope as listing.
 
 ## Consequences
 

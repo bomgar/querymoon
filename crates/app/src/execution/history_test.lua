@@ -43,6 +43,28 @@ assert(vim.wait(5000, function() return picked == 2 end))
 assert(table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false),'|') == 'α-- comment|select  1|  as needle;β')
 vim.cmd.undo()
 assert(vim.api.nvim_get_current_line() == 'αβ')
+-- An enabled Snacks picker takes precedence even with a separate vim.ui.select.
+local snacks = {config={picker={enabled=true}}, picker={}}
+package.loaded.snacks = snacks
+snacks.picker.select = function(items, opts, choose)
+  assert(opts.snacks.layout.preset == 'vertical')
+  assert(opts.format_item(items[1]):find('needle'))
+  local preview = {}
+  function preview:reset() self.lines = {} end
+  function preview:set_lines(lines) vim.list_extend(self.lines, lines) end
+  function preview:highlight(options) self.ft = options.ft end
+  opts.snacks.preview({preview=preview, item={item=items[1]}})
+  local text = table.concat(preview.lines, '\n')
+  assert(preview.ft == 'sql' and text:find('Executions: 2'))
+  assert(text:sub(-#items[1].sql) == items[1].sql)
+  choose(items[1])
+end
+vim.api.nvim_win_set_cursor(0,{1,2})
+vim.cmd.QuerymoonHistory()
+assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(0,0,1,false)[1] == 'α-- comment' end))
+vim.cmd.undo()
+assert(vim.api.nvim_get_current_line() == 'αβ')
+snacks.config.picker.enabled = false
 vim.fn.confirm = function() return 2 end
 vim.cmd.QuerymoonHistoryClear()
 picked = 0
