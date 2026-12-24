@@ -1,0 +1,785 @@
+*querymoon.txt*  Querymoon database client                         *querymoon*
+
+Start with |querymoon-first-query| or type :help :QuerymoonRun in the editor.
+Follow a link with CTRL-] and return with CTRL-T. Use / to search this manual,
+n for the next match and :helpclose to return to your work.
+
+    First connection and query          |querymoon-first-query|
+    Requirements and installation       |querymoon-install|
+    Paths, environment and config.toml  |querymoon-config|
+    Connections and credentials         |querymoon-connections|
+    Databases and schemas               |querymoon-databases|
+    Panel shortcuts and menus           |querymoon-shortcuts|
+    Connection tree and search          |querymoon-tree|
+    SQL files and connection binding    |querymoon-files|
+    Object definitions                  |querymoon-ddl|
+    Neovim configuration and clipboard  |querymoon-editor|
+    Fonts, cursor and theme             |querymoon-theme|
+    Saving, quitting and restarting     |querymoon-saving|
+    Language server and diagnostics     |querymoon-lsp|
+    Formatting and code actions         |querymoon-format|
+    Commands and default keys           |querymoon-commands|
+    Remapping                           |querymoon-keymaps|
+    Running and cancelling SQL          |querymoon-run|
+    Sessions and transactions           |querymoon-transactions|
+    Query history                       |querymoon-history|
+    Execution plans                     |querymoon-plans|
+    Results, paging and sorting         |querymoon-results|
+    Grid navigation and search          |querymoon-grid|
+    Copy and export                     |querymoon-copy|
+    Editing cells                       |querymoon-edits|
+    Troubleshooting                     |querymoon-troubleshooting|
+
+==============================================================================
+First connection and query                             *querymoon-first-query*
+
+1. Choose an existing writable SQLite database. To make a practice database
+   with the sqlite3 command-line tool, run this once in a terminal in a
+   directory where you want to keep the new file: >sh
+    sqlite3 practice.db 'CREATE TABLE fruit(id INTEGER PRIMARY KEY, name TEXT);'
+    sqlite3 practice.db "INSERT INTO fruit VALUES (1, 'Pear'), (2, 'Plum');"
+<
+2. Click + in Connections. Enter practice as the Id, choose SQLite and browse
+   to the file under Database file. Click Test, then Create. For a server
+   instead, see |querymoon-connections|.
+3. Right-click the connection and choose New SQL file… then enter first.sql and
+   click Create. Check the connection above the editor. Press i and type: >sql
+    SELECT 6 * 7 AS answer;
+<
+4. Press Esc, then Ctrl+Enter with the cursor on the statement. Alternatively
+   type |:QuerymoonRun| and press Enter. Look for 42 under answer in Results.
+   Click the cell and press y to copy it. Click back in Neovim and use :w
+   to save the SQL file. Running uses the current buffer, including changes
+   you have yet to save.
+5. With the practice database, add a second statement on its own line: >sql
+    SELECT id, name FROM fruit ORDER BY id;
+<
+   Press Esc and Ctrl+Shift+Enter. Switch between the two result tabs. Try
+   |querymoon-edits| on a name or expand the table in |querymoon-tree|.
+
+New sessions commit changes automatically. Read |querymoon-transactions|
+before running writes. SQL text is recorded by default in |querymoon-history|.
+
+==============================================================================
+Requirements and installation                              *querymoon-install*
+
+Install Neovim 0.13 or newer separately. Check with nvim --version. Linux
+requires WebKitGTK 4.1. Use the packages from the Querymoon GitHub releases
+(bomgar/querymoon), substituting the release version below.
+
+Debian/Ubuntu   sudo apt install ./querymoon_<version>_amd64.deb
+Arch Linux      yay -S querymoon-bin  (AUR)
+macOS           brew install neovim
+                Unzip querymoon_<version>_universal.app.zip and move
+                querymoon.app to /Applications. The app is unnotarized.
+                Only for a trusted download, clear quarantine once with: >sh
+    xattr -dr com.apple.quarantine /Applications/querymoon.app
+<
+From a source checkout with rustup, Node 24, pnpm, just and the platform
+build dependencies, use "just install" then "just dev". "just demo-db"
+builds testdata/demo/demo.sqlite with sqlite3.
+
+==============================================================================
+Paths and configuration                *querymoon-config* *querymoon-working-dir*
+
+Linux and macOS both use these paths. Each XDG variable replaces the base
+directory in the middle column.
+
+    XDG_CONFIG_HOME   ~/.config       querymoon/config.toml
+    XDG_DATA_HOME     ~/.local/share  querymoon/  (working directory)
+    XDG_STATE_HOME    ~/.local/state  querymoon/state.toml and history.sqlite
+
+Restart the app to reload config.toml. All settings are optional. A missing
+file uses defaults. A broken file shows an error above the workspace and
+uses defaults. Put top-level settings before the first [section].
+
+Example with custom paths and colors, otherwise showing defaults: >toml
+    working_dir = "~/databases"
+    nvim = "/opt/homebrew/bin/nvim"
+
+    [editor]
+    cursor_animation = "smear"
+    bracketed_paste = true
+
+    [results]
+    page_size = 500
+    idle_close_secs = 60
+    copy_format = "tsv"
+    header = true
+
+    [history]
+    enabled = true
+    max_entries = 10000
+
+    [theme]
+    accent = "#c4a7e7"
+<
+Omit nvim to search PATH and common locations including Homebrew, MacPorts,
+Nix and ~/.local/bin. An explicit path must work. See |querymoon-keymaps|
+for [keymaps], |querymoon-editor| for paste and |querymoon-theme| for colors
+and motion. See |querymoon-results| for page limits, |querymoon-copy| for
+format and header preferences and |querymoon-history| for retention.
+
+QUERYMOON_WORKING_DIR overrides working_dir for one launch. QUERYMOON_LOG
+sets the log filter (default info). For example: >sh
+    QUERYMOON_WORKING_DIR=~/practice QUERYMOON_LOG=debug querymoon
+<
+The working directory is Neovim's initial directory. Each connection owns a
+directory such as connections/local/ with connection.toml and sql/ inside.
+Keep secrets out of SQL files and database files out of version control.
+The tree stores selection and expansion in .querymoon/tree.json with its own
+git ignore file. See |querymoon-files|.
+
+==============================================================================
+Connections                                            *querymoon-connections*
+
+Click +, enter a unique directory Id and optionally a display name. Choose
+the engine, fill in the fields below, Test and Create. The Id stays fixed
+when editing. Use the connection menu to connect, disconnect, refresh, edit
+or delete. Deleting the connection keeps its SQL files.
+
+Alternatively create connections/{id}/sql/ and write one of these examples
+to connections/{id}/connection.toml. Changes are detected automatically.
+Use 1 to 64 ASCII letters, digits, dots, underscores or hyphens for the Id.
+A leading dot is invalid. The name defaults to the Id.
+
+PostgreSQL                                               *querymoon-postgres*
+>toml
+    name = "Local Postgres"
+    engine = "postgres"
+    user = "app"
+    host = "localhost"
+    port = 5432
+    database = "app"
+    default_schema = "sales"
+    ssl_mode = "prefer"
+    password = "keyring"
+<
+Only engine and user are required. The database defaults to the user name.
+Omit default_schema for the server search path. See |querymoon-databases|.
+
+MySQL 8.0+ and MariaDB 10.11+                               *querymoon-mysql*
+>toml
+    engine = "mysql"
+    user = "app"
+    host = "localhost"
+    port = 3306
+    database = "shop"
+    ssl_mode = "prefer"
+    password = { env = "MYSQL_PWD" }
+<
+Only engine and user are required. Without database, qualify table names
+until you select a database. Both server examples show default hosts, ports
+and ssl_mode. Choose "disable", "prefer" or "require" for SSL.
+
+SQLite                                                     *querymoon-sqlite*
+>toml
+    engine = "sqlite"
+    path = "app.db"
+<
+Both keys are required. A relative path starts in the connection directory.
+An absolute path or ~/… works too. The file must already exist.
+
+Passwords                                             *querymoon-credentials*
+
+For either server engine, choose a password source. Never put the actual
+password in connection.toml.
+
+    "keyring"         Default. macOS Keychain or Linux Secret Service.
+    "prompt"          Ask (keep until restart). Held in memory until exit.
+    "none"            Connect without a password.
+    { env = "VAR" }   Read VAR from the environment of the app process.
+
+Enter a password in the dialog to test or let the app ask on first use,
+including a run from Neovim. Background checks wait for a known password.
+If the server rejects a keychain or prompted password, enter a replacement
+when asked. Check Save in keychain to store it. Test reuses a saved password
+only for the same host, port, user and (PostgreSQL) database.
+
+==============================================================================
+Databases and schemas                *querymoon-databases* *querymoon-schema*
+
+PostgreSQL lists databases above schemas. Only the bold active database
+expands. Double-click another, press Enter on it or choose Switch to database.
+This cancels a running query and closes open results. Resolve any open
+transaction first. Every SQL file and completion on this connection follows
+the switch. Check the header before running. Saving the connection or
+restarting restores the configured database.
+
+Choose Use as default schema on a PostgreSQL schema to resolve unqualified
+names in runs, checks and completion. The bold default is saved as
+default_schema and survives commit or rollback. Your own SET search_path
+can override it until reconnect.
+
+MySQL and MariaDB show accessible databases at the schema level. Use as
+default database saves database and applies USE. A manual USE can override
+it. Clearing the default takes effect for runs on reconnect. A change that
+fails on an open connection is left unsaved.
+
+==============================================================================
+Panel shortcuts and menus                               *querymoon-shortcuts*
+
+Click a panel to focus it. Press ? or click its ? button for local keys.
+Esc closes shortcut help. Search fields and cell editors take text input.
+These keys belong to the GUI and are independent of |querymoon-keymaps|.
+
+    j k or Down Up      Next / previous visible row
+    h l or Left Right   Collapse / expand, then parent / first child
+                        In the grid, move one cell left / right
+    gg G or Home End    First / last visible item or loaded row
+    Ctrl+D Ctrl+U       Half a page down / up
+    Enter or o          Activate item, show row details or toggle plan node
+    y                   Copy file, object name, grid selection or plan node
+    m, Shift+F10, Menu  Open context menu in tree or editable grid
+
+Right-click also opens a menu. Keyboard menus preserve grid selections.
+Use Up/Down to cycle, Home/End to jump, or type the start of an action.
+Right opens a submenu, Left returns. Enter or Space chooses. Esc dismisses.
+See |querymoon-files|, |querymoon-grid| and |querymoon-plans| for local keys.
+
+==============================================================================
+Connection tree and search                *querymoon-tree* *querymoon-search*
+
+Expand a connection to browse SQL files and database objects. On restart
+the tree restores the selection and expansion under a connection when you
+reconnect. Hover over a clipped error for its full text.
+
+Use / or Ctrl+F in the tree. Fuzzy matching ignores case (ordit matches
+order_items). Search starts at the selected row and expands ancestors.
+It covers connection names and, on connected servers, SQL files, schemas,
+tables and views even inside collapsed schemas. Search leaves disconnected
+connections closed and counts them beside the field.
+
+    Ctrl+N, Enter, F3               Next match, wrapping
+    Ctrl+P, Shift+Enter, Shift+F3   Previous match, wrapping
+    Down                            Return to tree with search intact
+    Esc                             Clear and return
+
+Expand a schema for nonempty groups. Tables show Columns, Indexes,
+Constraints and Triggers. Key and link icons identify primary and foreign
+keys. Look for NOT NULL on columns, referenced columns and actions on foreign
+keys, conditions on checks, and uniqueness, methods and partial predicates
+on indexes. Trigger details include timing and events. SQLite may identify
+constraints by kind and label a partial index simply "partial".
+
+Views show columns. PostgreSQL materialized views also show indexes.
+Routines show arguments and functions show return types. SQLite has neither
+routine group. PostgreSQL and MariaDB also list sequences. See |querymoon-ddl|.
+
+==============================================================================
+SQL files and binding                                        *querymoon-files*
+
+Use New SQL file… on a connection or its SQL files, or double-click a file
+to open it. The active file and connection are highlighted. Opening with
+:e works too. The path connections/{id}/sql/ determines the connection,
+regardless of the selected tree row. An unnamed buffer or a file outside
+a connection cannot run SQL. Check |querymoon-lsp| for the buffer variable.
+
+Use Ctrl on Linux and Cmd on macOS for C, X and V in the tree.
+
+    Ctrl/Cmd+C    Copy a SQL file or a database object's quoted name
+    Ctrl/Cmd+X    Cut a SQL file
+    Ctrl/Cmd+V    Paste .sql files into the target connection
+    F2            Rename a SQL file
+    Delete        Permanently delete after confirmation (Mac also Cmd+Backspace)
+
+Files can come from or go to a file manager. Replacing the clipboard ends
+a cut. Pick a new name on conflict. Renaming or moving keeps unsaved edits
+in the open buffer. Moving changes where queries run. Duplicate… opens a
+copy of the saved file. Delete… warns about unsaved edits and closes the
+buffer. Deleted files bypass the trash.
+
+==============================================================================
+Object definitions                                             *querymoon-ddl*
+
+Open the menu on a table, view, function, procedure, sequence, index,
+constraint or trigger. SQLite constraints live in the table definition.
+
+    Show DDL                 Read in a Neovim float. Close with q or Esc.
+    Copy DDL                 Put the SQL on the clipboard.
+    Save DDL to new SQL file…  Create a file on this connection.
+    Append DDL to SQL file   Choose a file. A blank line separates the SQL.
+
+Append changes an open buffer in memory (u undoes it, :w saves it).
+Otherwise it writes to disk. Table DDL includes indexes and triggers.
+PostgreSQL reconstructs DDL from the catalog, including constraints, owned
+sequences, policies and comments, omitting owners, grants and tablespaces.
+
+==============================================================================
+Neovim configuration                                      *querymoon-editor*
+
+The embedded Neovim loads your normal config and plugins. Use buffers, splits
+and tab pages as usual. The app sets vim.g.querymoon before your init.lua: >lua
+    if vim.g.querymoon then
+      vim.g.querymoon_welcome = false
+      require("querymoon").setup({ open = "tab drop" })
+    end
+<
+By default a read-only welcome page replaces common dashboard plugins.
+Opening a file replaces the page. Set querymoon_welcome as above to skip it.
+The default tree open command is "drop". You can also supply a Lua function
+taking the file path. For run signs see |querymoon-run|.
+
+Mouse and clipboard                                     *querymoon-clipboard*
+
+Clicks, drags and scrolling follow 'mouse' and 'mousescroll'. Dead keys and
+input methods work in the editor. Use "+y with a motion or selection to copy
+to the system clipboard, or set clipboard=unnamedplus in Neovim.
+
+    Linux   Ctrl+Shift+V or Shift+Insert pastes the clipboard.
+            Middle-click pastes the primary selection at the cursor.
+    macOS   Cmd+V pastes the clipboard.
+
+These send a single paste in any mode, bypassing mappings and automatic
+indentation. Undo it in one step. Set bracketed_paste = false in [editor]
+to pass the keys and clicks through to Neovim instead.
+
+On macOS, Option types characters. The system menu handles Cmd+Q, Cmd+H,
+Cmd+Option+H, Cmd+M and Ctrl+Cmd+F. On Linux, Alt acts as Meta.
+
+==============================================================================
+Fonts, cursor and theme                    *querymoon-theme* *querymoon-fonts*
+
+The editor defaults to bundled JetBrains Mono. Set comma-separated fallback
+fonts in 'guifont'. The grid uses the same family at its own size. Installed
+Nerd Fonts supply missing icons automatically. Example for init.lua: >lua
+    if vim.g.querymoon then
+      vim.o.guifont = "JetBrains Mono:h12"  -- points
+      vim.o.linespace = 2                   -- extra pixels
+    end
+<
+Shape and blinking follow 'guicursor'. Set blinkwait, blinkon and blinkoff
+to nonzero values for a blinking mode. The cursor stays steady while typing
+and becomes hollow on focus loss. Set cursor_animation = "none" in [editor]
+to jump instead of smearing. Reduced motion disables blinking and smearing.
+
+Use :colorscheme to change the whole app live. Colors follow 'background'
+and groups including Normal, NormalFloat, Comment, WinSeparator, Title,
+Visual, Pmenu, PmenuSel, DiagnosticError, DiagnosticWarn, Search and CurSearch.
+Override individual tokens in [theme] with quoted #rgb or #rrggbb values.
+The available names are: >
+    bg surface fg muted border accent selection error warning_fg warning_bg
+    menu menu_selection search_bg search_fg search_current_bg search_current_fg
+<
+==============================================================================
+Saving and restarting                                       *querymoon-saving*
+
+Use :w for the file and :wall for all modified files. Closing the window
+or pressing Cmd+Q saves modified files and quits Neovim. On a write error
+inspect the buffer shown. Save with :w {file} or deliberately discard with
+:bdelete! before closing again. Answer startup and shutdown prompts such as
+"Press ENTER" or "-- More --" in the editor.
+
+If Neovim stops responding for five seconds during close, you may need swap
+recovery. Quitting from the macOS Dock or logging out can also force exit
+despite a save failure. Save first. Quitting just Neovim with :qa leaves
+the app open with a restart option, also available after a crash. Restart
+the whole app for |querymoon-config| changes.
+
+==============================================================================
+SQL language server                                            *querymoon-lsp*
+
+The querymoon client starts with the first buffer whose filetype is sql.
+It can coexist with other servers. Use vim.b.querymoon_connection in a
+statusline or :echo b:querymoon_connection to check the binding.
+
+Keep the LSP source enabled for SQL in blink.cmp or nvim-cmp (cmp-nvim-lsp).
+For built-in completion, try this in init.lua: >lua
+    vim.api.nvim_create_autocmd("LspAttach", {
+      callback = function(ev)
+        local id = ev.data.client_id
+        if vim.lsp.get_client_by_id(id).name == "querymoon" then
+          vim.lsp.completion.enable(true, id, ev.buf, { autotrigger = true })
+        end
+      end,
+    })
+<
+Complete keywords, schemas, tables, views, columns and functions. Type a
+dot after an alias or schema for members. Columns can come from CTEs,
+subqueries, INSERT lists, CREATE INDEX, REFERENCES and ALTER TABLE.
+Use K for hover (type, keys, default, comment). Go to definition on a table
+reveals it in the tree. Use your mapping or :lua vim.lsp.buf.definition().
+Schema changes reload the catalog. For changes elsewhere, use Refresh.
+
+Diagnostics                                           *querymoon-diagnostics*
+
+Opening a bound file can connect in the background. After a typing pause
+the database prepares or compiles changed statements without running them.
+Syntax problems are errors. Other problems such as missing tables are
+warnings because earlier SQL may create them. A failed background connection
+is reported once and retried. See |querymoon-credentials|.
+
+Use ]d and [d to visit diagnostics. A run failure also appears in Results
+and stays on the statement until edited or run again. For full messages: >lua
+    vim.diagnostic.config({ virtual_lines = { current_line = true } })
+<
+==============================================================================
+Formatting and code actions                                *querymoon-format*
+
+Call :lua vim.lsp.buf.code_action() or use Neovim's gra in Normal or Visual
+mode. Depending on the file and selection, choose Run statement, Run
+selection, Run file, Explain, Analyze, Format statement or Format selection.
+Analyze executes SQL. See |querymoon-plans|.
+
+Use :lua vim.lsp.buf.format() for the file, gqip for statements touching
+a paragraph or gq on a selection. The latter depend on LSP 'formatexpr'.
+Use gw for ordinary text wrapping. If another formatter takes over, disable
+its SQL configuration inside vim.g.querymoon.
+
+Formatting changes whitespace only. SELECT, WITH, INSERT, UPDATE, DELETE
+and VALUES get clause breaks, multiline lists and indented conditions and
+subqueries. Other statements retain their internal layout. Case and comments
+are preserved. Indentation follows 'shiftwidth' and 'expandtab', without a
+line width limit.
+
+==============================================================================
+Commands and default keys                                 *querymoon-commands*
+
+Keys below use Ctrl on both platforms. Unless marked Visual or preview,
+press them in Normal mode in a connection's SQL file. See |querymoon-keymaps|
+to change keys and |querymoon-shortcuts| for the GUI.
+
+                                              *:QuerymoonRun*
+                                              *<Plug>(querymoon-run-statement)*
+                                              *<Plug>(querymoon-run-selection)*
+:[range]QuerymoonRun
+    Ctrl+Enter runs the cursor statement or, in Visual mode, the selection.
+    See |querymoon-run| for range rules.
+
+                                              *:QuerymoonRunFile*
+                                              *<Plug>(querymoon-run-file)*
+:QuerymoonRunFile
+    Ctrl+Shift+Enter runs the entire buffer.
+
+                                              *:QuerymoonCancel*
+                                              *<Plug>(querymoon-cancel)*
+:QuerymoonCancel
+    Ctrl+F2 requests cancellation on this connection.
+
+                                              *:QuerymoonCommit*
+                                              *<Plug>(querymoon-commit)*
+:QuerymoonCommit
+    Ctrl+F3 commits the shared transaction. See |querymoon-transactions|.
+
+                                              *:QuerymoonRollback*
+                                              *<Plug>(querymoon-rollback)*
+:QuerymoonRollback
+    Ctrl+F4 rolls back the transaction or acknowledges a lost one.
+
+                                              *:QuerymoonAutoCommit*
+                                              *<Plug>(querymoon-auto-commit)*
+:QuerymoonAutoCommit
+    Toggle auto-commit on this connection. No default key.
+
+                                              *:QuerymoonExplain*
+                                              *<Plug>(querymoon-explain)*
+:[range]QuerymoonExplain
+    Ctrl+F5 in Normal or Visual mode estimates one statement's plan.
+
+                                              *:QuerymoonExplainAnalyze*
+                                          *<Plug>(querymoon-explain-analyze)*
+:[range]QuerymoonExplainAnalyze
+    Ctrl+Shift+F5 in Normal or Visual mode EXECUTES one query to measure
+    its plan. Use only trusted read-only queries. See |querymoon-plans|.
+
+                                              *:QuerymoonHistory*
+                                              *<Plug>(querymoon-history)*
+:QuerymoonHistory[!]
+    Insert previous SQL. Add ! for all executions. No default key.
+    See |querymoon-history|.
+
+                                              *:QuerymoonHistoryClear*
+:QuerymoonHistoryClear
+    Confirm removal of this connection's history. No default key.
+
+                                              *:QuerymoonApplyEdits*
+:QuerymoonApplyEdits
+    Enter in the edit preview applies the displayed updates.
+
+                                              *:QuerymoonAbortEdits*
+:QuerymoonAbortEdits
+    q or Esc in the preview closes it without applying. See |querymoon-edits|.
+
+==============================================================================
+Remapping                                                   *querymoon-keymaps*
+
+SQL mappings are buffer-local. Use Neovim key notation in config.toml.
+An empty string disables a binding. The last two apply in the preview only.
+Defaults: >toml
+    [keymaps]
+    run_statement = "<C-CR>"
+    run_selection = "<C-CR>"
+    run_file = "<C-S-CR>"
+    cancel = "<C-F2>"
+    commit = "<C-F3>"
+    rollback = "<C-F4>"
+    toggle_auto_commit = ""
+    explain = "<C-F5>"
+    explain_analyze = "<C-S-F5>"
+    history = ""
+    apply_edits = "<CR>"
+    abort_edits = "q"
+<
+For example, set history = "<leader>qh" under [keymaps] and restart.
+Alternatively use the global <Plug> targets in |querymoon-commands| from
+init.lua. Use n for Normal and x for Visual mode: >lua
+    if vim.g.querymoon then
+      vim.keymap.set("n", "<leader>qr", "<Plug>(querymoon-run-statement)")
+      vim.keymap.set("x", "<leader>qr", "<Plug>(querymoon-run-selection)")
+    end
+<
+==============================================================================
+Running and cancelling SQL                                     *querymoon-run*
+
+Run one statement with |:QuerymoonRun|, or several in source order. Examples: >
+    :2,5QuerymoonRun
+    :'<,'>QuerymoonRun
+    :QuerymoonRunFile
+<
+A range matching the last Visual selection's lines uses that selection,
+including characterwise boundaries. Other ranges use complete lines. Use
+|:QuerymoonRunFile| to always run the full buffer. Plans use the same range
+rules but require one statement.
+
+The splitter respects quoted text, comments, PostgreSQL dollar quoting,
+SQLite trigger bodies and MySQL routine bodies. Omit mysql's DELIMITER.
+PostgreSQL COPY FROM STDIN, COPY TO STDOUT and psql's \copy are unsupported.
+Server-side COPY with a server file is a separate operation.
+
+One run at a time per connection. Watch the Results toolbar or display
+vim.lsp.status() in your statusline. Use Cancel or |:QuerymoonCancel| to
+stop the run. A failure or cancellation skips remaining statements.
+Previously committed changes remain. See |querymoon-transactions|.
+
+Run signs                                                    *querymoon-signs*
+
+The first line of each statement shows queued, running, successful, failed
+or skipped status until the next run. Editing clears the affected sign.
+Enable 'signcolumn' to see them. Installed Nerd Fonts supply icons.
+Customize the symbols and priority in init.lua: >lua
+    if vim.g.querymoon then
+      require("querymoon").setup({
+        signs = {
+          queued = "·", running = { "◐", "◓", "◑", "◒" },
+          ok = "✔", failed = "✘", skipped = "–", priority = 20,
+        },
+      })
+    end
+<
+Use signs = false to hide them. Highlight groups are QuerymoonSignQueued,
+QuerymoonSignRunning, QuerymoonSignOk, QuerymoonSignFailed and
+QuerymoonSignSkipped.
+
+==============================================================================
+Sessions and transactions          *querymoon-transactions* *querymoon-session*
+
+All SQL files of one connection share its execution session and transaction.
+Check the strip above the editor for the current connection and state.
+Metadata checks use a separate connection.
+
+New sessions start with Auto-commit checked. Each statement commits
+independently unless you explicitly begin a transaction. Uncheck it or use
+|:QuerymoonAutoCommit| to open a transaction on the next run. Use Commit
+or Rollback in the strip, |:QuerymoonCommit|, |:QuerymoonRollback| or SQL
+to finish it. This affects other files on the same connection too.
+
+Turning Auto-commit back on leaves an existing transaction open. With it
+off, the app checks whether to begin a transaction at the start of each
+run. If your SQL commits midway, later statements in that run can commit
+individually.
+
+Transaction open     Changes are pending. MySQL errors can leave it open.
+                     MySQL DDL can commit implicitly.
+Transaction failed   PostgreSQL requires rollback before further work.
+Transaction lost     The session disconnected. Roll back to acknowledge
+                     the loss before running again. A lone ROLLBACK works.
+
+If the connection drops during commit, verify the data before retrying.
+The commit may have succeeded. When disconnecting, editing or deleting a
+connection, switching databases or quitting with pending work, choose
+commit, rollback or cancel the operation.
+
+==============================================================================
+Query history                                               *querymoon-history*
+
+In a bound file, |:QuerymoonHistory| lists the latest execution of each
+distinct SQL text, newest first. :QuerymoonHistory! shows repeats. Pick
+one to insert the original SQL at the cursor. Undo with u. Run separately.
+
+The enabled snacks.nvim picker shows a SQL preview. Otherwise vim.ui.select
+handles kind querymoon_history. Search and previews depend on the picker.
+Entries include timestamp, outcome and SQL. Previews can show retained
+count, time through the first page, known row count, file and database.
+
+SQL can contain secrets. Querymoon records successful, failed and cancelled
+statements in plain text in history.sqlite under |querymoon-config|, including
+runs from selections and files. Result cells and error messages are omitted.
+[history] max_entries is a positive execution count per working directory
+and connection Id (default 10000). Renaming either changes visible history.
+Use |:QuerymoonHistoryClear| before disabling recording if you want to erase
+existing entries too. Set enabled = false under [history] and restart.
+
+==============================================================================
+Execution plans                          *querymoon-plans* *querymoon-explain*
+
+Use |:QuerymoonExplain| to estimate one statement, including writes where
+supported. Handwritten EXPLAIN returns ordinary rows.
+
+WARNING: |:QuerymoonExplainAnalyze| EXECUTES the query to measure actual
+work. Use only a trusted read-only SELECT, optionally with WITH. A read-only
+transaction cannot prevent external effects of functions. Both commands
+reject ambiguous input including embedded semicolons and executable comments.
+Analyze also rejects backslashes, modifying CTEs, INTO and locking clauses.
+
+    PostgreSQL   JSON plans, with buffer counters for Analyze
+    MySQL        JSON estimates, TREE measurements from 8.0.18
+    MariaDB      JSON for both
+    SQLite       EXPLAIN QUERY PLAN operations, no Analyze
+
+Plans run in a fresh session with configured defaults. Your temporary
+tables, local settings and uncommitted changes are invisible. A plan
+replaces this buffer's results and closes its partially read cursor.
+Other buffers can keep paging. Cancel as in |querymoon-run|.
+
+Click or Tab to Execution Plan. Use |querymoon-shortcuts| to navigate.
+Enter or o toggles a branch, zM folds all and zR expands all. Hover to
+highlight across columns. Use y for the current operation's details, r to
+switch between tree and raw output when available, and Copy plan for the
+full response. These controls reuse the captured plan.
+
+Rows and times are per loop. Look for highlighted estimate errors and the
+largest estimated local time or cost contribution, accounting for child
+work where measured. Cost uses optimizer units. Dashes mean unavailable
+metrics. Entirely empty metric columns are hidden.
+
+==============================================================================
+Results and paging                       *querymoon-results* *querymoon-paging*
+
+Each buffer has its own results, one tab per statement. The panel follows
+execution and stops at a failure or the last statement. Switch buffers to
+see another file's results. See |querymoon-diagnostics| for errors.
+
+Scroll down for more rows. [results] page_size defaults to 500 and is
+clamped to 1 through 10000. Pages continue the same query. A partly read
+result can hold locks and a PostgreSQL snapshot until exhausted, replaced
+by another statement on the connection or closed after idle_close_secs
+(default 60 seconds, 0 disables idle close). Loaded rows remain visible.
+Run the query again to fetch more after closure. MySQL can use KILL QUERY
+to stop a closed result.
+
+Writes with RETURNING run to completion. The grid keeps at most 10000
+returned rows and reports omissions. Commit follows |querymoon-transactions|.
+
+Sorting                                                       *querymoon-sort*
+
+Click a column header to cycle ascending, descending and original order.
+This runs the query again with database ordering across the full result.
+Data can change between runs. Modifying statements including writes in
+WITH cannot be sorted or exported. Copy their loaded rows instead.
+
+==============================================================================
+Grid navigation and search            *querymoon-grid* *querymoon-grid-search*
+
+Click a cell or Tab to the grid. See |querymoon-shortcuts| for movement.
+Use 0 and $ for first and last columns. Enter or o opens row details with
+formatted JSON. Esc closes details. Double-click edits an editable cell
+or opens details on a read-only cell. Hover highlights the row.
+
+Drag headers to reorder columns or drag their right edges to resize.
+Row numbers stay pinned. Their width can reach half the pane.
+
+To search all rows, filter in SQL and run again. The grid has no text
+search field. For example, on the |querymoon-first-query| database: >sql
+    SELECT id, name FROM fruit WHERE lower(name) LIKE '%lu%';
+<
+To search copied rows, paste them into a scratch buffer and use Neovim's
+/ search. For object names use |querymoon-search|.
+
+==============================================================================
+Copy and export                            *querymoon-copy* *querymoon-export*
+
+Click a cell for its value. Drag between corners or Shift-click the opposite
+corner to select a rectangle. Click row numbers for rows. Shift extends,
+Ctrl (or Cmd) toggles. J and K or Shift+Down and Shift+Up extend by row.
+Ctrl-click or Cmd-click headers for columns. Shift extends a column selection.
+
+Press y, Ctrl+C or Cmd+C, or click Copy. A single cell gives its raw value
+(NULL for a null). For larger selections choose a toolbar format:
+
+    tsv     Tab-separated, useful for spreadsheets (default)
+    csv     Comma-separated
+    json    JSON Lines, one compact object per row, null for SQL NULL
+
+CSV and TSV use empty fields for NULL. Toggle the column header row for
+these formats. JSON uses column names as keys and suffixes duplicates.
+The app remembers copy format and header in state.toml. [results] supplies
+copy_format and header defaults until you choose.
+
+Copy uses loaded grid values, clipped after 10000 characters or 5000 binary
+bytes with a trailing ellipsis. To get full values and every row, choose
+CSV, TSV or JSON export and pick a destination. Export runs the read-only
+statement again in the current sort order on a separate session. Pending
+changes in your transaction may be invisible. Watch progress or Cancel in
+the toolbar. The destination is replaced only upon success. New export
+files default to owner-only access.
+
+==============================================================================
+Editing cells                                                 *querymoon-edits*
+
+Look for Editable or hover over Read-only for the reason. Select direct
+columns from one table, including its whole primary key (or SQLite rowid).
+Self-joins, repeated references to the table and set operations like UNION
+are read-only. Key columns, binary columns and clipped values cannot be
+edited. See |querymoon-first-query| for a sample table.
+
+    i                  Edit at the end of the value
+    Double-click       Edit with the text selected
+    Enter or Esc       Keep or cancel the current input
+    Tab or Shift+Tab   Keep and move forward or back
+    Shift+Enter        Insert a newline
+    x                  Set SQL NULL
+    u                  Revert the cell
+
+The context menu also offers cell actions. Changes stay highlighted.
+Use Cancel in the grid to discard all pending edits. Save opens a read-only
+Neovim preview of the UPDATE statements. Review before applying.
+
+    Enter  |:QuerymoonApplyEdits|  Apply the updates.
+    q      |:QuerymoonAbortEdits|  Close without applying. Esc also works.
+
+Aborting the preview keeps your edits in the grid for revision or Cancel.
+Each update must match exactly one row using the key and loaded values
+of edited columns. On conflict the row is marked and nothing is saved.
+Reload and compare before retrying. With auto-commit on, changes commit
+together. Inside a transaction they join it. Successful application reruns
+the query. See |querymoon-transactions|.
+
+==============================================================================
+Troubleshooting                    *querymoon-troubleshooting* *querymoon-health*
+
+Editor missing or stuck ~
+    Check nvim --version and the nvim path in |querymoon-config|. Respond
+    to startup prompts. Use Restart after Neovim exits. For unsaved buffers
+    see |querymoon-saving|.
+
+Run does nothing or shows No connection ~
+    Open a connection's SQL file. Check :set filetype? for sql and :echo
+    expand('%:p') for the path in |querymoon-files|. Run: >
+        :checkhealth querymoon
+<
+    Check the app flag, language server socket, working directory, client
+    attachment count and configured keys. No client before the first SQL
+    buffer is normal. If |:QuerymoonRun| works but the key fails, inspect
+    :verbose nmap <C-CR> and :verbose xmap <C-CR> for overrides.
+
+Completion missing or stale ~
+    Ensure your SQL plugins allow LSP sources. Check |querymoon-lsp| and
+    Refresh the connection after external changes. Use Test to check
+    credentials and hover over the connection error to read it in full.
+
+Unexpected database or missing rows ~
+    Check the active database, default schema and transaction in the header
+    and tree. See |querymoon-databases| and |querymoon-paging|. Plans and
+    exports run separately. For more detail launch with QUERYMOON_LOG=debug.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

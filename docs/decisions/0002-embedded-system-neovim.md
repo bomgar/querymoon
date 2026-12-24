@@ -28,6 +28,8 @@ their config, plugins and muscle memory.
   well-known install locations (Homebrew, MacPorts, Nix, `~/.local/bin`,
   `~/.cargo/bin`, ...), de-duplicated, so plugins find user tools when the app is
   started from Finder (added 2026-12-17, #49).
+- The app runtime also ships the offline manual and prebuilt Vim help tags
+  so `:help querymoon` works immediately (added 2026-12-24, #229).
 
 ## Consequences
 

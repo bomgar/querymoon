@@ -661,6 +661,7 @@ function M._welcome_lines()
   if state.working_dir then
     add("Working directory: " .. vim.fn.fnamemodify(state.working_dir, ":~"), "Comment")
   end
+  add("  :help querymoon  offline manual", "Special", 2, 17)
   add("More: README at https://github.com/bomgar/querymoon#readme", "Comment")
   add("Hide this page: vim.g.querymoon_welcome = false in your Neovim config", "Comment")
   return lines, marks

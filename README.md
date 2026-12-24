@@ -6,6 +6,9 @@ A database client in the spirit of DBeaver / DataGrip whose editor is a real,
 embedded **Neovim** with your own configuration. SQL features (execution,
 diagnostics, completion) are provided through a built-in language server.
 
+In the embedded editor, open **`:help querymoon`** for the offline manual,
+including a first query and the command and shortcut reference.
+
 > [!IMPORTANT]
 > **querymoon runs your own Neovim config.** All SQL features (running queries,
 > diagnostics, completion, hover) reach the editor through Neovim's LSP client, so

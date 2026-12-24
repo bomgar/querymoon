@@ -206,6 +206,10 @@ not on the allowlist in `about.toml`. Extending the allowlist is a reviewed chan
 - **Keep `docs/product.md` and `docs/architecture.md` current** when features or
   structure change, and the user-facing `README.md` when behaviour or configuration
   changes.
+- **Keep the offline manual current** in the same change whenever user-facing
+  features, behavior, commands, shortcuts or configuration change. Edit
+  `crates/nvim/runtime/doc/querymoon.txt` and regenerate the bundled tags with
+  `nvim --headless -u NONE -i NONE +'helptags crates/nvim/runtime/doc' +qa`.
 - Prefer small vertical slices that can be run and looked at over broad scaffolding.
 - Keep Rust and frontend code formatted and lint-clean.
 - **Types crossing the Tauri boundary are defined once, in Rust.** Give a new one
