@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import type { EditorStatus } from "../backend";
 import { ConnectionsPane } from "../connections/ConnectionsPane";
 import { EditorPane } from "../editor/EditorPane";
 import { ResultsPane } from "../results/ResultsPane";
@@ -16,6 +17,8 @@ vi.mock("../platform", () => ({
   },
 }));
 
+const exited: EditorStatus = { state: "exited", crashed: false, message: "" };
+
 function TestResults({ fake }: { fake: ReturnType<typeof fakeResultsSource> }) {
   const results = useQueryResults(fake.source);
   return <ResultsPane results={results} active={{ path: null, connectionId: null }} />;
@@ -26,11 +29,11 @@ async function setup(bindings = workspaceInfo().panes) {
   const fake = fakeResultsSource();
   const input = vi.fn(async () => {});
   const treeBackend = fakeTreeBackend([summary("alpha"), summary("beta")]).backend;
-  render(
+  const app = (status: EditorStatus) => (
     <PaneNavigation bindings={bindings}>
       <ConnectionsPane treeBackend={treeBackend} />
       <EditorPane
-        status={{ state: "prompt" }}
+        status={status}
         backend={{
           attach: () => new Promise<void>(() => {}),
           input,
@@ -41,13 +44,15 @@ async function setup(bindings = workspaceInfo().panes) {
         }}
       />
       <TestResults fake={fake} />
-    </PaneNavigation>,
+    </PaneNavigation>
   );
+  const { rerender } = render(app({ state: "prompt" }));
   await screen.findByText("beta");
   screen.getByLabelText("Editor input").focus();
   return {
     fake,
     input,
+    setEditor: (status: EditorStatus) => rerender(app(status)),
     editor: screen.getByLabelText("Editor input"),
     tree: screen.getByRole("tree"),
     results: screen.getByRole("region", { name: "Results" }),
@@ -182,4 +187,88 @@ it("leaves context menus and AltGr alone", async () => {
   fireEvent.keyDown(menu, { key: "l", altKey: true });
   expect(editor).not.toHaveFocus();
   expect(menu).toBeInTheDocument();
+});
+
+it("keeps focus in results while a run moves from one statement to the next", async () => {
+  const { fake, editor, results } = await setup();
+  const finish = (index: number, value: number) =>
+    fake.push({
+      type: "statementFinished",
+      runId: 1,
+      index,
+      elapsedMs: 1,
+      result: {
+        type: "ok",
+        outcome: {
+          type: "rows",
+          columns: [NUMBER_COLUMN],
+          page: { rows: numberRows(value, value), more: false },
+        },
+        resultId: null,
+      },
+    });
+  fake.push(
+    {
+      type: "runStarted",
+      runId: 1,
+      path: null,
+      connectionId: "pg",
+      statements: ["select 1", "select 2"],
+      readOnly: [true, true],
+    },
+    { type: "statementStarted", runId: 1, index: 0 },
+  );
+  alt("j");
+  finish(0, 41);
+  expect(screen.getByRole("table").parentElement).toHaveFocus();
+  fake.push({ type: "statementStarted", runId: 1, index: 1 });
+  expect(results).toHaveFocus();
+  finish(1, 42);
+  expect(screen.getByRole("table").parentElement).toHaveFocus();
+  alt("k");
+  expect(editor).toHaveFocus();
+});
+
+it("navigates after Neovim exits", async () => {
+  const { setEditor, tree } = await setup();
+  setEditor(exited);
+  expect(screen.getByRole("region", { name: "Editor" })).toHaveFocus();
+  alt("h");
+  expect(tree).toHaveFocus();
+});
+
+it("navigates from the last pane when nothing has focus", async () => {
+  const { editor, tree, results } = await setup();
+  editor.blur();
+  expect(document.body).toHaveFocus();
+  alt("j");
+  expect(results).toHaveFocus();
+  results.blur();
+  alt("h");
+  expect(tree).toHaveFocus();
+});
+
+it("leaves punctuation on a letter's physical key to Neovim", async () => {
+  const { editor, results, input } = await setup();
+  alt("j");
+  alt("k");
+  fireEvent.keyDown(editor, { key: ";", code: "KeyP", altKey: true });
+  expect(editor).toHaveFocus();
+  expect(input).toHaveBeenCalledWith("<M-;>");
+  // A Cyrillic layout has no Latin letters: the physical key counts.
+  fireEvent.keyDown(editor, { key: "з", code: "KeyP", altKey: true });
+  expect(results).toHaveFocus();
+});
+
+it.each(["Dead", "@"])("accepts Option shortcuts typed as %s on macOS", async (key) => {
+  const { editor, tree } = await setup({
+    left: "Alt+N",
+    right: "Ctrl+Cmd+L",
+    up: "Ctrl+Cmd+K",
+    down: "Ctrl+Cmd+J",
+    previous: "Ctrl+Cmd+P",
+  });
+  mac = true;
+  fireEvent.keyDown(editor, { key, code: "KeyN", altKey: true });
+  expect(tree).toHaveFocus();
 });

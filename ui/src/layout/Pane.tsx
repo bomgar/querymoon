@@ -14,12 +14,18 @@ export type PaneProps = {
 /** A titled region of the main window. */
 export function Pane({ pane, title, detail, children }: PaneProps) {
   const region = useRef<HTMLElement>(null);
-  // A user can enter Results while a statement is running. Hand focus to
-  // the grid or plan when it arrives only if the user is still waiting here.
+  // Read before the commit: removing the focused element moves focus to the body.
+  const hadFocus = region.current?.contains(document.activeElement);
+  // Keep focus in the pane when its focused content goes away (the next
+  // statement of a run, Neovim exiting), and hand it to the grid or plan once
+  // that arrives. Never take focus the user has moved elsewhere.
   useLayoutEffect(() => {
     const element = region.current;
-    if (element && element === document.activeElement) {
-      element.querySelector<HTMLElement>("[data-pane-target]")?.focus({ preventScroll: true });
+    const focused = document.activeElement;
+    const lost = hadFocus && (focused === null || focused === document.body);
+    if (element && (lost || focused === element)) {
+      const target = element.querySelector<HTMLElement>("[data-pane-target]") ?? element;
+      target.focus({ preventScroll: true });
     }
   });
   return (

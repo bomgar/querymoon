@@ -20,5 +20,7 @@ pane, initially the editor.
 
 The application consumes these shortcuts even at pane edges. Users can
 remap or disable individual bindings under `[panes]` to avoid conflicts.
+A user's binding wins over a default with the same keys, which is disabled,
+so a config shared between platforms stays valid.
 Returning focus to the existing control preserves the active split and
 selections without sending commands to Neovim.

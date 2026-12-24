@@ -233,7 +233,8 @@ splits inside Neovim. Returning to a pane keeps its selection.
 At an edge, focus stays put. Search, cell editing, menus and dialogs keep
 their own keys. To change shortcuts in config.toml, set left, down, up,
 right or previous under [panes]. Use Ctrl, Alt or Cmd with a letter and
-optional Shift. An empty string disables a shortcut. Restart to apply. >
+optional Shift. An empty string disables a shortcut. A key you assign
+replaces any default that uses it. Restart to apply. >
     [panes]
     previous = "Ctrl+Shift+B"
     left = ""

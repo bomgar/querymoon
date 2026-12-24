@@ -210,7 +210,9 @@ whether it did; otherwise the app appends to the file. The submenu of SQL
 files loads them when it opens (`ContextMenu` submenus).
 
 **Pane focus** is handled by `ui/src/layout/PaneNavigation.tsx` during key
-capture, before the editor input and local shortcuts. Rust resolves `[panes]`
+capture on the window, before the editor input and local shortcuts, so it also
+works when nothing has focus. `Pane` keeps focus when its focused content is
+replaced. Rust resolves `[panes]`
 and sends the bindings in `WorkspaceInfo`. Focus events track the previous pane
 and last right-hand pane. Each pane marks its primary focus target with
 `data-pane-target`. See [ADR 0048](decisions/0048-pane-navigation.md).

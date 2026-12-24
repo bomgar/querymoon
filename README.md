@@ -243,6 +243,7 @@ Neovim splits stay together. Use Ctrl+W inside Neovim as usual.
 
 In `[panes]`, use a letter with Ctrl, Alt or Cmd, optionally combined with
 Shift (e.g. `previous = "Ctrl+Shift+B"`). Set a shortcut to `""` to disable it.
+A key you assign replaces any default that uses it.
 Search, cell editing, menus and dialogs keep their own keys.
 
 **Panel shortcuts** work while the connection tree, result grid or EXPLAIN
