@@ -5,7 +5,7 @@
 //! does so when its connection to this process closes, however the process ends.
 //!
 //! Without Docker (or Podman through `DOCKER_HOST`) the tests fail. They skip
-//! only when `QUERYMOON_SKIP_SERVER_TESTS` is set.
+//! only when `QUERYMOON_SKIP_SERVER_TESTS=1`.
 
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock, mpsc};
@@ -19,6 +19,8 @@ use tokio::runtime::Runtime;
 use tokio::sync::OnceCell;
 
 const SKIP: &str = "QUERYMOON_SKIP_SERVER_TESTS";
+/// The variable other Testcontainers implementations use.
+const SOCKET_OVERRIDE: &str = "TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE";
 const PASSWORD: &str = "querymoon";
 const SESSION_LABEL: &str = "dev.querymoon.test-session";
 const RYUK_PORT: u16 = 8080;
@@ -109,8 +111,8 @@ fn shared(
     user: &'static str,
     image: impl FnOnce() -> (ContainerRequest<GenericImage>, u16),
 ) -> Option<Server> {
-    if std::env::var_os(SKIP).is_some_and(|value| !value.is_empty()) {
-        eprintln!("skipped: {SKIP} is set");
+    if std::env::var_os(SKIP).is_some_and(|value| value == "1") {
+        eprintln!("skipped: {SKIP}=1");
         return None;
     }
     let server = cell.get_or_init(|| {
@@ -204,7 +206,7 @@ async fn start_reaper(session: &str) -> Result<TcpStream, String> {
         .with_env_var("RYUK_PORT", RYUK_PORT.to_string())
         // The connection is never reopened, so there is nothing to wait for.
         .with_env_var("RYUK_RECONNECTION_TIMEOUT", "100ms")
-        .with_mount(Mount::bind_mount(socket, "/var/run/docker.sock"))
+        .with_mount(Mount::bind_mount(&socket, "/var/run/docker.sock"))
         // SELinux keeps containers from the socket otherwise.
         .with_security_opt("label=disable")
         .with_host_config_modifier(|host| host.auto_remove = Some(true))
@@ -221,7 +223,12 @@ async fn start_reaper(session: &str) -> Result<TcpStream, String> {
     let connection = loop {
         match register(address, &filter).await {
             Ok(connection) => break connection,
-            Err(err) if attempts == 100 => return Err(format!("Ryuk does not answer: {err}")),
+            Err(err) if attempts == 100 => {
+                return Err(format!(
+                    "Ryuk does not answer: {err}. It was given the Docker socket {socket}; \
+                     {SOCKET_OVERRIDE} names another one"
+                ));
+            }
             Err(_) => attempts += 1,
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -249,15 +256,21 @@ async fn register(address: std::net::SocketAddr, filter: &str) -> std::io::Resul
 /// The daemon's socket as the daemon's host sees it, to mount into Ryuk.
 fn docker_socket(var: impl Fn(&str) -> Option<String>, exists: impl Fn(&Path) -> bool) -> String {
     const DEFAULT: &str = "/var/run/docker.sock";
-    // The variable other Testcontainers implementations use.
-    if let Some(path) = var("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE") {
+    if let Some(path) = var(SOCKET_OVERRIDE) {
         return path;
     }
     if let Some(host) = var("DOCKER_HOST") {
-        return host.strip_prefix("unix://").unwrap_or(DEFAULT).to_owned();
+        // Sockets in the home directory (Docker Desktop, Colima) lead into a VM,
+        // where the socket has the default path.
+        let in_home =
+            |path: &str| var("HOME").is_some_and(|home| Path::new(path).starts_with(home));
+        return host
+            .strip_prefix("unix://")
+            .filter(|path| !in_home(path))
+            .unwrap_or(DEFAULT)
+            .to_owned();
     }
-    // Rootless Docker. Docker Desktop's sockets in the home directory lead into
-    // its VM, where the socket has the default path.
+    // Rootless Docker.
     if !exists(Path::new(DEFAULT))
         && let Some(dir) = var("XDG_RUNTIME_DIR")
     {
@@ -295,6 +308,8 @@ mod tests {
             "/run/user/1/podman/podman.sock"
         );
         assert_eq!(socket(&[("DOCKER_HOST", "tcp://vm:2375")], &[]), default);
+        let desktop = ("DOCKER_HOST", "unix:///home/me/.docker/desktop/docker.sock");
+        assert_eq!(socket(&[desktop, ("HOME", "/home/me")], &[]), default);
         assert_eq!(socket(&[runtime], &[rootless]), rootless);
         assert_eq!(socket(&[runtime], &[default, rootless]), default);
         assert_eq!(

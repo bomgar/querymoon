@@ -491,7 +491,7 @@ pub(super) mod tests {
         }
     }
 
-    /// `scheme://user:password@host:port/path` → (user, password, host, port, path).
+    /// `PostgreSQL`; none when server tests are skipped.
     pub(in crate::execution) fn postgres() -> Option<ConnectTarget> {
         let server = querymoon_testdb::postgres()?;
         Some(ConnectTarget::Postgres {
