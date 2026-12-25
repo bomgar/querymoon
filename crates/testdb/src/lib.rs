@@ -192,6 +192,30 @@ fn publish_on_loopback(host: &mut HostConfig, port: u16) {
     host.port_bindings = Some([(port.tcp().to_string(), Some(vec![binding]))].into());
 }
 
+/// Check the daemon before giving Ryuk its socket. The published endpoint
+/// checked later can differ from `DOCKER_HOST` (`TESTCONTAINERS_HOST_OVERRIDE`).
+fn require_local_daemon(host: Option<&str>) -> Result<(), String> {
+    let Some(host) = host else {
+        return Ok(()); // Testcontainers discovers a local socket.
+    };
+    if host.starts_with("unix://") {
+        return Ok(());
+    }
+    if let Some(("tcp" | "http", address)) = host.split_once("://") {
+        let address = address.trim_end_matches('/');
+        if address
+            .parse::<std::net::SocketAddr>()
+            .is_ok_and(|addr| addr.ip().is_loopback())
+            || address
+                .strip_prefix("localhost:")
+                .is_some_and(|port| port.parse::<u16>().is_ok())
+        {
+            return Ok(());
+        }
+    }
+    Err("remote DOCKER_HOST is not supported; use a local socket or loopback address".into())
+}
+
 /// Ports are published on the loopback of the daemon's host only, so it must be
 /// ours too.
 fn require_loopback(host: IpAddr) -> Result<(), String> {
@@ -223,6 +247,7 @@ fn session() -> String {
 /// Starts Ryuk and returns the connection that keeps the session's containers
 /// alive.
 async fn start_reaper(session: &str) -> Result<TcpStream, String> {
+    require_local_daemon(std::env::var("DOCKER_HOST").ok().as_deref())?;
     let socket = docker_socket(
         cfg!(target_os = "macos"),
         |name| std::env::var(name).ok().filter(|value| !value.is_empty()),
@@ -338,6 +363,27 @@ mod tests {
         assert_eq!(bindings.len(), 1);
         assert_eq!(bindings[0].host_ip.as_deref(), Some("127.0.0.1"));
         assert_eq!(bindings[0].host_port.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn checks_the_daemon_before_starting_ryuk() {
+        assert!(require_local_daemon(None).is_ok());
+        for host in [
+            "unix:///run/user/1/podman/podman.sock",
+            "tcp://localhost:2375",
+            "http://127.0.0.1:2375/",
+            "tcp://[::1]:2375",
+        ] {
+            assert!(require_local_daemon(Some(host)).is_ok(), "{host}");
+        }
+        for host in [
+            "tcp://vm:2375",
+            "http://192.0.2.1:2375",
+            "tcp://[2001:db8::1]:2375",
+            "tcp://localhost:2375@vm:2375",
+        ] {
+            assert!(require_local_daemon(Some(host)).is_err(), "{host}");
+        }
     }
 
     #[test]
