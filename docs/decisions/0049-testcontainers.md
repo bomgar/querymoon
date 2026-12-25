@@ -20,7 +20,9 @@ and without them the tests skipped and counted as passed (#252).
   drops a static and the crate has no reaper (its `watchdog` handles signals
   only). We start Ryuk first and keep a connection to it. When the process ends,
   even by `SIGKILL`, Ryuk removes the session's containers and stops. It gets the
-  Docker socket for this. Rejected: a server per test (slow) and removing
+  Docker socket for this. Ryuk and the databases publish only their required
+  TCP port on `127.0.0.1` to keep them off the local network.
+  Rejected: a server per test (slow) and removing
   containers in the `justfile` (misses a plain `cargo test`).
 - **No Docker fails the tests**, on every machine. Only
   `QUERYMOON_SKIP_SERVER_TESTS=1` skips them; the macOS CI job sets it, as its

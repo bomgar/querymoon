@@ -414,7 +414,8 @@ for crate dependencies, production CSP, component styles, decision records and
 offline help. [CI](../.github/workflows/ci.yml) runs the same gates. The
 PostgreSQL, MySQL and MariaDB tests start their servers in containers through
 [testdb](../crates/testdb/src/lib.rs) (ADR 0049): one of each per test binary, on
-random ports, removed by a Ryuk container when the process ends. They need Docker,
+random ports on `127.0.0.1`. Ryuk also publishes its port on loopback and removes the
+servers when the process ends. The tests need Docker,
 or Podman with `DOCKER_HOST` set to its socket, and fail without it unless
 `QUERYMOON_SKIP_SERVER_TESTS=1` skips them (macOS CI). SQLite runs in process and
 editor tests use real headless Neovim with isolated XDG directories.

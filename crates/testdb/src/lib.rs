@@ -10,6 +10,7 @@
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock, mpsc};
 use std::time::Duration;
+use testcontainers::bollard::models::{HostConfig, PortBinding};
 use testcontainers::core::{IntoContainerPort, Mount, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ContainerRequest, GenericImage, ImageExt};
@@ -160,6 +161,7 @@ async fn start_container(
         .as_ref()
         .map_err(Clone::clone)?;
     let container = image
+        .with_host_config_modifier(move |host| publish_on_loopback(host, port))
         .with_label(SESSION_LABEL, &session)
         .with_startup_timeout(STARTUP)
         .start()
@@ -176,6 +178,17 @@ async fn start_container(
         user,
         password: PASSWORD,
     })
+}
+
+/// Publish only the requested TCP port. Docker chooses a free host port.
+/// Publishing all exposed ports would also expose services like MySQL X.
+fn publish_on_loopback(host: &mut HostConfig, port: u16) {
+    let binding = PortBinding {
+        host_ip: Some("127.0.0.1".into()),
+        host_port: Some(String::new()),
+    };
+    host.publish_all_ports = Some(false);
+    host.port_bindings = Some([(port.tcp().to_string(), Some(vec![binding]))].into());
 }
 
 /// Leaves the container running; the reaper removes it.
@@ -209,7 +222,10 @@ async fn start_reaper(session: &str) -> Result<TcpStream, String> {
         .with_mount(Mount::bind_mount(&socket, "/var/run/docker.sock"))
         // SELinux keeps containers from the socket otherwise.
         .with_security_opt("label=disable")
-        .with_host_config_modifier(|host| host.auto_remove = Some(true))
+        .with_host_config_modifier(|host| {
+            publish_on_loopback(host, RYUK_PORT);
+            host.auto_remove = Some(true);
+        })
         .start()
         .await
         .map_err(|err| err.to_string())?;
@@ -285,6 +301,22 @@ fn docker_socket(var: impl Fn(&str) -> Option<String>, exists: impl Fn(&Path) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publishes_only_the_requested_port_on_loopback() {
+        let mut host = HostConfig {
+            publish_all_ports: Some(true),
+            ..HostConfig::default()
+        };
+        publish_on_loopback(&mut host, 3306);
+        assert_eq!(host.publish_all_ports, Some(false));
+        let ports = host.port_bindings.unwrap();
+        assert_eq!(ports.len(), 1);
+        let bindings = ports["3306/tcp"].as_ref().unwrap();
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].host_ip.as_deref(), Some("127.0.0.1"));
+        assert_eq!(bindings[0].host_port.as_deref(), Some(""));
+    }
 
     fn socket(vars: &[(&str, &str)], existing: &[&str]) -> String {
         docker_socket(
