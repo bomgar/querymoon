@@ -37,6 +37,10 @@ and `just bindings` writes them to `ui/src/generated/bindings.ts` (gitignored).
 that the frontend does not match fails `tsc`.
 See [ADR 0035](decisions/0035-typescript-types-from-rust.md).
 
+App icons use named imports from `@tabler/icons-react` and inherit theme colors
+([ADR 0048](decisions/0048-tabler-icons.md)). Tree object mappings live in
+`ui/src/tree/icons.tsx`.
+
 The shared `ui/src/connections/Modal.tsx` uses Radix Dialog for keyboard navigation,
 focus containment and stacked prompts. The app restores focus to the previous
 control when a prompt closes. See [ADR 0042](decisions/0042-radix-dialog.md).

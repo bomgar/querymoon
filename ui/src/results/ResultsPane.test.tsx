@@ -533,7 +533,7 @@ describe("ResultsPane", () => {
     expect(fake.sorts).toEqual([{ runId: 1, index: 0, column: 0, descending: false }]);
     const n = screen.getByRole("columnheader", { name: "n" });
     expect(n).toHaveAttribute("aria-sort", "ascending");
-    expect(n).toHaveTextContent("n▲");
+    expect(n.querySelector("svg.tabler-icon-arrow-up")).toHaveAttribute("aria-hidden", "true");
     expect(screen.getAllByRole("cell").map((c) => c.textContent)).toEqual(["2", "b", "1", "a"]);
     // A failed sort keeps the rows and says why.
     await userEvent.click(screen.getByRole("columnheader", { name: "n" }));

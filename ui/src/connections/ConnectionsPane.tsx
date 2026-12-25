@@ -1,3 +1,4 @@
+import { IconX } from "@tabler/icons-react";
 import { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -242,7 +243,7 @@ export function ConnectionsPane({
             aria-label="Dismiss"
             onClick={() => setError(null)}
           >
-            ×
+            <IconX size={12} aria-hidden="true" />
           </button>
         </div>
       )}

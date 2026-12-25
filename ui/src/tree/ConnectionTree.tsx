@@ -1,3 +1,4 @@
+import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ActiveBuffer, DdlObject } from "../backend";
 import { keys, panelKey } from "../panelKeys";
@@ -668,7 +669,8 @@ export function ConnectionTree({
                     }
                   }}
                 >
-                  {row.ref ? (row.expanded ? "▾" : "▸") : ""}
+                  {row.ref &&
+                    (row.expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />)}
                 </span>
                 <StatusMark row={row} />
                 <RowIcon item={row.item} />

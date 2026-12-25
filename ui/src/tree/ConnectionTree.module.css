@@ -55,25 +55,13 @@
 .chevron {
   flex: none;
   width: 12px;
-  text-align: center;
+  display: flex;
   color: var(--color-muted);
 }
 
 .icon {
   flex: none;
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.2;
-  stroke-linejoin: round;
   color: var(--color-muted);
-}
-
-.iconFill {
-  fill: currentColor;
-  fill-opacity: 0.45;
-  stroke: none;
 }
 
 .icon[data-icon="database"],

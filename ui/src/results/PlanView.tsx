@@ -1,3 +1,4 @@
+import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { copyText, type ExecutionPlan, type PlanNode } from "../backend";
 import { keys, panelKey } from "../panelKeys";
@@ -223,7 +224,11 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
                         aria-label={closed.has(i) ? "Expand" : "Collapse"}
                         onClick={() => toggle(i)}
                       >
-                        {closed.has(i) ? "▸" : "▾"}
+                        {closed.has(i) ? (
+                          <IconChevronRight size={12} aria-hidden="true" />
+                        ) : (
+                          <IconChevronDown size={12} aria-hidden="true" />
+                        )}
                       </button>
                     ) : (
                       <span className={styles.leaf} />
