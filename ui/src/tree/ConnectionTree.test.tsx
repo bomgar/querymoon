@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActiveBuffer, GroupKind, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
@@ -123,6 +124,15 @@ describe("ConnectionTree", () => {
     );
   });
 
+  it("ends up unchanged after a double-click on the chevron", async () => {
+    const fake = fakeTreeBackend([summary("local")]);
+    render(<Harness backend={fake.backend} actions={actions()} />);
+    const row = await screen.findByRole("treeitem", { name: /local/ });
+    await userEvent.dblClick(row.querySelector(`.${styles.chevron}`) as HTMLElement);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(items()).toHaveLength(1);
+  });
+
   it("expands with double-click and chevron, showing loading and children", async () => {
     let release: () => void = () => {};
     const fake = fakeTreeBackend([summary("local")]);
@@ -140,7 +150,8 @@ describe("ConnectionTree", () => {
     expect(row).toHaveAttribute("aria-expanded", "true");
     const sql = screen.getByRole("treeitem", { name: /SQL files/ });
     const chevron = sql.querySelector(`.${styles.chevron}`) as HTMLElement;
-    fireEvent.click(chevron);
+    fireEvent.click(chevron.querySelector("svg") as SVGElement);
+    expect(chevron.querySelector(".tabler-icon-chevron-down")).not.toBeNull();
     await act(async () => release());
     await waitFor(() => expect(items()).toContain("report.sql"));
   });
@@ -549,7 +560,7 @@ describe("ConnectionTree", () => {
     }
   });
 
-  it("draws columns as cells under a filled header; key columns keep their icons", async () => {
+  it("uses the Tabler column icon only for non-key columns", async () => {
     const fake = fakeTreeBackend([summary("local")]);
     render(<Harness backend={fake.backend} actions={actions()} />);
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local/ }));
@@ -558,13 +569,13 @@ describe("ConnectionTree", () => {
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^users/ }));
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /^Columns/ }));
     const plain = await screen.findByRole("treeitem", { name: /^name/ });
-    expect(plain.querySelector(`[data-icon="column"] .${styles.iconFill}`)).not.toBeNull();
+    expect(
+      plain.querySelector('svg[data-icon="column"].tabler-icon-freeze-column'),
+    ).toHaveAttribute("aria-hidden", "true");
     const key = screen.getByRole("treeitem", { name: /^id/ });
     expect(key.querySelector("[data-icon='key']")).not.toBeNull();
-    expect(key.querySelector(`.${styles.iconFill}`)).toBeNull();
     const foreign = screen.getByRole("treeitem", { name: /^team_id/ });
     expect(foreign.querySelector("[data-icon='link']")).not.toBeNull();
-    expect(foreign.querySelector(`.${styles.iconFill}`)).toBeNull();
   });
 
   it("copies, cuts, pastes, renames and deletes SQL files with OS shortcuts", async () => {

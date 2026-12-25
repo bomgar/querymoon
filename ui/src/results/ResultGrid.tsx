@@ -1,3 +1,4 @@
+import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
 import { keys, panelKey } from "../panelKeys";
@@ -495,11 +496,12 @@ export function ResultGrid({
                   }}
                 >
                   <span className={styles.headerName}>{column.name}</span>
-                  {sorted && (
-                    <span className={styles.sort} aria-hidden="true">
-                      {sorted.descending ? "▼" : "▲"}
-                    </span>
-                  )}
+                  {sorted &&
+                    (sorted.descending ? (
+                      <IconArrowDown className={styles.sort} size={12} aria-hidden="true" />
+                    ) : (
+                      <IconArrowUp className={styles.sort} size={12} aria-hidden="true" />
+                    ))}
                   {grip(index, `resize-${index}`)}
                 </th>
               );

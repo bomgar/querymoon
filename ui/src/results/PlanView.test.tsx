@@ -78,6 +78,12 @@ it("keeps the selected operation and its details while hovering another node", a
   expect(screen.getByText(/id_idx/)).toBeInTheDocument();
 });
 
+it("ends up unchanged after a double-click on a disclosure button", async () => {
+  render(<PlanView plan={plan} />);
+  await userEvent.dblClick(screen.getByRole("button", { name: "Collapse" }));
+  expect(screen.getAllByRole("treeitem")).toHaveLength(3);
+});
+
 it("keeps the complete response on decode failure", async () => {
   const raw = "x".repeat(20000);
   render(<PlanView plan={{ ...plan, raw, nodes: [], warning: "Cannot decode" }} />);

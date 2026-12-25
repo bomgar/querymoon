@@ -1,3 +1,4 @@
+import { IconX } from "@tabler/icons-react";
 import type { Cell, ResultColumn } from "../backend";
 import { cellKind, detailText } from "./grid";
 import styles from "./RowDetail.module.css";
@@ -22,7 +23,7 @@ export function RowDetail({ columns, row, index, onClose }: RowDetailProps) {
           aria-label="Close row details"
           onClick={onClose}
         >
-          ×
+          <IconX size={12} aria-hidden="true" />
         </button>
       </header>
       <dl className={styles.fields}>

@@ -19,7 +19,7 @@ const SAMPLE = 200;
 /** Column widths in pixels, from the header and a sample of the rows. */
 /** Header names are bold UI text, a little wider per character than the cells. */
 const HEADER_CHAR_WIDTH = 8.5;
-/** Room for the sort indicator (" ▲") next to a header name. */
+/** Room for the sort indicator and gap next to a header name. */
 export const SORT_INDICATOR_WIDTH = 16;
 
 export function columnWidths(columns: ResultColumn[], rows: Cell[][]): number[] {
