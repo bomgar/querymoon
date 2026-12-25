@@ -1,12 +1,11 @@
 //! Resolves the central working directory at startup.
 //!
-//! Precedence: `QUERYMOON_WORKING_DIR` env var > `working_dir` in the config > the data
-//! directory (`~/.local/share/querymoon`). Problems (invalid config, unusable
-//! paths) never stop the app: they fall back to the default and are collected so the
-//! UI can show them.
+//! Persistent workspaces prefer `QUERYMOON_WORKING_DIR`, then the config, then
+//! the data directory. Disposable runs require a fresh private workspace.
 
 use crate::config::{self, AppConfig};
-use crate::paths::{self, BaseDirs, NoHomeDir};
+use crate::paths::{self, BaseDirs};
+use crate::runtime_dir::RuntimeDir;
 use serde::Serialize;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -22,6 +21,7 @@ pub enum WorkingDirSource {
     Default,
     Config,
     Env,
+    Disposable,
 }
 
 /// The resolved workspace, as sent to the frontend.
@@ -106,14 +106,39 @@ pub struct Loaded {
 ///
 /// # Errors
 ///
-/// Fails only if the home directory cannot be determined.
-pub fn load(var: impl Fn(&str) -> Option<OsString>) -> Result<Loaded, NoHomeDir> {
-    let dirs = BaseDirs::from_env(&var)?;
+/// Fails without a home directory or if a requested disposable workspace cannot be created.
+pub fn load(
+    var: impl Fn(&str) -> Option<OsString>,
+    runtime: Option<&RuntimeDir>,
+) -> Result<Loaded, String> {
+    let mut dirs = BaseDirs::from_env(&var).map_err(|err| err.to_string())?;
     let config_file = dirs.config_file();
     let loaded = config::load(&config_file);
     let mut problems: Vec<String> = loaded.problem.into_iter().collect();
-    let (working_dir, source) = resolve(&dirs, &loaded.config, var(WORKING_DIR_ENV), &mut problems);
-    ensure_dir(&working_dir, &mut problems);
+    let (working_dir, source) = match var("QUERYMOON_SECRETS").as_deref() {
+        Some(value) if value == "memory" => {
+            // Keychain accounts are paths. Editing persistent connections with a
+            // different store could leave an old password attached to a new host.
+            let root = runtime
+                .ok_or("memory mode requires a private runtime directory")?
+                .path();
+            dirs.state = root.join("state");
+            let dir = root.join("workspace");
+            std::fs::create_dir(&dir)
+                .map_err(|err| format!("cannot create disposable workspace: {err}"))?;
+            (dir, WorkingDirSource::Disposable)
+        }
+        setting => {
+            if setting.is_some_and(|value| !value.is_empty()) {
+                problems.push(
+                    "unknown QUERYMOON_SECRETS value (expected memory), using the keychain".into(),
+                );
+            }
+            let resolved = resolve(&dirs, &loaded.config, var(WORKING_DIR_ENV), &mut problems);
+            ensure_dir(&resolved.0, &mut problems);
+            resolved
+        }
+    };
     let info = WorkspaceInfo {
         working_dir: paths::display_path(&working_dir, &dirs.home),
         working_dir_path: working_dir,
@@ -227,7 +252,7 @@ mod tests {
         assert!(problems[0].contains("cannot create working directory"));
     }
 
-    fn env_in(home: &Path, extra: &[(&str, String)]) -> impl Fn(&str) -> Option<OsString> {
+    fn env_in(home: &Path, extra: &[(&str, String)]) -> impl Fn(&str) -> Option<OsString> + use<> {
         let mut map: HashMap<String, OsString> = HashMap::new();
         map.insert("HOME".into(), home.as_os_str().to_owned());
         for (k, v) in extra {
@@ -239,7 +264,7 @@ mod tests {
     #[test]
     fn load_without_config_creates_default_dir() {
         let home = tempfile::tempdir().unwrap();
-        let info = load(env_in(home.path(), &[])).unwrap().info;
+        let info = load(env_in(home.path(), &[]), None).unwrap().info;
         assert_eq!(info.working_dir, "~/.local/share/querymoon");
         assert_eq!(info.working_dir_source, WorkingDirSource::Default);
         assert_eq!(info.config_file, "~/.config/querymoon/config.toml");
@@ -257,7 +282,7 @@ mod tests {
             "working_dir = \"~/work\"\nnvim = \"~/bin/nvim\"",
         )
         .unwrap();
-        let loaded = load(env_in(home.path(), &[])).unwrap();
+        let loaded = load(env_in(home.path(), &[]), None).unwrap();
         assert_eq!(loaded.config.nvim.as_deref(), Some("~/bin/nvim"));
         assert_eq!(loaded.dirs.home, home.path());
         let info = loaded.info;
@@ -272,7 +297,7 @@ mod tests {
         let cfg = home.path().join(".config/querymoon");
         std::fs::create_dir_all(&cfg).unwrap();
         std::fs::write(cfg.join("config.toml"), "nonsense").unwrap();
-        let info = load(env_in(home.path(), &[])).unwrap().info;
+        let info = load(env_in(home.path(), &[]), None).unwrap().info;
         assert_eq!(info.working_dir_source, WorkingDirSource::Default);
         assert_eq!(info.problems.len(), 1);
     }
@@ -281,10 +306,13 @@ mod tests {
     fn load_honours_env_override() {
         let home = tempfile::tempdir().unwrap();
         let target = home.path().join("demo");
-        let info = load(env_in(
-            home.path(),
-            &[(WORKING_DIR_ENV, target.display().to_string())],
-        ))
+        let info = load(
+            env_in(
+                home.path(),
+                &[(WORKING_DIR_ENV, target.display().to_string())],
+            ),
+            None,
+        )
         .unwrap()
         .info;
         assert_eq!(info.working_dir_source, WorkingDirSource::Env);
@@ -293,8 +321,46 @@ mod tests {
     }
 
     #[test]
+    fn memory_mode_never_uses_a_persistent_workspace() {
+        let home = tempfile::tempdir().unwrap();
+        let persistent = home.path().join("saved");
+        let var = env_in(
+            home.path(),
+            &[
+                ("QUERYMOON_SECRETS", "memory".into()),
+                (WORKING_DIR_ENV, persistent.display().to_string()),
+            ],
+        );
+        assert!(load(&var, None).is_err());
+        let runtime = RuntimeDir::create_in(home.path()).unwrap();
+        let loaded = load(&var, Some(&runtime)).unwrap();
+        assert!(loaded.dirs.state.starts_with(runtime.path()));
+        let info = loaded.info;
+        assert_eq!(info.working_dir_source, WorkingDirSource::Disposable);
+        assert!(info.working_dir_path.starts_with(runtime.path()));
+        assert!(info.working_dir_path.is_dir());
+        assert!(load(&var, Some(&runtime)).is_err());
+        assert!(!persistent.exists());
+        drop(runtime);
+        assert!(!info.working_dir_path.exists());
+    }
+
+    #[test]
+    fn unknown_secret_setting_warns_and_keeps_default_workspace() {
+        let home = tempfile::tempdir().unwrap();
+        let info = load(
+            env_in(home.path(), &[("QUERYMOON_SECRETS", "Memory".into())]),
+            None,
+        )
+        .unwrap()
+        .info;
+        assert_eq!(info.working_dir_source, WorkingDirSource::Default);
+        assert!(info.problems[0].contains("QUERYMOON_SECRETS"));
+    }
+
+    #[test]
     fn load_without_home_fails() {
-        assert_eq!(load(|_| None), Err(NoHomeDir));
+        assert_eq!(load(|_| None, None), Err(paths::NoHomeDir.to_string()));
     }
 
     #[test]

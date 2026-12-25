@@ -24,3 +24,7 @@ caught automatically.
 ## Consequences
 
 - Contributors need Neovim 0.13+ and optionally a PostgreSQL container locally.
+- 2026-12-25 (#250). `just lint`, and so CI on both platforms, also runs
+  `just contracts`: crate dependencies, the production CSP, CSS Modules, decision
+  records, links in the guides and the offline help index. Rules a check can
+  enforce live there or in lints instead of in `AGENTS.md`.
