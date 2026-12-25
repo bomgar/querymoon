@@ -54,8 +54,11 @@
 
 .chevron {
   flex: none;
+  /* As tall as the row, so clicks above and below the icon toggle too. */
+  align-self: stretch;
   width: 12px;
   display: flex;
+  align-items: center;
   color: var(--color-muted);
 }
 
