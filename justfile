@@ -3,10 +3,6 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Neovim's log in checks and tests, where its state directory may be read-only.
-# `just dev` keeps Neovim's own default.
-nvim_log := env("NVIM_LOG_FILE", "/dev/null")
-
 # Minimum line coverage (percent), applied to Rust and frontend separately.
 coverage_min := "70"
 
@@ -30,17 +26,17 @@ dev-isolated: bindings
     #!/usr/bin/env bash
     set -euo pipefail
     root=$(mktemp -d)
-    # XDG and the working directory override ignore relative paths.
+    # XDG ignores relative paths.
     root=$(CDPATH= cd -- "$root" && pwd -P)
     trap 'rm -rf "$root"' EXIT
     export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
     export XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
-    export QUERYMOON_WORKING_DIR="$root/workspace" QUERYMOON_SECRETS=memory
+    export QUERYMOON_SECRETS=memory
     pnpm tauri dev
 
 # Regenerate the bundled Neovim help index (`cquit`: +qa alone exits 0 after errors)
 helptags:
-    NVIM_LOG_FILE='{{nvim_log}}' nvim --headless -u NONE -i NONE +'try | helptags crates/nvim/runtime/doc | catch | echo v:exception | cquit | endtry' +qa
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" nvim --headless -u NONE -i NONE +'try | helptags crates/nvim/runtime/doc | catch | echo v:exception | cquit | endtry' +qa
 
 # Regenerate the app icons listed in tauri.conf.json from assets/app-icon.png (assets/icon.png cut out and padded)
 icons:
@@ -61,7 +57,7 @@ contracts:
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     cp crates/nvim/runtime/doc/*.txt "$tmp/"
-    (cd "$tmp" && NVIM_LOG_FILE='{{nvim_log}}' nvim --headless -u NONE -i NONE +'try | helptags . | catch | echo v:exception | cquit | endtry' +qa)
+    (cd "$tmp" && NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" nvim --headless -u NONE -i NONE +'try | helptags . | catch | echo v:exception | cquit | endtry' +qa)
     diff -u crates/nvim/runtime/doc/tags "$tmp/tags" || { echo "Run just helptags"; exit 1; }
 
 # Build a release binary (no installer bundles)
@@ -135,7 +131,7 @@ lint: contracts
 test: test-rust test-ui
 
 test-rust:
-    NVIM_LOG_FILE='{{nvim_log}}' cargo test --workspace --all-features --locked --no-fail-fast
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" cargo test --workspace --all-features --locked --no-fail-fast
 
 test-ui:
     pnpm test
@@ -145,7 +141,7 @@ coverage: coverage-rust coverage-ui
 
 coverage-rust:
     mkdir -p coverage/rust
-    NVIM_LOG_FILE='{{nvim_log}}' cargo llvm-cov --workspace --all-features --locked \
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" cargo llvm-cov --workspace --all-features --locked \
         --ignore-filename-regex '{{rust_cov_ignore}}' \
         --lcov --output-path coverage/rust/lcov.info \
         --fail-under-lines {{coverage_min}}
@@ -167,7 +163,7 @@ coverage-summary:
 
 # Open the Rust coverage report as HTML
 coverage-html:
-    NVIM_LOG_FILE='{{nvim_log}}' cargo llvm-cov --workspace --all-features --ignore-filename-regex '{{rust_cov_ignore}}' --open
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" cargo llvm-cov --workspace --all-features --ignore-filename-regex '{{rust_cov_ignore}}' --open
 
 # (Re)build the demo SQLite database testdata/demo/demo.sqlite from testdata/demo/seed.sql
 demo-db:

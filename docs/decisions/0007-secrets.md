@@ -24,5 +24,9 @@ passwords.
   the password in memory until it quits; a rejected keychain password is asked
   for again and can update the keychain (ADR 0028).
 - 2026-12-25 (#250). `QUERYMOON_SECRETS=memory` replaces the keychain with the
-  in-memory store for one run. `just dev-isolated` sets it, since entries for its
-  temporary directories could never be reached again.
+  in-memory store for one run. Keychain accounts follow directory paths, so
+  editing a persistent connection in this mode could send an old password to
+  a different server on restart. Require a fresh workspace and state under the
+  private runtime directory (ADR 0004), overriding both working directory
+  settings and failing startup if isolation fails. `just dev-isolated` uses
+  this mode and also isolates the XDG directories.

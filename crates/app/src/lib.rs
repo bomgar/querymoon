@@ -43,7 +43,8 @@ pub fn run() {
     logging::init(std::env::var(logging::LOG_ENV).ok().as_deref());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting querymoon");
 
-    let loaded = match workspace::load(var) {
+    let runtime = create_runtime_dir(var);
+    let loaded = match workspace::load(var, runtime.as_ref()) {
         Ok(loaded) => loaded,
         Err(err) => {
             tracing::error!("{err}");
@@ -51,7 +52,7 @@ pub fn run() {
         }
     };
     let mut workspace = loaded.info;
-    let secrets = secret_store::from_env(var, &mut workspace.problems);
+    let secrets = secret_store::for_workspace(&mut workspace);
     let connections = Arc::new(connections::Connections::new(
         querymoon_db::store::Store::new(&workspace.working_dir_path),
         loaded.dirs.home.clone(),
@@ -63,7 +64,6 @@ pub fn run() {
         tracing::warn!("{problem}");
     }
     let title = workspace.window_title();
-    let runtime = create_runtime_dir(var);
     let runtime_path = runtime.as_ref().map(|dir| dir.path().to_path_buf());
     let documents = querymoon_lsp::Documents::new(&workspace.working_dir_path);
     let tree_state = tree_state::TreeStateStore::new(&workspace.working_dir_path);

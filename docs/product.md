@@ -22,7 +22,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   colors can be overridden.
 - **Plain files.** Connections and their SQL files live in one working directory
   as TOML and `.sql` files, so they can be edited by hand and put under version
-  control. Secrets never go into those files.
+  control. Secrets never go into those files. Disposable runs use a fresh
+  workspace marked for deletion on exit in the status bar.
 - **The database is the authority.** Syntax and semantic checks are done by the
   database itself (prepare, not execute), not by a parser of our own that could
   disagree with it.

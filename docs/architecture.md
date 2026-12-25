@@ -401,7 +401,7 @@ and `styles.css` first for fonts, theme defaults, base rules and shared controls
 | Remembered UI settings (copy format, header) | `$XDG_STATE_HOME/querymoon/state.toml` |
 | Remembered tree (expanded and selected nodes), per working directory | `<working-dir>/.querymoon/tree.json` (folder ignored by git) |
 | Runtime (LSP socket, Lua runtime) | `$XDG_RUNTIME_DIR/querymoon-<random>/` |
-| Secrets | OS keychain (service `querymoon`, account = connection directory), an env var, or memory only (`prompt`; every connection with `QUERYMOON_SECRETS=memory`) |
+| Secrets | OS keychain (service `querymoon`, account = connection directory), an env var, or memory only (`prompt`). `QUERYMOON_SECRETS=memory` requires a new workspace and state directory under the private runtime directory and bypasses the keychain. |
 | Webview data | `$XDG_DATA_HOME/dev.querymoon.app` |
 
 XDG paths are used on Linux **and** macOS. The app never writes `config.toml`.

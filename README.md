@@ -61,6 +61,7 @@ coverage and license tools used by `just check`.
 ```sh
 just install   # frontend dependencies
 just dev       # run the app
+just dev-isolated  # disposable workspace and settings, no OS keychain
 just demo-db   # demo SQLite database testdata/demo/demo.sqlite (needs sqlite3)
 ```
 
@@ -126,7 +127,7 @@ Environment variables:
 | Variable | Effect |
 |---|---|
 | `QUERYMOON_WORKING_DIR` | Use another working directory for this run |
-| `QUERYMOON_SECRETS` | `memory` keeps passwords in memory for this run instead of the OS keychain |
+| `QUERYMOON_SECRETS` | `memory` skips the OS keychain and overrides both working directory settings with a fresh workspace. Its connections, SQL files and query history are deleted on exit. |
 | `QUERYMOON_LOG` | Log filter, e.g. `debug` (default `info`) |
 
 ## Connections

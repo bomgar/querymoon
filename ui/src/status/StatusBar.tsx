@@ -6,6 +6,7 @@ const sourceLabels: Record<WorkingDirSource, string> = {
   default: "default",
   config: "from config",
   env: "from QUERYMOON_WORKING_DIR",
+  disposable: "temporary — deleted on exit",
 };
 
 /** Bottom bar with the working directory and where it came from. */
