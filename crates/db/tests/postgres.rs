@@ -1017,6 +1017,69 @@ async fn loads_functions_while_others_are_dropped() {
     drop_schema(&target, &schema).await;
 }
 
+/// `PostgreSQL` has no definition for a constraint or index dropped while the
+/// query runs.
+#[tokio::test]
+async fn loads_constraints_and_indexes_while_others_are_dropped() {
+    let (config, password) = require_postgres!();
+    let target = ConnectTarget::Postgres { config, password };
+    let schema = format!("querymoon_detail_drops_{}", std::process::id());
+    let session = Session::connect(&target).await.unwrap();
+    let other = Session::connect(&target).await.unwrap();
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+        format!("create table {schema}.t (n int constraint kept check (n > 0))"),
+        format!("create index kept_index on {schema}.t (n)"),
+    ] {
+        session.execute(&sql, 1).await.unwrap();
+    }
+    // Every commit is a chance to race.
+    let each = |action: String| {
+        format!(
+            "do $$ begin for i in 1..200 loop \
+             execute format('{action}', i); commit; \
+             end loop; end $$"
+        )
+    };
+    // Apart, because slow index builds leave few chances for constraints.
+    for (create, drop) in [
+        (
+            format!("alter table {schema}.t add constraint c%s check (n > 0)"),
+            format!("alter table {schema}.t drop constraint c%s"),
+        ),
+        (
+            format!("create index i%s on {schema}.t (n)"),
+            format!("drop index {schema}.i%s"),
+        ),
+    ] {
+        let (create, drop) = (each(create), each(drop));
+        let loaded = std::cell::Cell::new(false);
+        let load = async {
+            for _ in 0..100 {
+                let constraints = session.constraints(&schema, "t").await.unwrap();
+                assert!(
+                    constraints
+                        .iter()
+                        .any(|c| c.name.as_deref() == Some("kept"))
+                );
+                let indexes = session.indexes(&schema, "t").await.unwrap();
+                assert!(indexes.iter().any(|i| i.name == "kept_index"));
+            }
+            loaded.set(true);
+        };
+        // Not cancelled: the server would go on with the statement during cleanup.
+        let churn = async {
+            while !loaded.get() {
+                other.execute(&create, 1).await.unwrap();
+                other.execute(&drop, 1).await.unwrap();
+            }
+        };
+        tokio::join!(load, churn);
+    }
+    drop_schema(&target, &schema).await;
+}
+
 async fn drop_schema(target: &ConnectTarget, schema: &str) {
     let session = Session::connect(target).await.unwrap();
     session
