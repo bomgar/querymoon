@@ -675,11 +675,14 @@ impl PgSession {
             )
             .await?
             .iter()
-            .map(|r| FunctionInfo {
-                schema: r.get(0),
-                name: r.get(1),
-                arguments: r.get(2),
-                result: r.get(3),
+            .filter_map(|r| {
+                Some(FunctionInfo {
+                    schema: r.get(0),
+                    name: r.get(1),
+                    // Null when the function was dropped while the query ran.
+                    arguments: r.get::<_, Option<String>>(2)?,
+                    result: r.get(3),
+                })
             })
             .collect())
     }
@@ -764,18 +767,19 @@ impl PgSession {
             .await?;
         Ok(rows
             .iter()
-            .map(|r| {
+            .filter_map(|r| {
                 let procedure: bool = r.get(1);
-                Routine {
+                Some(Routine {
                     name: r.get(0),
                     kind: if procedure {
                         RoutineKind::Procedure
                     } else {
                         RoutineKind::Function
                     },
-                    arguments: r.get(2),
+                    // Null when the routine was dropped while the query ran.
+                    arguments: r.get::<_, Option<String>>(2)?,
                     result: if procedure { None } else { r.get(3) },
-                }
+                })
             })
             .collect())
     }

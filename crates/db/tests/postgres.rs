@@ -969,6 +969,62 @@ async fn wrapped_statements_sort_with_ctes_and_values() {
     }
 }
 
+/// `PostgreSQL` has no arguments for a function dropped while the query runs.
+#[tokio::test]
+async fn loads_functions_while_others_are_dropped() {
+    let (config, password) = require_postgres!();
+    let target = ConnectTarget::Postgres { config, password };
+    let schema = format!("querymoon_drops_{}", std::process::id());
+    let session = Session::connect(&target).await.unwrap();
+    let other = Session::connect(&target).await.unwrap();
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+        format!("create function {schema}.kept(n int) returns int language sql as 'select n'"),
+    ] {
+        session.execute(&sql, 1).await.unwrap();
+    }
+    let each = |action: &str| {
+        format!("do $$ begin for i in 1..200 loop execute format('{action}', i); end loop; end $$")
+    };
+    let create = each(&format!(
+        "create function {schema}.f%s(n int) returns int language sql as ''select 1''"
+    ));
+    let drop = each(&format!("drop function {schema}.f%s(int)"));
+    let load = async {
+        for _ in 0..100 {
+            let catalog = session.catalog().await.unwrap();
+            assert!(
+                catalog
+                    .functions
+                    .iter()
+                    .any(|f| f.schema == schema && f.name == "kept" && f.arguments == "n integer")
+            );
+            let routines = session.routines(&schema).await.unwrap();
+            assert!(routines.iter().any(|r| r.name == "kept"));
+        }
+    };
+    let churn = async {
+        loop {
+            other.execute(&create, 1).await.unwrap();
+            other.execute(&drop, 1).await.unwrap();
+        }
+    };
+    tokio::select! {
+        () = load => {}
+        () = churn => {}
+    }
+    drop_schema(&target, &schema).await;
+}
+
+async fn drop_schema(target: &ConnectTarget, schema: &str) {
+    let session = Session::connect(target).await.unwrap();
+    session
+        .execute(&format!("drop schema {schema} cascade"), 1)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn default_schema_applies_to_running_checking_and_the_catalog() {
     let (mut config, password) = require_postgres!();
