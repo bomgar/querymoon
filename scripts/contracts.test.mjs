@@ -46,13 +46,18 @@ test("ADR 0045: component styles use CSS Modules", () => {
 
 test("ADR 0025: production webview loads local assets and connects only to IPC", () => {
   const { csp } = JSON.parse(read("crates/app/tauri.conf.json")).app.security;
-  for (const key of ["default", "script", "style", "img", "font"]) {
-    assert.equal(csp[`${key}-src`], "'self'", key);
-  }
-  assert.equal(csp["connect-src"], "ipc: http://ipc.localhost");
-  for (const key of ["object-src", "base-uri", "form-action"]) {
-    assert.equal(csp[key], "'none'", key);
-  }
+  // The whole policy: an added directive such as script-src-elem overrides these.
+  assert.deepEqual(csp, {
+    "default-src": "'self'",
+    "script-src": "'self'",
+    "style-src": "'self'",
+    "img-src": "'self'",
+    "font-src": "'self'",
+    "connect-src": "ipc: http://ipc.localhost",
+    "object-src": "'none'",
+    "base-uri": "'none'",
+    "form-action": "'none'",
+  });
 });
 
 test("database, editor and language server stay independent of the Tauri shell", () => {

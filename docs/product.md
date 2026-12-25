@@ -29,6 +29,23 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 
 ## Features
 
+- **Editor:** the system Neovim with the user's config, fonts, mouse, IME and
+  clipboard. Closing the app saves modified files first; nothing is discarded silently.
+- **Connections and tree:** connections edited in a dialog or as TOML, with
+  passwords in the OS keychain, an environment variable or asked for. The tree
+  browses database objects and SQL files with fuzzy search, manages those files,
+  and shows, copies or saves an object's DDL. A default schema (PostgreSQL) or
+  database (MySQL) is chosen per connection; PostgreSQL connections can switch databases.
+- **Running SQL:** run a statement, selection or file, with several result tabs,
+  run state in the sign column and cancellation. Query history per connection,
+  execution plans, and transactions with an auto-commit toggle, commit and rollback.
+- **SQL intelligence:** diagnostics checked by the database, schema-aware
+  completion, hover, go to definition and whitespace-only formatting.
+- **Results:** a paged, virtualized grid with sorting, Vim-like navigation, row
+  details, cell editing for single-table results with a key, copy and full export.
+- **Theme:** colors follow the Neovim colorscheme, with overrides in `config.toml`.
+- **Offline help:** `:help querymoon` opens the bundled manual.
+
 The [offline manual](../crates/nvim/runtime/doc/querymoon.txt) covers commands,
 defaults and shortcuts. These tests exercise representative user workflows.
 

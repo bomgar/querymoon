@@ -36,9 +36,9 @@ dev-isolated: bindings
     export QUERYMOON_WORKING_DIR="$root/workspace"
     pnpm tauri dev
 
-# Regenerate the bundled Neovim help index
+# Regenerate the bundled Neovim help index (`cquit`: +qa alone exits 0 after errors)
 helptags:
-    nvim --headless -u NONE -i NONE +'helptags crates/nvim/runtime/doc' +qa
+    nvim --headless -u NONE -i NONE +'try | helptags crates/nvim/runtime/doc | catch | echo v:exception | cquit | endtry' +qa
 
 # Check architecture, decision records and bundled help without modifying the checkout
 contracts:
@@ -48,7 +48,7 @@ contracts:
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     cp crates/nvim/runtime/doc/*.txt "$tmp/"
-    (cd "$tmp" && nvim --headless -u NONE -i NONE +'helptags .' +qa)
+    (cd "$tmp" && nvim --headless -u NONE -i NONE +'try | helptags . | catch | echo v:exception | cquit | endtry' +qa)
     diff -u crates/nvim/runtime/doc/tags "$tmp/tags" || { echo "Run just helptags"; exit 1; }
 
 # Build a release binary (no installer bundles)
