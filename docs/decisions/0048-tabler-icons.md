@@ -19,6 +19,6 @@ Keep Neovim glyphs under the editor's font and highlight handling.
 
 ## Consequences
 
-The production JavaScript bundle grew from 171.99 to 173.35 kB gzipped
+The production JavaScript bundle grew from 171.99 to 173.47 kB gzipped
 in the initial Vite build. Only the imported icons ship. Tree objects keep
 their semantic names independently of the library's component names.

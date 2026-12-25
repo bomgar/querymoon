@@ -1,4 +1,4 @@
-import { IconX } from "@tabler/icons-react";
+import { IconPlus, IconX } from "@tabler/icons-react";
 import { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -229,7 +229,7 @@ export function ConnectionsPane({
             title="New connection"
             onClick={() => setDialog({ kind: "create" })}
           >
-            +
+            <IconPlus size={12} aria-hidden="true" />
           </button>
         </>
       }
