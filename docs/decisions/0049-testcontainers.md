@@ -21,7 +21,9 @@ and without them the tests skipped and counted as passed (#252).
   only). We start Ryuk first and keep a connection to it. When the process ends,
   even by `SIGKILL`, Ryuk removes the session's containers and stops. It gets the
   Docker socket for this. Ryuk and the databases publish only their required
-  TCP port on `127.0.0.1` to keep them off the local network.
+  TCP port on `127.0.0.1` to keep them off the local network. So a remote
+  `DOCKER_HOST` and tests inside a container are not supported and fail with an
+  error that says so.
   Rejected: a server per test (slow) and removing
   containers in the `justfile` (misses a plain `cargo test`).
 - **No Docker fails the tests**, on every machine. Only

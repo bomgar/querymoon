@@ -7,6 +7,7 @@
 //! Without Docker (or Podman through `DOCKER_HOST`) the tests fail. They skip
 //! only when `QUERYMOON_SKIP_SERVER_TESTS=1`.
 
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock, mpsc};
 use std::time::Duration;
@@ -123,7 +124,7 @@ fn shared(
     match server {
         Ok(server) => Some(server.clone()),
         Err(err) => panic!(
-            "cannot start a test database: {err}\nServer tests need Docker, or Podman with \
+            "cannot start a test database: {err}\nServer tests need local Docker, or Podman with \
              DOCKER_HOST set to its socket. Set {SKIP}=1 to skip them."
         ),
     }
@@ -191,6 +192,18 @@ fn publish_on_loopback(host: &mut HostConfig, port: u16) {
     host.port_bindings = Some([(port.tcp().to_string(), Some(vec![binding]))].into());
 }
 
+/// Ports are published on the loopback of the daemon's host only, so it must be
+/// ours too.
+fn require_loopback(host: IpAddr) -> Result<(), String> {
+    if host.is_loopback() {
+        return Ok(());
+    }
+    Err(format!(
+        "the containers are at {host}, but their ports are published only on 127.0.0.1 of the \
+         Docker host. A remote DOCKER_HOST and tests inside a container are not supported"
+    ))
+}
+
 /// Leaves the container running; the reaper removes it.
 fn keep(container: ContainerAsync<GenericImage>) {
     std::mem::forget(container);
@@ -236,6 +249,7 @@ async fn start_reaper(session: &str) -> Result<TcpStream, String> {
         .get_endpoint(RYUK_PORT.tcp())
         .await
         .map_err(|err| err.to_string())?;
+    require_loopback(address.ip())?;
     let filter = format!("label={SESSION_LABEL}={session}\n");
     // The published port may accept connections before Ryuk does.
     let mut attempts = 0;
@@ -324,6 +338,18 @@ mod tests {
         assert_eq!(bindings.len(), 1);
         assert_eq!(bindings[0].host_ip.as_deref(), Some("127.0.0.1"));
         assert_eq!(bindings[0].host_port.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn rejects_containers_on_another_host() {
+        assert_eq!(require_loopback([127, 0, 0, 1].into()), Ok(()));
+        assert_eq!(
+            require_loopback(std::net::Ipv6Addr::LOCALHOST.into()),
+            Ok(())
+        );
+        let err = require_loopback([172, 17, 0, 1].into()).unwrap_err();
+        assert!(err.contains("172.17.0.1"), "{err}");
+        assert!(err.contains("not supported"), "{err}");
     }
 
     fn socket(vars: &[(&str, &str)], existing: &[&str]) -> String {
