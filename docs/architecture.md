@@ -30,12 +30,9 @@ result panel").
 | `crates/db` (`querymoon-db`) | `connection.toml` schema, working-directory store, keychain secrets, drivers (PostgreSQL, MySQL / MariaDB, SQLite), statement splitter, paged execution (result columns know their table column), checks, schema catalog, CSV/TSV/JSON Lines writers |
 | `ui/` | React frontend: editor canvas, connection tree and dialogs, result panel, theme as CSS variables. `ui/src/backend.ts` is the only place that calls Tauri commands; the types it exchanges are generated from the Rust types (below) |
 
-The types that Tauri commands, channels and events exchange with the webview
-are not written twice: the Rust types derive `ts_rs::TS` (cargo feature `ts`)
-and `just bindings` writes them to `ui/src/generated/bindings.ts` (gitignored).
-`pnpm typecheck` / `pnpm build` regenerate the file first, so a changed Rust type
-that the frontend does not match fails `tsc`.
-See [ADR 0035](decisions/0035-typescript-types-from-rust.md).
+[ADR 0035](decisions/0035-typescript-types-from-rust.md) explains the wire types.
+`just bindings` derives `CommandName` from the same registration list as Tauri
+and generates payload types from Rust. Argument keys still need integration tests.
 
 App icons use named imports from `@tabler/icons-react` and inherit theme colors
 ([ADR 0048](decisions/0048-tabler-icons.md)). Tree object mappings live in
@@ -173,34 +170,12 @@ requests more rows based on the visible range. The row headers and corner cell
 use CSS sticky positioning within the same scroll container and share a column
 width with the rest of the table layout.
 
-The tree loads children lazily, one level per expand (`Connections::children`):
-connection → (PostgreSQL: databases →) schemas (MySQL: its databases, ADR 0030) → groups
-(`GroupKind`: tables, views, functions, procedures, sequences; a schema lists only
-non-empty groups, so it loads relations, routines and sequences at once) →
-relations, routines or sequences; relations → Columns / Indexes / Constraints /
-Triggers folders → columns, indexes, constraints or triggers. Routines and
-sequences are leaves. Relation nodes carry `indexable` (tables and
-PostgreSQL materialized views), which decides whether an Indexes folder exists
-without another query, `materialized` (listed as views, own icon), and their
-kind: only tables have Constraints and Triggers folders. Routines come from
-`pg_proc` (`pg_get_function_identity_arguments`, which tells overloads apart) and
-MySQL's `information_schema.routines` / `parameters`; sequences from
-`pg_sequence` and MariaDB's `information_schema.tables` (`SEQUENCE`, left out of
-the relations); triggers from `pg_trigger` (timing, events and level decoded from
-`tgtype`), MySQL's `information_schema.triggers` and SQLite's `sqlite_schema`
-(timing and event read from the `CREATE TRIGGER` SQL by the same tokenizer as
-its checks). Indexes come from `pg_index` (key columns via
-`pg_get_indexdef`, constraint-backed via `pg_constraint.conindid`), MySQL's
-`information_schema.statistics` (constraint-backed via `table_constraints`) and
-SQLite's `index_list` / `index_xinfo` pragmas. Constraints (primary key, foreign
-keys, unique, check, PostgreSQL exclusion; NOT NULL stays on the columns) come
-from `pg_constraint` (`pg_get_constraintdef` for checks and exclusions), MySQL's
-`table_constraints` / `key_column_usage` / `referential_constraints` /
-`check_constraints`, and SQLite's `table_info` / `foreign_key_list` /
-`index_list` pragmas; SQLite reports no constraint names and no checks, so its
-checks (and their `CONSTRAINT` names) are found by a small tokenizer over the
-table's `CREATE TABLE` SQL. Columns carry `foreign_key` from the same sources. "Reveal in tree" (go to definition) expands
-down to the relation and selects it; its folders stay closed.
+The tree loads one level per expansion. [Connections](../crates/app/src/connections.rs)
+groups nonempty schema children and uses relation metadata to decide which
+folders to show without extra queries. Go to definition expands through the
+relation and leaves its folders closed. See the [driver interface](../crates/db/src/driver/mod.rs)
+and engine tests for [PostgreSQL](../crates/db/tests/postgres.rs),
+[MySQL and MariaDB](../crates/db/tests/mysql.rs) and [SQLite](../crates/db/src/driver/sqlite.rs).
 
 **DDL of tree objects** (ADR 0040): the menu names the object as a
 `DdlObject` (`ddlTargetOf` in `ui/src/tree/model.ts`: leaves take schema and
@@ -433,17 +408,11 @@ XDG paths are used on Linux **and** macOS. The app never writes `config.toml`.
 
 ## Testing
 
-- Rust and frontend tests with ≥ 70% line coverage each, enforced in CI.
-- Database tests against real engines: SQLite in-process, PostgreSQL when
-  `QUERYMOON_TEST_POSTGRES_URL` is set, MySQL and MariaDB when
-  `QUERYMOON_TEST_MYSQL_URL` / `QUERYMOON_TEST_MARIADB_URL` are (services in CI).
-- Neovim tests against a real headless Neovim with isolated `XDG_*` directories;
-  end-to-end tests run Neovim, the language server and SQLite together.
-- Logic stays out of thin glue (Tauri commands, React components, I/O) so it can
-  be tested.
-- License allowlist: `just notices` (in `just check`) fails when a Rust crate in
-  the bundle or a frontend production dependency has a license not accepted in
-  `about.toml`.
+`just check` runs the [local gates](../justfile), including `just contracts`
+for crate dependencies, production CSP, component styles, decision records and
+offline help. [CI](../.github/workflows/ci.yml) supplies the database services
+and test URLs. Without those URLs the server tests skip. SQLite runs in process
+and editor tests use real headless Neovim with isolated XDG directories.
 
 ## Releases
 

@@ -53,8 +53,10 @@ updates come through your package manager.
 
 ## Running from source
 
-Needs rustup, Node 24, pnpm and [`just`](https://github.com/casey/just);
-see [`CLAUDE.md`](CLAUDE.md#commands) for details.
+Needs rustup, Node 24, pnpm and [`just`](https://github.com/casey/just).
+Linux also needs WebKitGTK 4.1 development packages. See the
+[CI setup](.github/actions/setup/action.yml) for dependencies including the
+coverage and license tools used by `just check`.
 
 ```sh
 just install   # frontend dependencies

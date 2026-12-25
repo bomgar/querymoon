@@ -3,6 +3,8 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+export NVIM_LOG_FILE := env("NVIM_LOG_FILE", "/dev/null")
+
 # Minimum line coverage (percent), applied to Rust and frontend separately.
 coverage_min := "70"
 
@@ -20,6 +22,32 @@ install:
 # Run the app in development mode (frontend hot reload + Rust rebuilds)
 dev: bindings
     pnpm tauri dev
+
+# Run with disposable configuration, data, state and cache
+dev-isolated: bindings
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$(mktemp -d)
+    trap 'rm -rf "$root"' EXIT
+    export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
+    export XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
+    export QUERYMOON_WORKING_DIR="$root/workspace"
+    pnpm tauri dev
+
+# Regenerate the bundled Neovim help index
+helptags:
+    nvim --headless -u NONE -i NONE +'helptags crates/nvim/runtime/doc' +qa
+
+# Check architecture, decision records and bundled help without modifying the checkout
+contracts:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo metadata --locked --no-deps --format-version=1 | node scripts/contracts.test.mjs
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp crates/nvim/runtime/doc/*.txt "$tmp/"
+    (cd "$tmp" && nvim --headless -u NONE -i NONE +'helptags .' +qa)
+    diff -u crates/nvim/runtime/doc/tags "$tmp/tags" || { echo "Run just helptags"; exit 1; }
 
 # Build a release binary (no installer bundles)
 build:
@@ -83,7 +111,7 @@ fmt-check:
     pnpm exec biome format .
 
 # Lint and typecheck (warnings are errors)
-lint:
+lint: contracts
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     pnpm lint
     pnpm typecheck
