@@ -211,9 +211,12 @@ fn session() -> String {
 /// alive.
 async fn start_reaper(session: &str) -> Result<TcpStream, String> {
     let socket = docker_socket(
+        cfg!(target_os = "macos"),
         |name| std::env::var(name).ok().filter(|value| !value.is_empty()),
         Path::exists,
     );
+    let hint =
+        format!("It was given the Docker socket {socket}; {SOCKET_OVERRIDE} names another one");
     let container = GenericImage::new("testcontainers/ryuk", "0.14.0")
         .with_exposed_port(RYUK_PORT.tcp())
         .with_env_var("RYUK_PORT", RYUK_PORT.to_string())
@@ -228,7 +231,7 @@ async fn start_reaper(session: &str) -> Result<TcpStream, String> {
         })
         .start()
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| format!("Ryuk does not start: {err}. {hint}"))?;
     let address = container
         .get_endpoint(RYUK_PORT.tcp())
         .await
@@ -240,10 +243,7 @@ async fn start_reaper(session: &str) -> Result<TcpStream, String> {
         match register(address, &filter).await {
             Ok(connection) => break connection,
             Err(err) if attempts == 100 => {
-                return Err(format!(
-                    "Ryuk does not answer: {err}. It was given the Docker socket {socket}; \
-                     {SOCKET_OVERRIDE} names another one"
-                ));
+                return Err(format!("Ryuk does not answer: {err}. {hint}"));
             }
             Err(_) => attempts += 1,
         }
@@ -270,32 +270,40 @@ async fn register(address: std::net::SocketAddr, filter: &str) -> std::io::Resul
 }
 
 /// The daemon's socket as the daemon's host sees it, to mount into Ryuk.
-fn docker_socket(var: impl Fn(&str) -> Option<String>, exists: impl Fn(&Path) -> bool) -> String {
+fn docker_socket(
+    macos: bool,
+    var: impl Fn(&str) -> Option<String>,
+    exists: impl Fn(&Path) -> bool,
+) -> String {
     const DEFAULT: &str = "/var/run/docker.sock";
     if let Some(path) = var(SOCKET_OVERRIDE) {
         return path;
     }
-    if let Some(host) = var("DOCKER_HOST") {
-        // Sockets in the home directory (Docker Desktop, Colima) lead into a VM,
-        // where the socket has the default path.
-        let in_home =
-            |path: &str| var("HOME").is_some_and(|home| Path::new(path).starts_with(home));
-        return host
-            .strip_prefix("unix://")
-            .filter(|path| !in_home(path))
-            .unwrap_or(DEFAULT)
-            .to_owned();
-    }
-    // Rootless Docker.
-    if !exists(Path::new(DEFAULT))
-        && let Some(dir) = var("XDG_RUNTIME_DIR")
-    {
-        let rootless = format!("{dir}/docker.sock");
-        if exists(Path::new(&rootless)) {
-            return rootless;
-        }
-    }
-    DEFAULT.to_owned()
+    let client = match var("DOCKER_HOST") {
+        Some(host) => host.strip_prefix("unix://").map(str::to_owned),
+        // The order in which testcontainers looks for the socket.
+        None => [
+            ("", DEFAULT),
+            ("XDG_RUNTIME_DIR", "/.docker/run/docker.sock"),
+            ("HOME", "/.docker/run/docker.sock"),
+            ("HOME", "/.docker/desktop/docker.sock"),
+            ("XDG_RUNTIME_DIR", "/docker.sock"),
+        ]
+        .into_iter()
+        .filter_map(|(dir, path)| match dir {
+            "" => Some(path.to_owned()),
+            dir => var(dir).map(|dir| dir + path),
+        })
+        .find(|path| exists(Path::new(path))),
+    };
+    // On macOS the daemon always runs in a VM, and elsewhere sockets in the home
+    // directory (Docker Desktop, Colima) lead into one. There the socket has the
+    // default path.
+    let in_vm =
+        |path: &str| macos || var("HOME").is_some_and(|home| Path::new(path).starts_with(home));
+    client
+        .filter(|path| !in_vm(path))
+        .unwrap_or_else(|| DEFAULT.to_owned())
 }
 
 #[cfg(test)]
@@ -319,7 +327,12 @@ mod tests {
     }
 
     fn socket(vars: &[(&str, &str)], existing: &[&str]) -> String {
+        socket_on(false, vars, existing)
+    }
+
+    fn socket_on(macos: bool, vars: &[(&str, &str)], existing: &[&str]) -> String {
         docker_socket(
+            macos,
             |name| {
                 let (_, value) = vars.iter().find(|(var, _)| *var == name)?;
                 Some((*value).to_owned())
@@ -351,5 +364,34 @@ mod tests {
             ),
             "/x.sock"
         );
+    }
+
+    #[test]
+    fn mounts_the_default_socket_on_macos() {
+        let default = "/var/run/docker.sock";
+        let podman = "/var/folders/xx/T/podman/podman-machine-default-api.sock";
+        let host = format!("unix://{podman}");
+        assert_eq!(
+            socket_on(true, &[("DOCKER_HOST", &host)], &[podman]),
+            default
+        );
+        let vars = [("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/x.sock")];
+        assert_eq!(socket_on(true, &vars, &[]), "/x.sock");
+    }
+
+    #[test]
+    fn looks_for_the_socket_in_the_order_of_testcontainers() {
+        let default = "/var/run/docker.sock";
+        let vars = [("XDG_RUNTIME_DIR", "/run/user/1"), ("HOME", "/home/me")];
+        let runtime = "/run/user/1/.docker/run/docker.sock";
+        let home = "/home/me/.docker/run/docker.sock";
+        let desktop = "/home/me/.docker/desktop/docker.sock";
+        let rootless = "/run/user/1/docker.sock";
+        assert_eq!(socket(&vars, &[default, runtime]), default);
+        assert_eq!(socket(&vars, &[runtime, home, desktop, rootless]), runtime);
+        // The client talks to a daemon in a VM, not to the rootless one.
+        assert_eq!(socket(&vars, &[home, rootless]), default);
+        assert_eq!(socket(&vars, &[desktop, rootless]), default);
+        assert_eq!(socket(&vars, &[rootless]), rootless);
     }
 }

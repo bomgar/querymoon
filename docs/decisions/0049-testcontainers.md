@@ -28,8 +28,10 @@ and without them the tests skipped and counted as passed (#252).
   `QUERYMOON_SKIP_SERVER_TESTS=1` skips them; the macOS CI job sets it, as its
   runners have no Docker.
 - **Podman** works through its API socket: `DOCKER_HOST=unix://...`. The socket
-  mounted into Ryuk is taken from there; `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`
-  names another one.
+  mounted into Ryuk is taken from there, or found in the same order as
+  Testcontainers does. If the daemon runs in a VM (always on macOS, and for
+  sockets in the home directory) it is `/var/run/docker.sock` instead.
+  `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` names another one.
 - `querymoon-testdb` is a dev-dependency only (`just contracts` checks this).
   `just notices` starts from the app crate instead of the workspace, so the
   notices and the license allowlist keep covering what is shipped.
