@@ -28,6 +28,8 @@ dev-isolated: bindings
     #!/usr/bin/env bash
     set -euo pipefail
     root=$(mktemp -d)
+    # XDG and the working directory override ignore relative paths.
+    root=$(CDPATH= cd -- "$root" && pwd -P)
     trap 'rm -rf "$root"' EXIT
     export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
     export XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
