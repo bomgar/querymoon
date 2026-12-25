@@ -1,0 +1,308 @@
+//! Database servers for integration tests, in containers (decision record 0049).
+//!
+//! Each server starts on first use and is shared by the tests of the process. A
+//! static is never dropped, so a Ryuk container removes the servers instead: it
+//! does so when its connection to this process closes, however the process ends.
+//!
+//! Without Docker (or Podman through `DOCKER_HOST`) the tests fail. They skip
+//! only when `QUERYMOON_SKIP_SERVER_TESTS` is set.
+
+use std::path::Path;
+use std::sync::{LazyLock, OnceLock, mpsc};
+use std::time::Duration;
+use testcontainers::core::{IntoContainerPort, Mount, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, ContainerRequest, GenericImage, ImageExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::runtime::Runtime;
+use tokio::sync::OnceCell;
+
+const SKIP: &str = "QUERYMOON_SKIP_SERVER_TESTS";
+const PASSWORD: &str = "querymoon";
+const SESSION_LABEL: &str = "dev.querymoon.test-session";
+const RYUK_PORT: u16 = 8080;
+/// For a server to start, without pulling its image.
+const STARTUP: Duration = Duration::from_mins(3);
+
+/// Where a test server listens, and its administrator.
+#[derive(Debug, Clone)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub user: &'static str,
+    pub password: &'static str,
+}
+
+/// PostgreSQL. It requires passwords over TCP, so wrong ones are rejected.
+///
+/// `None` when server tests are skipped.
+///
+/// # Panics
+/// When the server cannot be started.
+#[must_use]
+pub fn postgres() -> Option<Server> {
+    static SERVER: OnceLock<Result<Server, String>> = OnceLock::new();
+    shared(&SERVER, "postgres", || {
+        // The server that initializes the data directory says so on stdout.
+        let ready = "database system is ready to accept connections";
+        let image = GenericImage::new("postgres", "17")
+            .with_exposed_port(5432.tcp())
+            .with_wait_for(WaitFor::message_on_stderr(ready))
+            .with_env_var("POSTGRES_PASSWORD", PASSWORD)
+            .with_env_var("POSTGRES_INITDB_ARGS", "--auth-host=scram-sha-256")
+            .with_mount(Mount::tmpfs_mount("/var/lib/postgresql/data"));
+        (image, 5432)
+    })
+}
+
+/// `MySQL`; see [`postgres`].
+///
+/// # Panics
+/// When the server cannot be started.
+#[must_use]
+pub fn mysql() -> Option<Server> {
+    static SERVER: OnceLock<Result<Server, String>> = OnceLock::new();
+    shared(&SERVER, "root", || {
+        mysql_image("mysql", "8.0", "MYSQL_ROOT_PASSWORD", "MySQL Community")
+    })
+}
+
+/// `MariaDB`; see [`postgres`].
+///
+/// # Panics
+/// When the server cannot be started.
+#[must_use]
+pub fn mariadb() -> Option<Server> {
+    static SERVER: OnceLock<Result<Server, String>> = OnceLock::new();
+    shared(&SERVER, "root", || {
+        mysql_image(
+            "mariadb",
+            "10.11",
+            "MARIADB_ROOT_PASSWORD",
+            "mariadb.org binary",
+        )
+    })
+}
+
+fn mysql_image(
+    name: &str,
+    tag: &str,
+    password_var: &str,
+    product: &str,
+) -> (ContainerRequest<GenericImage>, u16) {
+    // The server that initializes the data directory reports port 0, and MySQL's
+    // X plugin port 33060.
+    let ready = format!("port: 3306  {product}");
+    let image = GenericImage::new(name, tag)
+        .with_exposed_port(3306.tcp())
+        .with_wait_for(WaitFor::message_on_stderr(ready))
+        .with_env_var(password_var, PASSWORD)
+        .with_mount(Mount::tmpfs_mount("/var/lib/mysql"));
+    (image, 3306)
+}
+
+/// The server in `cell`, started by the first caller. A failed start is kept
+/// too, so the other tests fail at once instead of trying again.
+fn shared(
+    cell: &OnceLock<Result<Server, String>>,
+    user: &'static str,
+    image: impl FnOnce() -> (ContainerRequest<GenericImage>, u16),
+) -> Option<Server> {
+    if std::env::var_os(SKIP).is_some_and(|value| !value.is_empty()) {
+        eprintln!("skipped: {SKIP} is set");
+        return None;
+    }
+    let server = cell.get_or_init(|| {
+        let (image, port) = image();
+        start(image, port, user)
+    });
+    match server {
+        Ok(server) => Some(server.clone()),
+        Err(err) => panic!(
+            "cannot start a test database: {err}\nServer tests need Docker, or Podman with \
+             DOCKER_HOST set to its socket. Set {SKIP}=1 to skip them."
+        ),
+    }
+}
+
+/// Starts a container on a runtime of our own: the Docker client is shared and
+/// must outlive the runtime of the test that starts the first server.
+fn start(
+    image: ContainerRequest<GenericImage>,
+    port: u16,
+    user: &'static str,
+) -> Result<Server, String> {
+    static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| Runtime::new().expect("a tokio runtime"));
+    let (done, result) = mpsc::channel();
+    RUNTIME.spawn(async move {
+        // The receiver waits below.
+        let _ = done.send(start_container(image, port, user).await);
+    });
+    result
+        .recv()
+        .unwrap_or_else(|_| Err("the start panicked".into()))
+}
+
+async fn start_container(
+    image: ContainerRequest<GenericImage>,
+    port: u16,
+    user: &'static str,
+) -> Result<Server, String> {
+    static REAPER: OnceCell<Result<TcpStream, String>> = OnceCell::const_new();
+    let session = session();
+    // First: from here on nothing is left behind.
+    REAPER
+        .get_or_init(|| start_reaper(&session))
+        .await
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let container = image
+        .with_label(SESSION_LABEL, &session)
+        .with_startup_timeout(STARTUP)
+        .start()
+        .await
+        .map_err(|err| err.to_string())?;
+    let address = container
+        .get_endpoint(port.tcp())
+        .await
+        .map_err(|err| err.to_string())?;
+    keep(container);
+    Ok(Server {
+        host: address.ip().to_string(),
+        port: address.port(),
+        user,
+        password: PASSWORD,
+    })
+}
+
+/// Leaves the container running; the reaper removes it.
+fn keep(container: ContainerAsync<GenericImage>) {
+    std::mem::forget(container);
+}
+
+/// Identifies this process: ids are reused, also by processes in containers.
+fn session() -> String {
+    static SESSION: LazyLock<String> = LazyLock::new(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        format!("{}-{nanos}", std::process::id())
+    });
+    SESSION.clone()
+}
+
+/// Starts Ryuk and returns the connection that keeps the session's containers
+/// alive.
+async fn start_reaper(session: &str) -> Result<TcpStream, String> {
+    let socket = docker_socket(
+        |name| std::env::var(name).ok().filter(|value| !value.is_empty()),
+        Path::exists,
+    );
+    let container = GenericImage::new("testcontainers/ryuk", "0.14.0")
+        .with_exposed_port(RYUK_PORT.tcp())
+        .with_env_var("RYUK_PORT", RYUK_PORT.to_string())
+        // The connection is never reopened, so there is nothing to wait for.
+        .with_env_var("RYUK_RECONNECTION_TIMEOUT", "100ms")
+        .with_mount(Mount::bind_mount(socket, "/var/run/docker.sock"))
+        // SELinux keeps containers from the socket otherwise.
+        .with_security_opt("label=disable")
+        .with_host_config_modifier(|host| host.auto_remove = Some(true))
+        .start()
+        .await
+        .map_err(|err| err.to_string())?;
+    let address = container
+        .get_endpoint(RYUK_PORT.tcp())
+        .await
+        .map_err(|err| err.to_string())?;
+    let filter = format!("label={SESSION_LABEL}={session}\n");
+    // The published port may accept connections before Ryuk does.
+    let mut attempts = 0;
+    let connection = loop {
+        match register(address, &filter).await {
+            Ok(connection) => break connection,
+            Err(err) if attempts == 100 => return Err(format!("Ryuk does not answer: {err}")),
+            Err(_) => attempts += 1,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    // It stops, and is removed, after its work.
+    keep(container);
+    Ok(connection)
+}
+
+async fn register(address: std::net::SocketAddr, filter: &str) -> std::io::Result<TcpStream> {
+    let exchange = async {
+        let mut stream = TcpStream::connect(address).await?;
+        stream.write_all(filter.as_bytes()).await?;
+        let mut answer = [0; 4];
+        stream.read_exact(&mut answer).await?;
+        if &answer == b"ACK\n" {
+            Ok(stream)
+        } else {
+            Err(std::io::Error::other("filter not acknowledged"))
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), exchange).await?
+}
+
+/// The daemon's socket as the daemon's host sees it, to mount into Ryuk.
+fn docker_socket(var: impl Fn(&str) -> Option<String>, exists: impl Fn(&Path) -> bool) -> String {
+    const DEFAULT: &str = "/var/run/docker.sock";
+    // The variable other Testcontainers implementations use.
+    if let Some(path) = var("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE") {
+        return path;
+    }
+    if let Some(host) = var("DOCKER_HOST") {
+        return host.strip_prefix("unix://").unwrap_or(DEFAULT).to_owned();
+    }
+    // Rootless Docker. Docker Desktop's sockets in the home directory lead into
+    // its VM, where the socket has the default path.
+    if !exists(Path::new(DEFAULT))
+        && let Some(dir) = var("XDG_RUNTIME_DIR")
+    {
+        let rootless = format!("{dir}/docker.sock");
+        if exists(Path::new(&rootless)) {
+            return rootless;
+        }
+    }
+    DEFAULT.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn socket(vars: &[(&str, &str)], existing: &[&str]) -> String {
+        docker_socket(
+            |name| {
+                let (_, value) = vars.iter().find(|(var, _)| *var == name)?;
+                Some((*value).to_owned())
+            },
+            |path| existing.iter().any(|existing| Path::new(existing) == path),
+        )
+    }
+
+    #[test]
+    fn finds_the_socket_to_mount() {
+        let default = "/var/run/docker.sock";
+        let podman = ("DOCKER_HOST", "unix:///run/user/1/podman/podman.sock");
+        let runtime = ("XDG_RUNTIME_DIR", "/run/user/1");
+        let rootless = "/run/user/1/docker.sock";
+        assert_eq!(socket(&[], &[]), default);
+        assert_eq!(
+            socket(&[podman], &[default]),
+            "/run/user/1/podman/podman.sock"
+        );
+        assert_eq!(socket(&[("DOCKER_HOST", "tcp://vm:2375")], &[]), default);
+        assert_eq!(socket(&[runtime], &[rootless]), rootless);
+        assert_eq!(socket(&[runtime], &[default, rootless]), default);
+        assert_eq!(
+            socket(
+                &[("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/x.sock"), podman],
+                &[]
+            ),
+            "/x.sock"
+        );
+    }
+}

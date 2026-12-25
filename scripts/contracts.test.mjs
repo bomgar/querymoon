@@ -4,6 +4,8 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 
 const read = (file) => readFileSync(file, "utf8");
+// `cargo metadata` of the workspace.
+const metadata = JSON.parse(read(0));
 
 test("ADR 0023: each decision has a unique number, sections and a matching index entry", () => {
   const dir = "docs/decisions";
@@ -61,9 +63,8 @@ test("ADR 0025: production webview loads local assets and connects only to IPC",
 });
 
 test("database, editor and language server stay independent of the Tauri shell", () => {
-  const { packages } = JSON.parse(read(0));
   for (const name of ["querymoon-db", "querymoon-nvim", "querymoon-lsp"]) {
-    const { dependencies } = packages.find((pkg) => pkg.name === name);
+    const { dependencies } = metadata.packages.find((pkg) => pkg.name === name);
     for (const dep of dependencies.filter((dep) => dep.kind === null)) {
       if (name === "querymoon-lsp" && dep.name === "querymoon-db") continue;
       assert.doesNotMatch(
@@ -71,6 +72,14 @@ test("database, editor and language server stay independent of the Tauri shell",
         /^(tauri(-|$)|querymoon(-db|-nvim|-lsp)?$)/,
         `${name} depends on ${dep.name}`,
       );
+    }
+  }
+});
+
+test("ADR 0049: the test databases are only a dev-dependency", () => {
+  for (const { name, dependencies } of metadata.packages) {
+    for (const dep of dependencies.filter((dep) => dep.name === "querymoon-testdb")) {
+      assert.equal(dep.kind, "dev", `${name} ships ${dep.name}`);
     }
   }
 });

@@ -323,15 +323,14 @@ impl Execution {
     }
 }
 
-/// Against a real PostgreSQL (`QUERYMOON_TEST_POSTGRES_URL`), and MySQL and
-/// MariaDB (`QUERYMOON_TEST_MYSQL_URL`, `QUERYMOON_TEST_MARIADB_URL`) for a
-/// typed `ROLLBACK`: a transaction lost with its connection is shown and
-/// refused, never committed or continued.
+/// Against a real PostgreSQL, and MySQL and MariaDB for a typed `ROLLBACK`: a
+/// transaction lost with its connection is shown and refused, never committed
+/// or continued.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::execution::edits::tests::{
-        Fixture, apply, db, edit_all, fixture, mysql, postgres, run,
+        Fixture, apply, db, edit_all, fixture, mysql_and_mariadb, postgres, run,
     };
     use querymoon_db::driver::ConnectTarget;
     use querymoon_lsp::execute::{Executor, RunOutcome, RunRequest};
@@ -402,7 +401,6 @@ mod tests {
     #[tokio::test]
     async fn a_lost_transaction_is_shown_and_refused_until_rolled_back() {
         let Some(target) = postgres() else {
-            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
         };
         let f = fixture(target.clone());
@@ -584,18 +582,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_typed_rollback_ends_a_lost_transaction() {
-        match postgres() {
-            Some(target) => {
-                typed_rollback_ends_a_lost_transaction(target.clone(), "ROLLBACK;").await;
-                typed_rollback_ends_a_lost_transaction(target, "abort work").await;
-            }
-            None => eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set"),
+        if let Some(target) = postgres() {
+            typed_rollback_ends_a_lost_transaction(target.clone(), "ROLLBACK;").await;
+            typed_rollback_ends_a_lost_transaction(target, "abort work").await;
         }
-        for var in ["QUERYMOON_TEST_MYSQL_URL", "QUERYMOON_TEST_MARIADB_URL"] {
-            let Some(target) = mysql(var) else {
-                eprintln!("skipped: {var} is not set");
-                continue;
-            };
+        for target in mysql_and_mariadb() {
             typed_rollback_ends_a_lost_transaction(target, "-- undo\nrollback work").await;
         }
     }

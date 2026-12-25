@@ -1,8 +1,5 @@
-//! Integration tests against a real PostgreSQL server. They run only when
-//! `QUERYMOON_TEST_POSTGRES_URL` is set, e.g.
-//! `postgres://postgres:secret@localhost:5432/postgres` (CI provides one). The server
-//! must require passwords for TCP connections (e.g. start the official image with
-//! `POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256`).
+//! Integration tests against a real PostgreSQL server, started in a container
+//! (`querymoon-testdb`).
 
 use querymoon_db::config::{PasswordSource, PostgresConfig, SslMode};
 use querymoon_db::driver::{
@@ -11,39 +8,27 @@ use querymoon_db::driver::{
     MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn,
     Routine, RoutineKind, Sequence, Session, TransactionState, Trigger, test_connection,
 };
-use std::str::FromStr;
 use std::time::Duration;
 
 fn target() -> Option<(PostgresConfig, Option<String>)> {
-    let url = std::env::var("QUERYMOON_TEST_POSTGRES_URL").ok()?;
-    let pg = tokio_postgres::Config::from_str(&url).expect("valid QUERYMOON_TEST_POSTGRES_URL");
-    let host = match pg.get_hosts().first() {
-        Some(tokio_postgres::config::Host::Tcp(host)) => host.clone(),
-        _ => "localhost".into(),
-    };
-    let password = pg
-        .get_password()
-        .map(|p| String::from_utf8_lossy(p).into_owned());
+    let server = querymoon_testdb::postgres()?;
     let config = PostgresConfig {
-        host,
-        port: pg.get_ports().first().copied().unwrap_or(5432),
-        database: pg.get_dbname().unwrap_or("postgres").to_owned(),
-        user: pg.get_user().unwrap_or("postgres").to_owned(),
+        host: server.host,
+        port: server.port,
+        database: "postgres".into(),
+        user: server.user.into(),
         ssl_mode: SslMode::Prefer,
         password: PasswordSource::Keyring,
         default_schema: None,
     };
-    Some((config, password))
+    Some((config, Some(server.password.into())))
 }
 
 macro_rules! require_postgres {
     () => {
         match target() {
             Some(t) => t,
-            None => {
-                eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
-                return;
-            }
+            None => return,
         }
     };
 }
@@ -539,10 +524,7 @@ macro_rules! require_session {
     () => {
         match connect().await {
             Some(s) => s,
-            None => {
-                eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
-                return;
-            }
+            None => return,
         }
     };
 }

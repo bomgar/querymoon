@@ -17,52 +17,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The full gate (what `just check` runs), with PostgreSQL, MySQL and MariaDB
-  # integration tests and the coverage report.
+  # The full gate (what `just check` runs), with the coverage report. The tests
+  # start PostgreSQL, MySQL and MariaDB in containers and fail without Docker.
   linux:
     name: Check (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: querymoon
-          # Require passwords over TCP so authentication errors can be tested.
-          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: querymoon
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pquerymoon"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 60
-      mariadb:
-        image: mariadb:10.11
-        env:
-          MARIADB_ROOT_PASSWORD: querymoon
-        ports:
-          - 3307:3306
-        options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 60
-    env:
-      QUERYMOON_TEST_POSTGRES_URL: postgres://postgres:querymoon@localhost:5432/postgres
-      QUERYMOON_TEST_MYSQL_URL: mysql://root:querymoon@127.0.0.1:3306
-      QUERYMOON_TEST_MARIADB_URL: mysql://root:querymoon@127.0.0.1:3307
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -81,12 +41,14 @@ jobs:
           pnpm build
           cargo build --workspace --locked
 
-  # Lint and tests without coverage (the gate is platform-independent). GitHub
-  # offers no service containers on macOS, so database server tests skip here.
+  # Lint and tests without coverage (the gate is platform-independent). GitHub's
+  # macOS runners have no Docker, so database server tests skip here.
   macos:
     name: Check (macOS)
     runs-on: macos-latest
     timeout-minutes: 30
+    env:
+      QUERYMOON_SKIP_SERVER_TESTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
