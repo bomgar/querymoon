@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActiveBuffer, GroupKind, NodeRef, TreeNode } from "../backend";
 import { defaultChildren, fakeTreeBackend, summary } from "../test/treeBackend";
@@ -121,6 +122,15 @@ describe("ConnectionTree", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Cannot list connections: no permission",
     );
+  });
+
+  it("ends up unchanged after a double-click on the chevron", async () => {
+    const fake = fakeTreeBackend([summary("local")]);
+    render(<Harness backend={fake.backend} actions={actions()} />);
+    const row = await screen.findByRole("treeitem", { name: /local/ });
+    await userEvent.dblClick(row.querySelector(`.${styles.chevron}`) as HTMLElement);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(items()).toHaveLength(1);
   });
 
   it("expands with double-click and chevron, showing loading and children", async () => {

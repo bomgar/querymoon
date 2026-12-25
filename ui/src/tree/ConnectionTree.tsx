@@ -668,6 +668,12 @@ export function ConnectionTree({
                       toggle(row);
                     }
                   }}
+                  onDoubleClick={(event) => {
+                    // Both clicks already toggled; the row would toggle once more.
+                    if (row.ref) {
+                      event.stopPropagation();
+                    }
+                  }}
                 >
                   {row.ref &&
                     (row.expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />)}

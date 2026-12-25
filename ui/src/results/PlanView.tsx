@@ -223,6 +223,8 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
                         tabIndex={-1}
                         aria-label={closed.has(i) ? "Expand" : "Collapse"}
                         onClick={() => toggle(i)}
+                        // Both clicks already toggled; the row would toggle once more.
+                        onDoubleClick={(event) => event.stopPropagation()}
                       >
                         {closed.has(i) ? (
                           <IconChevronRight size={12} aria-hidden="true" />

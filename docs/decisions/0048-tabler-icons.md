@@ -12,8 +12,8 @@ that also cover database objects such as materialized views.
 ## Decision
 
 Use named imports from `@tabler/icons-react` (MIT) for app icons. Tabler
-provides both an eye with a table and a highlighted column, so we can cover
-the full tree without maintaining custom paths. Use its default outline
+provides both a framed eye (materialized views, next to the plain eye of
+views) and a highlighted column, so we can cover the full tree without maintaining custom paths. Use its default outline
 stroke at 14 px for objects and 12 px for controls, inheriting theme colors.
 Keep Neovim glyphs under the editor's font and highlight handling.
 
