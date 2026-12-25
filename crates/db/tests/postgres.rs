@@ -991,6 +991,7 @@ async fn loads_functions_while_others_are_dropped() {
         "create function {schema}.f%s(n int) returns int language sql as ''select 1''"
     ));
     let drop = each(&format!("drop function {schema}.f%s(int)"));
+    let loaded = std::cell::Cell::new(false);
     let load = async {
         for _ in 0..100 {
             let catalog = session.catalog().await.unwrap();
@@ -1003,17 +1004,16 @@ async fn loads_functions_while_others_are_dropped() {
             let routines = session.routines(&schema).await.unwrap();
             assert!(routines.iter().any(|r| r.name == "kept"));
         }
+        loaded.set(true);
     };
+    // Not cancelled: the server would go on with the statement during cleanup.
     let churn = async {
-        loop {
+        while !loaded.get() {
             other.execute(&create, 1).await.unwrap();
             other.execute(&drop, 1).await.unwrap();
         }
     };
-    tokio::select! {
-        () = load => {}
-        () = churn => {}
-    }
+    tokio::join!(load, churn);
     drop_schema(&target, &schema).await;
 }
 

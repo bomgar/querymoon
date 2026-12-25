@@ -213,6 +213,9 @@ fn require_local_daemon(host: Option<&str>) -> Result<(), String> {
             return Ok(());
         }
     }
+    if host.is_empty() {
+        return Err("DOCKER_HOST is set but empty; unset it to use the default socket".into());
+    }
     Err("remote DOCKER_HOST is not supported; use a local socket or loopback address".into())
 }
 
@@ -384,6 +387,8 @@ mod tests {
         ] {
             assert!(require_local_daemon(Some(host)).is_err(), "{host}");
         }
+        let err = require_local_daemon(Some("")).unwrap_err();
+        assert!(err.contains("unset it"), "{err}");
     }
 
     #[test]
