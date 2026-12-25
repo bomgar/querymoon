@@ -45,11 +45,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": [
-                      "@tauri-apps/**",
-                      "**/generated/bindings",
-                      "**/generated/bindings.ts"
-                    ],
+                    "group": ["@tauri-apps/**", "**/generated/**"],
                     "message": "Use ui/src/backend.ts for IPC and wire types (ADR 0035)."
                   }
                 ]

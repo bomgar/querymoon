@@ -124,6 +124,9 @@ QUERYMOON_WORKING_DIR overrides working_dir for one launch. QUERYMOON_LOG
 sets the log filter (default info). For example: >sh
     QUERYMOON_WORKING_DIR=~/practice QUERYMOON_LOG=debug querymoon
 <
+QUERYMOON_SECRETS=memory keeps passwords in memory for one launch and neither
+reads nor writes the OS keychain.
+
 The working directory is Neovim's initial directory. Each connection owns a
 directory such as connections/local/ with connection.toml and sql/ inside.
 Keep secrets out of SQL files and database files out of version control.

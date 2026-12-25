@@ -126,6 +126,7 @@ Environment variables:
 | Variable | Effect |
 |---|---|
 | `QUERYMOON_WORKING_DIR` | Use another working directory for this run |
+| `QUERYMOON_SECRETS` | `memory` keeps passwords in memory for this run instead of the OS keychain |
 | `QUERYMOON_LOG` | Log filter, e.g. `debug` (default `info`) |
 
 ## Connections

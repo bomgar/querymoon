@@ -23,13 +23,13 @@ pub mod paths;
 pub mod result_settings;
 pub mod runtime_dir;
 pub mod search;
+pub mod secret_store;
 pub mod sql_files;
 pub mod theme;
 pub mod tree_state;
 pub mod watcher;
 pub mod workspace;
 
-use querymoon_db::secrets::{KeyringSecrets, MemorySecrets, SecretStore};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
@@ -51,7 +51,7 @@ pub fn run() {
         }
     };
     let mut workspace = loaded.info;
-    let secrets = open_secrets(&mut workspace.problems);
+    let secrets = secret_store::from_env(var, &mut workspace.problems);
     let connections = Arc::new(connections::Connections::new(
         querymoon_db::store::Store::new(&workspace.working_dir_path),
         loaded.dirs.home.clone(),
@@ -381,20 +381,6 @@ fn launch_input(
             keymaps: config.keymaps.enabled(),
             icon_fonts: Arc::clone(icon_fonts),
         }),
-    }
-}
-
-/// The platform keychain, or in-memory secrets (with a visible problem) if it is
-/// unavailable.
-fn open_secrets(problems: &mut Vec<String>) -> Arc<dyn SecretStore> {
-    match KeyringSecrets::platform() {
-        Ok(keyring) => Arc::new(keyring),
-        Err(err) => {
-            problems.push(format!(
-                "{err}; passwords are kept in memory only until the app closes"
-            ));
-            Arc::new(MemorySecrets::default())
-        }
     }
 }
 

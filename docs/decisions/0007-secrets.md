@@ -23,3 +23,6 @@ passwords.
 - 2026-12-18: a fourth source, `password = "prompt"`, asks in the app and keeps
   the password in memory until it quits; a rejected keychain password is asked
   for again and can update the keychain (ADR 0028).
+- 2026-12-25 (#250). `QUERYMOON_SECRETS=memory` replaces the keychain with the
+  in-memory store for one run. `just dev-isolated` sets it, since entries for its
+  temporary directories could never be reached again.
