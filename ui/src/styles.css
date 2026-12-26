@@ -175,6 +175,25 @@ button.danger {
   color: var(--color-fg);
 }
 
+/* Keep the native picker, but let the theme paint the closed control. */
+.form-select {
+  display: grid;
+  align-items: center;
+}
+
+.form-select select {
+  grid-area: 1 / 1;
+  appearance: none;
+  padding-inline-end: 26px;
+}
+
+.form-select svg {
+  grid-area: 1 / 1;
+  justify-self: end;
+  margin-inline-end: 7px;
+  pointer-events: none;
+}
+
 .form-file {
   display: flex;
   gap: 6px;

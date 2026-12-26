@@ -346,6 +346,7 @@ end
   `Comment`, `WinSeparator`, `Title`, `Visual`, `Pmenu`, `PmenuSel`,
   `DiagnosticError`, `DiagnosticWarn`, `'background'`) and change with
   `:colorscheme`. Single colors can be overridden in `[theme]`.
+  Connection text fields and closed dropdowns share the same background (`bg`).
 
 ### Recommended plugins and settings
 
