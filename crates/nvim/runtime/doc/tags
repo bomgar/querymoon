@@ -47,6 +47,7 @@ querymoon-keymaps	querymoon.txt	/*querymoon-keymaps*
 querymoon-lsp	querymoon.txt	/*querymoon-lsp*
 querymoon-mysql	querymoon.txt	/*querymoon-mysql*
 querymoon-paging	querymoon.txt	/*querymoon-paging*
+querymoon-password-command	querymoon.txt	/*querymoon-password-command*
 querymoon-plans	querymoon.txt	/*querymoon-plans*
 querymoon-postgres	querymoon.txt	/*querymoon-postgres*
 querymoon-results	querymoon.txt	/*querymoon-results*

@@ -249,6 +249,7 @@ export function ConnectionDialog({
                   <option value="keyring">Stored in the keychain</option>
                   <option value="prompt">Ask (keep until restart)</option>
                   <option value="env">From an environment variable</option>
+                  <option value="command">Command</option>
                   <option value="none">No password</option>
                 </select>
               </Field>
@@ -292,6 +293,23 @@ export function ConnectionDialog({
                     spellCheck={false}
                   />
                 </Field>
+              )}
+              {form.passwordKind === "command" && (
+                <>
+                  <Field label="Command" error={fieldError("command")}>
+                    <input
+                      {...text("command")}
+                      placeholder="your-cli token"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </Field>
+                  <p className="form-hint">
+                    Its output is the password, kept in memory until the server rejects it. Runs
+                    without a shell; quotes group words.
+                  </p>
+                </>
               )}
             </>
           ) : (

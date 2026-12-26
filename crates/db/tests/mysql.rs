@@ -3,10 +3,10 @@
 
 use querymoon_db::config::{MysqlConfig, PasswordSource, SslMode};
 use querymoon_db::driver::{
-    CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, DdlObject,
-    ForeignKeyTarget, Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page,
-    Relation, RelationKind, ResultColumn, Routine, RoutineKind, Sequence, Session, Severity,
-    TransactionState, Trigger, test_connection,
+    Asking, CellValues, Column, ColumnKind, ConnectTarget, Constraint, ConstraintKind, Credentials,
+    DdlObject, ForeignKeyTarget, Index, LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS,
+    Outcome, Page, Relation, RelationKind, ResultColumn, Routine, RoutineKind, Sequence, Session,
+    Severity, TokenSource, TransactionState, Trigger, test_connection,
 };
 use querymoon_db::split::Dialect;
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 /// A server to test against.
 struct Server {
     config: MysqlConfig,
-    password: Option<String>,
+    password: Credentials,
     mariadb: bool,
 }
 
@@ -73,7 +73,7 @@ fn server(server: querymoon_testdb::Server, mariadb: bool) -> Server {
             ssl_mode: SslMode::Prefer,
             password: PasswordSource::Keyring,
         },
-        password: Some(server.password.into()),
+        password: Some(server.password.to_owned()).into(),
         mariadb,
     }
 }
@@ -485,14 +485,14 @@ async fn passwords_and_databases_when_connecting() {
         );
         let wrong = ConnectTarget::Mysql {
             config: server.config.clone(),
-            password: Some("definitely-wrong".into()),
+            password: Some("definitely-wrong".to_owned()).into(),
         };
         let err = test_connection(&wrong).await.unwrap_err();
         assert!(err.message.contains("Access denied"), "{err}");
         assert!(err.auth_failed, "a rejected password is an auth failure");
         let missing = ConnectTarget::Mysql {
             config: server.config.clone(),
-            password: None,
+            password: None.into(),
         };
         assert!(test_connection(&missing).await.unwrap_err().auth_failed);
         let mut config = server.config.clone();
@@ -1565,5 +1565,118 @@ async fn explain_join_and_lookup() {
             .unwrap();
         assert!(p.warning.is_none(), "{p:?}");
         server.drop_database(setup, &db).await;
+    }
+}
+
+/// Hands out what the test puts into `next`.
+#[derive(Default)]
+struct TestTokens {
+    known: std::sync::Mutex<Option<String>>,
+    next: std::sync::Mutex<String>,
+    fetched: std::sync::atomic::AtomicUsize,
+}
+
+impl TokenSource for TestTokens {
+    fn known(&self) -> Option<String> {
+        self.known.lock().unwrap().clone()
+    }
+
+    fn fetch(
+        &self,
+        _: Option<String>,
+    ) -> futures_util::future::BoxFuture<'_, Result<String, String>> {
+        self.fetched
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let token = self.next.lock().unwrap().clone();
+        *self.known.lock().unwrap() = Some(token.clone());
+        Box::pin(async move { Ok(token) })
+    }
+
+    fn forget(&self, _: &str) {
+        *self.known.lock().unwrap() = None;
+    }
+}
+
+#[tokio::test]
+async fn expired_tokens_are_replaced_for_every_later_connection() {
+    for server in servers() {
+        let admin = server.connect().await;
+        let user = format!("qm_token_{}", std::process::id());
+        let run = async |sql: String| admin.execute(&sql, 1).await.map(drop).unwrap();
+        run(format!("create user {user} identified by 't0'")).await;
+        let tokens = std::sync::Arc::new(TestTokens::default());
+        // The server and the source move on to another token.
+        let expire = async |token: &str| {
+            run(format!("alter user {user} identified by '{token}'")).await;
+            token.clone_into(&mut tokens.next.lock().unwrap());
+        };
+        let fetched = || tokens.fetched.load(std::sync::atomic::Ordering::SeqCst);
+
+        let mut config = server.config.clone();
+        config.user.clone_from(&user);
+        let target = ConnectTarget::Mysql {
+            config,
+            password: Credentials::Tokens(tokens.clone()),
+        };
+        expire("t1").await;
+        let err = Session::connect_as(&target, Asking::Never)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.login_rejected && !err.auth_failed, "{err}");
+        assert_eq!(fetched(), 0);
+        let session = std::sync::Arc::new(Session::connect(&target).await.unwrap());
+        assert_eq!(fetched(), 1);
+
+        // The execution connection.
+        expire("t2").await;
+        session.prepare_execution().await.unwrap();
+        assert_eq!(fetched(), 2);
+
+        // Cancelling: refused until the token is renewed.
+        expire("t3").await;
+        let canceller = session.canceller();
+        let running = {
+            let session = std::sync::Arc::clone(&session);
+            tokio::spawn(async move {
+                session
+                    .execute(&format!("select count(*) from ({}) x", numbers(9)), 10)
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!canceller.cancel().await);
+        assert_eq!(fetched(), 2);
+        canceller.renew_token().await.unwrap();
+        assert_eq!(fetched(), 3);
+        assert!(canceller.cancel().await);
+        let result = tokio::time::timeout(Duration::from_secs(10), running)
+            .await
+            .expect("cancelled in time")
+            .unwrap();
+        assert!(result.unwrap_err().message.contains("interrupted"));
+
+        // Closing an open result for the next statement.
+        let many = format!("select * from ({}) x", numbers(6));
+        assert!(rows(session.execute(&many, 1).await.unwrap()).1.more);
+        expire("t4").await;
+        session.execute("select 1", 1).await.unwrap();
+        assert_eq!(fetched(), 4);
+        // For background work the token is only dropped.
+        assert!(rows(session.execute(&many, 1).await.unwrap()).1.more);
+        expire("t5").await;
+        session.close_result().await;
+        assert_eq!((fetched(), tokens.known()), (4, None));
+
+        // A reconnected metadata connection.
+        session.set_default_schema(None).await.unwrap();
+        assert_eq!(fetched(), 5);
+
+        // The second rejection is the server's error.
+        run(format!("alter user {user} identified by 'other'")).await;
+        let err = test_connection(&target).await.unwrap_err();
+        assert!(err.message.contains("Access denied"), "{err}");
+        assert_eq!((fetched(), tokens.known()), (6, None));
+        run(format!("drop user {user}")).await;
     }
 }

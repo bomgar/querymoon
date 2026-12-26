@@ -145,7 +145,7 @@ port = 5432
 database = "app"             # defaults to the user name
 user = "app"
 ssl_mode = "prefer"          # disable | prefer | require
-password = "keyring"         # "keyring" | "prompt" | "none" | { env = "PGPASSWORD" }
+password = "keyring"         # "keyring" | "prompt" | "none" | { env = "PGPASSWORD" } | { command = [...] }
 ```
 
 ```toml
@@ -156,7 +156,7 @@ port = 3306
 database = "shop"            # optional: the default database
 user = "app"
 ssl_mode = "prefer"          # disable | prefer | require
-password = "prompt"          # "keyring" | "prompt" | "none" | { env = "MYSQL_PWD" }
+password = "prompt"          # "keyring" | "prompt" | "none" | { env = "MYSQL_PWD" } | { command = [...] }
 ```
 
 ```toml
@@ -177,6 +177,13 @@ the keychain, updates the stored one). **Test** in the
 connection dialog uses the stored password only while host, port, database and
 user still match the saved connection (MySQL: host, port and user); after changing
 one of them, type the password to test.
+
+For short-lived tokens, `password = { command = ["your-cli", "token"] }` ("Command"
+in the dialog) runs a program, without a shell, and uses its output as the
+password. It stays in memory until the server rejects it, then the command runs
+again. Only your own actions run it, and a dialog lets you cancel one that takes a
+while. A connection file can therefore run any program: only use files you trust.
+`:help querymoon-password-command` has the details.
 
 Hover over a truncated error in the connection tree to read the full message.
 

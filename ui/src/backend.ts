@@ -43,6 +43,8 @@ import type {
   Page,
   PasswordAnswer,
   PasswordChange,
+  PasswordCommand,
+  PasswordCommandEvent,
   PasswordRequest,
   PasswordSource,
   PasteFile,
@@ -114,6 +116,8 @@ export type {
   Page,
   PasswordAnswer,
   PasswordChange,
+  PasswordCommand,
+  PasswordCommandEvent,
   PasswordRequest,
   PasswordSource,
   PasteFile,
@@ -279,6 +283,24 @@ export function pendingPasswordRequests(): Promise<PasswordRequest[]> {
 /** Answers a request; `null` cancels it (the waiting action fails). */
 export function answerPassword(requestId: number, answer: PasswordAnswer | null): Promise<void> {
   return invoke<void>("password_answer", { requestId, answer });
+}
+
+export const PASSWORD_COMMAND_EVENT = "password-command";
+
+export function onPasswordCommand(
+  handler: (event: PasswordCommandEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<PasswordCommandEvent>(PASSWORD_COMMAND_EVENT, (event) => handler(event.payload));
+}
+
+/** Password commands started before the frontend listened (e.g. after a reload). */
+export function runningPasswordCommands(): Promise<PasswordCommand[]> {
+  return invoke<PasswordCommand[]>("password_commands");
+}
+
+/** Ends a password command; the actions waiting for it fail. */
+export function cancelPasswordCommand(runId: number): Promise<void> {
+  return invoke<void>("password_command_cancel", { runId });
 }
 
 // ---- Files & active buffer ------------------------------------------------------

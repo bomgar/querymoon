@@ -11,6 +11,7 @@ use crate::execution::{Execution, SessionState, TransactionEnd};
 use crate::fonts::IconFonts;
 use crate::passwords::PasswordRequest;
 use crate::search::CatalogOutline;
+use crate::tokens::PasswordCommand;
 use crate::workspace::WorkspaceInfo;
 use querymoon_db::config::{ConnectionConfig, ConnectionId};
 use querymoon_db::driver::{DdlObject, Page};
@@ -321,6 +322,22 @@ pub async fn password_answer(
     answer: Option<PasswordAnswer>,
 ) -> Result<(), String> {
     connections.answer_password(request_id, answer).await
+}
+
+/// Password commands that are running (also pushed as
+/// [`crate::tokens::PASSWORD_COMMAND_EVENT`] events).
+#[tauri::command]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn password_commands(connections: tauri::State<'_, Arc<Connections>>) -> Vec<PasswordCommand> {
+    connections.password_commands()
+}
+
+/// Ends a password command; the actions waiting for it fail.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn password_command_cancel(connections: tauri::State<'_, Arc<Connections>>, run_id: u64) {
+    connections.cancel_password_command(run_id);
 }
 
 /// The buffer currently shown in Neovim (changes are pushed as

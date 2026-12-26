@@ -37,6 +37,10 @@ describe("connection form", () => {
     });
     expect(validate(pg({ port: "5432.5" })).port).toBeDefined();
     expect(validate(pg({ passwordKind: "env", envVar: "" })).envVar).toBe("required");
+    expect(validate(pg({ passwordKind: "command", command: " " })).command).toBe("required");
+    expect(validate(pg({ passwordKind: "command", command: "'' x" })).command).toBe("required");
+    expect(validate(pg({ passwordKind: "command", command: "cli 'x" })).command).toMatch(/quote/);
+    expect(validate(pg({ passwordKind: "command", command: "cli 'x'" }))).toEqual({});
     expect(validate({ ...emptyForm(), id: "f", engine: "sqlite", path: "" })).toEqual({
       path: "required",
     });
@@ -97,6 +101,8 @@ describe("connection form", () => {
     const env = toConfig(pg({ name: "Local", passwordKind: "env", envVar: " PGPASS " }));
     expect(env.name).toBe("Local");
     expect(env.engine).toMatchObject({ password: { kind: "env", var: "PGPASS" } });
+    const command = toConfig(pg({ passwordKind: "command", command: "cli 'a b'" }));
+    expect(command.engine).toMatchObject({ password: { kind: "command", var: ["cli", "a b"] } });
     expect(toConfig(pg({ passwordKind: "none" })).engine).toMatchObject({
       password: { kind: "none" },
     });
