@@ -92,6 +92,11 @@ describe("ConnectionDialog", () => {
     await act(async () => fireEvent.click(testButton));
     expect(testButton).toBeEnabled();
     expect(testButton).toHaveFocus();
+    // So does submitting from a field, which is locked during validation.
+    input("Display name").focus();
+    await act(async () => fireEvent.submit(input("Display name")));
+    expect(input("Display name")).toBeEnabled();
+    expect(input("Display name")).toHaveFocus();
     expect(fake.save).not.toHaveBeenCalled();
     expect(fake.test).not.toHaveBeenCalled();
   });
@@ -437,7 +442,12 @@ describe("ConnectionDialog", () => {
     fireEvent.click(save);
     await waitFor(() => expect(fake.save).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("dialog")).toHaveFocus();
+    // An edit made now would be lost when the dialog closes.
+    expect(input("Host")).toBeDisabled();
+    expect(screen.getByLabelText("Engine")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     await act(async () => fail("disk full"));
+    expect(input("Host")).toBeEnabled();
     expect(screen.getByRole("alert")).toHaveTextContent("disk full");
     expect(save).toBeEnabled();
     expect(save).toHaveFocus();

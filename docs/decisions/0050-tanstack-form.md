@@ -15,8 +15,10 @@ asynchronous submission. We already use TanStack Virtual (ADR 0041).
 Confirmations, the transaction prompt and informational dialogs have no fields
 and keep their local state.
 
-- `dialogForm.tsx` creates one form hook with the app's text, select and
-  checkbox fields. Dialogs use it instead of `useForm`.
+- `useDialogForm` in `dialogForm.tsx` provides the form, the app's fields and the
+  submission state with its error. Dialogs use it instead of `useForm`.
+- `SelectField` takes its field as a prop instead of from the context, so that
+  its options are checked against the type of the field.
 - The rules stay plain functions (`form.ts`), registered as validators.
   `revalidateLogic` shows errors from the first attempt and then follows edits.
 - Test connection is a submit action (`onSubmitMeta`), so it validates and locks
@@ -26,7 +28,8 @@ and keep their local state.
   form still holds them.
 - Backend errors stay outside the form. As form errors they would mark values
   invalid that may be fine to submit again.
-- Dialogs read the submission state with `useStore`, not `form.Subscribe`.
+- An error stays until the next valid submission. A connection test keeps it.
+- The hook reads the submission state with `useStore`, not `form.Subscribe`.
   `Modal` restores focus when it renders (ADR 0042), so it has to render when
   a button is disabled or enabled.
 
@@ -36,7 +39,7 @@ per dialog. It avoids asynchronous validation but repeats what the library does.
 ## Consequences
 
 Validation on submit is asynchronous, so tests wait for its errors. Test
-connection is locked while saving. The error for an empty file name now goes
+connection and the connection fields are locked while saving. The error for an empty file name now goes
 away while typing.
 
 In development, StrictMode remounts new fields and TanStack Form then resets their

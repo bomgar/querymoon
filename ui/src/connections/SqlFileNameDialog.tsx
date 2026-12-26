@@ -1,6 +1,4 @@
-import { revalidateLogic, useStore } from "@tanstack/react-form";
-import { type FormEvent, useRef, useState } from "react";
-import { describeError } from "../errorForwarding";
+import { useRef } from "react";
 import { useDialogForm } from "./dialogForm";
 import { Modal } from "./Modal";
 
@@ -32,20 +30,13 @@ export function SqlFileNameDialog({
   onClose: () => void;
   onDone: (path: string) => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
-  const form = useDialogForm({
+  const dialog = useDialogForm({
     defaultValues: { name: initial },
-    validationLogic: revalidateLogic(),
-    onSubmit: async ({ value }) => onDone(await submit(value.name)),
+    validate: ({ name }) => (name.trim() ? {} : { name: "enter a file name" }),
+    onSubmit: async ({ name }) => onDone(await submit(name)),
   });
-  // Stays locked once submitted: the caller closes the dialog.
-  const busy = useStore(form.store, (state) => state.isSubmitting || state.isSubmitSuccessful);
+  const { form, error } = dialog;
   const input = useRef<HTMLInputElement>(null);
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    form.handleSubmit().catch((err: unknown) => setError(describeError(err)));
-  };
   return (
     <Modal
       title={title}
@@ -57,13 +48,15 @@ export function SqlFileNameDialog({
         input.current?.setSelectionRange(0, stem(initial).length);
       }}
     >
-      <form className="form" onSubmit={onSubmit} noValidate>
-        <form.AppField
-          name="name"
-          validators={{
-            onDynamic: ({ value }) => (value.trim() ? undefined : "enter a file name"),
-          }}
-        >
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          dialog.submit();
+        }}
+        noValidate
+      >
+        <form.AppField name="name">
           {(field) => (
             <field.TextField ref={input} label="File name (.sql is added)" spellCheck={false} />
           )}
@@ -79,7 +72,12 @@ export function SqlFileNameDialog({
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={busy}>
+          {/* Stays locked once submitted: the caller closes the dialog. */}
+          <button
+            type="submit"
+            className="primary"
+            disabled={dialog.submitting || dialog.submitted}
+          >
             {action}
           </button>
         </div>

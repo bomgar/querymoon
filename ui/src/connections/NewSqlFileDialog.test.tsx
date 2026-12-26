@@ -85,8 +85,8 @@ describe("NewSqlFileDialog", () => {
 
     // Once created, it stays locked until the caller closes it.
     fireEvent.click(button);
-    expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
     await act(async () => {});
     expect(button).toBeDisabled();
   });

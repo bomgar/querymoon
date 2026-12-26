@@ -44,19 +44,13 @@ export function PasswordPrompt({
   onAnswer: (answer: PasswordAnswer | null) => Promise<void>;
 }) {
   const [cancelling, setCancelling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const form = useDialogForm({
+  const { form, submit, submitting, submitted, error, setError } = useDialogForm({
     defaultValues: { password: "", save: request.save },
-    onSubmit: ({ value }) =>
-      onAnswer({ password: value.password, save: request.canSave && value.save }),
+    onSubmit: ({ password, save }) => onAnswer({ password, save: request.canSave && save }),
   });
   const save = useStore(form.store, (state) => state.values.save);
   // Stays locked once answered: the queue then removes the request.
-  const submitting = useStore(
-    form.store,
-    (state) => state.isSubmitting || state.isSubmitSuccessful,
-  );
-  const busy = submitting || cancelling;
+  const busy = submitting || submitted || cancelling;
   // Not a submit action: Escape also cancels while an answer is on its way, and
   // overlapping submissions would share one `isSubmitting`.
   const cancel = () => {
@@ -73,8 +67,7 @@ export function PasswordPrompt({
         className="form"
         onSubmit={(event) => {
           event.preventDefault();
-          setError(null);
-          form.handleSubmit().catch((err: unknown) => setError(describeError(err)));
+          submit();
         }}
         noValidate
       >

@@ -1,4 +1,4 @@
-import { revalidateLogic, useStore } from "@tanstack/react-form";
+import { useStore } from "@tanstack/react-form";
 import { useEffect, useState } from "react";
 import {
   type ConnectionConfig,
@@ -10,7 +10,7 @@ import {
   testConnection,
 } from "../backend";
 import { describeError } from "../errorForwarding";
-import { useDialogForm } from "./dialogForm";
+import { SelectField, useDialogForm } from "./dialogForm";
 import {
   type ConnectionForm,
   type Engine,
@@ -90,7 +90,6 @@ export function ConnectionDialog({
   const [initial, setInitial] = useState<ConnectionForm | null>(creating ? EMPTY : null);
   const [hasStoredPassword, setHasStoredPassword] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const runTest = async (values: ConnectionForm) => {
     setTest({ values, state: "running" });
@@ -101,33 +100,25 @@ export function ConnectionDialog({
       setTest({ values, state: "failed", message: describeError(err) });
     }
   };
-  const form = useDialogForm({
+  const { form, submit, submitting, error, setError } = useDialogForm({
     defaultValues: initial ?? EMPTY,
-    // Errors show from the first attempt to save or test, then follow the edits.
-    validationLogic: revalidateLogic(),
-    validators: {
-      onDynamic: ({ value }) => {
-        const fields = validate(value);
-        return Object.keys(fields).length > 0 ? { fields } : undefined;
-      },
-    },
-    onSubmitMeta: { action: "save" } as { action: "save" | "test" },
-    onSubmit: async ({ value, meta }) => {
-      if (meta.action === "test") {
-        return runTest(value);
+    validate,
+    onSubmit: async (values, action?: "test") => {
+      if (action === "test") {
+        return runTest(values);
       }
-      setError(null);
       await backend.save(
-        value.id,
+        values.id,
         creating,
-        toConfig(value),
-        passwordChange(value, hasStoredPassword),
+        toConfig(values),
+        passwordChange(values, hasStoredPassword),
       );
-      onSaved(value.id);
+      onSaved(values.id);
     },
+    // Testing says nothing about why saving failed.
+    keepsError: (action) => action === "test",
   });
   const values = useStore(form.store, (state) => state.values);
-  const submitting = useStore(form.store, (state) => state.isSubmitting);
   useEffect(() => {
     if (editId === undefined) {
       return;
@@ -177,10 +168,6 @@ export function ConnectionDialog({
     );
   };
 
-  const submit = (action: "save" | "test") => {
-    form.handleSubmit({ action }).catch((err: unknown) => setError(describeError(err)));
-  };
-
   const testing = test?.state === "running";
   // Any edit makes new values, which the last test says nothing about.
   const shownTest = testing || test?.values === values ? test : null;
@@ -191,12 +178,12 @@ export function ConnectionDialog({
         className="form"
         onSubmit={(event) => {
           event.preventDefault();
-          submit("save");
+          submit();
         }}
         noValidate
       >
-        {/* Locked while a test runs; Cancel (outside) stays available. */}
-        <fieldset className="form-fields" disabled={testing}>
+        {/* Locked while saving or testing; Cancel (outside) stays available. */}
+        <fieldset className="form-fields" disabled={submitting}>
           <div className="form-row">
             <form.AppField name="id">
               {(field) => (
@@ -219,7 +206,7 @@ export function ConnectionDialog({
               onChange: ({ value }) => form.setFieldValue("port", (port) => portFor(value, port)),
             }}
           >
-            {(field) => <field.SelectField label="Engine" options={ENGINES} />}
+            {(field) => <SelectField field={field} label="Engine" options={ENGINES} />}
           </form.AppField>
           {isServer(values) ? (
             <>
@@ -248,10 +235,12 @@ export function ConnectionDialog({
                 </form.AppField>
               </div>
               <form.AppField name="sslMode">
-                {(field) => <field.SelectField label="TLS" options={SSL_MODES} />}
+                {(field) => <SelectField field={field} label="TLS" options={SSL_MODES} />}
               </form.AppField>
               <form.AppField name="passwordKind">
-                {(field) => <field.SelectField label="Password source" options={PASSWORD_KINDS} />}
+                {(field) => (
+                  <SelectField field={field} label="Password source" options={PASSWORD_KINDS} />
+                )}
               </form.AppField>
               {values.passwordKind === "keyring" && (
                 <>
