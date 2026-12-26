@@ -86,13 +86,18 @@ describe("ConnectionDialog", () => {
     expect(screen.queryByText("required")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findAllByText("required")).toHaveLength(2);
+    // The error describes the field and leaves its name alone.
+    const user = screen.getByRole("textbox", { name: "User" });
+    expect(user).toBeInvalid();
+    expect(user).toHaveAccessibleDescription("required");
+    expect(input("Host")).toBeValid();
     // The rejected attempt leaves the focus and the buttons as they were.
     const testButton = screen.getByRole("button", { name: "Test connection" });
     testButton.focus();
     await act(async () => fireEvent.click(testButton));
     expect(testButton).toBeEnabled();
     expect(testButton).toHaveFocus();
-    // So does submitting from a field, which is locked during validation.
+    // So does submitting from a field: a rejected attempt never locks it.
     input("Display name").focus();
     await act(async () => fireEvent.submit(input("Display name")));
     expect(input("Display name")).toBeEnabled();
@@ -211,7 +216,7 @@ describe("ConnectionDialog", () => {
     const testButton = screen.getByRole("button", { name: "Test connection" });
     testButton.focus();
     fireEvent.click(testButton);
-    expect(await screen.findByText("Testing…")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Testing…");
     for (const control of locked()) {
       expect(control).toBeDisabled();
     }
@@ -420,6 +425,25 @@ describe("ConnectionDialog", () => {
       expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
       expect(choose).toHaveFocus();
     }
+  });
+
+  it("clears a file picker error on the next pick, but keeps a save error", async () => {
+    const fake = fakeConnectionBackend();
+    fake.save.mockRejectedValueOnce("disk full");
+    fake.pickFile.mockRejectedValueOnce("no portal");
+    render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
+    type(/Id/, "lite");
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "sqlite" } });
+    type("Database file", "old.db");
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("disk full")).toBeInTheDocument();
+    const choose = screen.getByRole("button", { name: "Choose…" });
+    await act(async () => fireEvent.click(choose));
+    expect(screen.getByText("no portal")).toBeInTheDocument();
+    await act(async () => fireEvent.click(choose));
+    expect(input("Database file").value).toBe("~/data/app.db");
+    expect(screen.queryByText("no portal")).toBeNull();
+    expect(screen.getByText("disk full")).toBeInTheDocument();
   });
 
   it("saves once and gives focus back when saving fails", async () => {

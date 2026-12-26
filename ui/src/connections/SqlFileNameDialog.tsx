@@ -1,5 +1,6 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { describeError } from "../errorForwarding";
+import { errorProps, Field } from "./Field";
 import { Modal } from "./Modal";
 
 /** The part of a file name before `.sql` (case ignored). */
@@ -34,6 +35,9 @@ export function SqlFileNameDialog({
   const [attempted, setAttempted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const errorId = useId();
+  const nameError =
+    attempted && !name.trim() ? { id: errorId, message: "enter a file name" } : undefined;
   const input = useRef<HTMLInputElement>(null);
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -60,20 +64,15 @@ export function SqlFileNameDialog({
       }}
     >
       <form className="form" onSubmit={onSubmit} noValidate>
-        <label className="form-field">
-          <span className="form-label">File name (.sql is added)</span>
+        <Field label="File name (.sql is added)" error={nameError}>
           <input
             ref={input}
             value={name}
             onChange={(e) => setName(e.target.value)}
             spellCheck={false}
+            {...errorProps(nameError)}
           />
-          {attempted && !name.trim() && (
-            <span className="form-error" role="alert">
-              enter a file name
-            </span>
-          )}
-        </label>
+        </Field>
         <p className="form-hint">{hint}</p>
         {error && (
           <p className="form-error" role="alert">

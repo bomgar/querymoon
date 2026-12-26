@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import {
   type ConnectionConfig,
   type ConnectionDetails,
@@ -9,6 +9,7 @@ import {
   testConnection,
 } from "../backend";
 import { describeError } from "../errorForwarding";
+import { errorProps, Field, type FieldError } from "./Field";
 import {
   type ConnectionForm,
   type Engine,
@@ -49,21 +50,6 @@ type TestState =
   | { state: "ok"; version: string }
   | { state: "failed"; message: string };
 
-function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed as children
-    <label className="form-field">
-      <span className="form-label">{label}</span>
-      {children}
-      {error && (
-        <span className="form-error" role="alert">
-          {error}
-        </span>
-      )}
-    </label>
-  );
-}
-
 /** Create or edit a connection. */
 export function ConnectionDialog({
   editId,
@@ -86,6 +72,8 @@ export function ConnectionDialog({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ state: "idle" });
   const [choosing, setChoosing] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const errorId = useId();
   const locked = saving || choosing || test.state === "running";
   useEffect(() => {
     if (editId === undefined) {
@@ -130,7 +118,10 @@ export function ConnectionDialog({
   }
 
   const errors = validate(form);
-  const shown = touched ? errors : {};
+  const fieldError = (key: keyof ConnectionForm): FieldError | undefined => {
+    const message = touched ? errors[key] : undefined;
+    return message ? { id: `${errorId}-${key}`, message } : undefined;
+  };
   const valid = Object.keys(errors).length === 0;
   const update = (patch: Partial<ConnectionForm>) => {
     setForm({ ...form, ...patch });
@@ -139,17 +130,19 @@ export function ConnectionDialog({
   const text = (key: keyof ConnectionForm) => ({
     value: String(form[key]),
     onChange: (event: { target: { value: string } }) => update({ [key]: event.target.value }),
+    ...errorProps(fieldError(key)),
   });
 
   const chooseFile = async () => {
     setChoosing(true);
+    setPickError(null);
     try {
       const path = await backend.pickFile();
       if (path !== null) {
         update({ path });
       }
     } catch (err) {
-      setSaveError(describeError(err));
+      setPickError(describeError(err));
     } finally {
       setChoosing(false);
     }
@@ -194,7 +187,7 @@ export function ConnectionDialog({
         {/* Cancel stays available while the fields are locked. */}
         <fieldset className="form-fields" disabled={locked}>
           <div className="form-row">
-            <Field label="Id (directory name)" error={shown.id}>
+            <Field label="Id (directory name)" error={fieldError("id")}>
               <input {...text("id")} disabled={!creating} spellCheck={false} />
             </Field>
             <Field label="Display name">
@@ -217,10 +210,10 @@ export function ConnectionDialog({
           {server ? (
             <>
               <div className="form-row">
-                <Field label="Host" error={shown.host}>
+                <Field label="Host" error={fieldError("host")}>
                   <input {...text("host")} spellCheck={false} />
                 </Field>
-                <Field label="Port" error={shown.port}>
+                <Field label="Port" error={fieldError("port")}>
                   <input {...text("port")} inputMode="numeric" className="form-port" />
                 </Field>
               </div>
@@ -232,7 +225,7 @@ export function ConnectionDialog({
                     spellCheck={false}
                   />
                 </Field>
-                <Field label="User" error={shown.user}>
+                <Field label="User" error={fieldError("user")}>
                   <input {...text("user")} spellCheck={false} />
                 </Field>
               </div>
@@ -292,7 +285,7 @@ export function ConnectionDialog({
                 </>
               )}
               {form.passwordKind === "env" && (
-                <Field label="Environment variable" error={shown.envVar}>
+                <Field label="Environment variable" error={fieldError("envVar")}>
                   <input
                     {...text("envVar")}
                     placeholder={mysql ? "MYSQL_PWD" : "PGPASSWORD"}
@@ -302,7 +295,7 @@ export function ConnectionDialog({
               )}
             </>
           ) : (
-            <Field label="Database file" error={shown.path}>
+            <Field label="Database file" error={fieldError("path")}>
               <div className="form-file">
                 <input
                   {...text("path")}
@@ -325,6 +318,11 @@ export function ConnectionDialog({
             {test.state === "running" && "Testing…"}
             {test.state === "ok" && `Connected: ${test.version}`}
             {test.state === "failed" && test.message}
+          </p>
+        )}
+        {pickError && !server && (
+          <p className="form-error" role="alert">
+            {pickError}
           </p>
         )}
         {saveError && (

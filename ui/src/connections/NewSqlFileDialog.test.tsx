@@ -40,6 +40,9 @@ describe("NewSqlFileDialog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("enter a file name");
+    const field = screen.getByRole("textbox", { name: "File name (.sql is added)" });
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription("enter a file name");
     expect(create).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/File name/), { target: { value: " " } });
     expect(screen.getByRole("alert")).toHaveTextContent("enter a file name");
