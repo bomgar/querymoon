@@ -42,6 +42,9 @@ App icons use named imports from `@tabler/icons-react` and inherit theme colors
 The shared `ui/src/connections/Modal.tsx` uses Radix Dialog for keyboard navigation,
 focus containment and stacked prompts. The app restores focus to the previous
 control when a prompt closes. See [ADR 0042](decisions/0042-radix-dialog.md).
+Dialogs keep form state locally. Connection and SQL file name dialogs show
+field errors after the first attempt and keep backend errors until a valid
+retry. The connection dialog locks fields during tests, saves and file selection.
 
 The tree and grid pass their target coordinates and action groups to
 `ui/src/tree/ContextMenu.tsx`. Radix Menu positions each level in a portal and

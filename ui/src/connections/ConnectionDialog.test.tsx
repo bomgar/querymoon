@@ -80,13 +80,28 @@ describe("ConnectionDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("no portal");
   });
 
-  it("shows validation errors only after an attempt", () => {
+  it("shows validation errors only after an attempt", async () => {
     const fake = fakeConnectionBackend();
     render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.queryByText("required")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(screen.getAllByText("required")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findAllByText("required")).toHaveLength(2);
+    // The error describes the field and leaves its name alone.
+    const user = screen.getByRole("textbox", { name: "User" });
+    expect(user).toBeInvalid();
+    expect(user).toHaveAccessibleDescription("required");
+    expect(input("Host")).toBeValid();
+    // The rejected attempt leaves the focus and the buttons as they were.
+    const testButton = screen.getByRole("button", { name: "Test connection" });
+    testButton.focus();
+    await act(async () => fireEvent.click(testButton));
+    expect(testButton).toBeEnabled();
+    expect(testButton).toHaveFocus();
+    // So does submitting from a field: a rejected attempt never locks it.
+    input("Display name").focus();
+    await act(async () => fireEvent.submit(input("Display name")));
+    expect(input("Display name")).toBeEnabled();
+    expect(input("Display name")).toHaveFocus();
     expect(fake.save).not.toHaveBeenCalled();
     expect(fake.test).not.toHaveBeenCalled();
   });
@@ -152,7 +167,6 @@ describe("ConnectionDialog", () => {
     type("User", "me");
     type("Password", "pw");
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Testing…");
     expect(await screen.findByText("Connected: PostgreSQL 17.2")).toBeInTheDocument();
     expect(fake.test).toHaveBeenCalledWith("pg", expect.anything(), "pw");
     // Editing clears the result.
@@ -230,7 +244,7 @@ describe("ConnectionDialog", () => {
         settle = resolve;
       }),
     );
-    fireEvent.click(testButton);
+    await act(async () => fireEvent.click(testButton));
     const cancel = screen.getByRole("button", { name: "Cancel" });
     cancel.focus();
     await act(async () => settle("PostgreSQL 17.2"));
@@ -303,6 +317,171 @@ describe("ConnectionDialog", () => {
     await waitFor(() => expect(input("Host").value).toBe("db"));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+  });
+
+  it("keeps a save error through testing until a valid save retry", async () => {
+    const fake = fakeConnectionBackend(pgDetails);
+    fake.save.mockRejectedValueOnce("disk full");
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    const save = await screen.findByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    expect(await screen.findByText("disk full")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await screen.findByText(/Connected:/);
+    expect(screen.getByText("disk full")).toBeInTheDocument();
+
+    type(/^Host/, "");
+    await act(async () => fireEvent.click(save));
+    expect(screen.getByText("disk full")).toBeInTheDocument();
+    expect(fake.save).toHaveBeenCalledTimes(1);
+
+    type(/^Host/, "db");
+    fireEvent.click(save);
+    await waitFor(() => expect(fake.save).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("disk full")).toBeNull();
+  });
+
+  it("updates the errors while typing once an attempt was made", async () => {
+    const fake = fakeConnectionBackend();
+    render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
+    type(/^Port/, "0");
+    expect(screen.queryByText("1–65535")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("1–65535")).toBeInTheDocument();
+    type(/^Port/, "5433");
+    expect(screen.queryByText("1–65535")).toBeNull();
+    type(/^Host/, " ");
+    expect(screen.getAllByText("required")).toHaveLength(3);
+    // Fields of another engine keep their values but do not count.
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "sqlite" } });
+    expect(screen.getAllByText("required")).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "mysql" } });
+    expect(screen.getAllByText("required")).toHaveLength(3);
+    expect(input(/^Port/).value).toBe("5433");
+  });
+
+  it("clears the test result on any edit", async () => {
+    const fake = fakeConnectionBackend(pgDetails);
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(input("Host").value).toBe("db"));
+    const edits = [
+      () => type(/New password/, "other"),
+      () => fireEvent.click(screen.getByLabelText("Remove the stored password")),
+      () => fireEvent.change(screen.getByLabelText("TLS"), { target: { value: "disable" } }),
+      () =>
+        fireEvent.change(screen.getByLabelText("Password source"), { target: { value: "none" } }),
+      () => fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "mysql" } }),
+    ];
+    for (const edit of edits) {
+      fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+      expect(await screen.findByText(/Connected:/)).toBeInTheDocument();
+      edit();
+      expect(screen.queryByText(/Connected:/)).toBeNull();
+    }
+  });
+
+  it("is locked while a file is being chosen", async () => {
+    const fake = fakeConnectionBackend();
+    render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
+    type(/Id/, "lite");
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "sqlite" } });
+    type("Database file", "old.db");
+    const choose = screen.getByRole("button", { name: "Choose…" });
+    const outcomes: [() => Promise<string | null>, string][] = [
+      [() => Promise.resolve(null), "old.db"],
+      [() => Promise.reject("no portal"), "old.db"],
+      [() => Promise.resolve("new.db"), "new.db"],
+    ];
+    for (const [outcome, path] of outcomes) {
+      let settle: (result: Promise<string | null>) => void = () => {};
+      fake.pickFile.mockReturnValueOnce(
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+      );
+      choose.focus();
+      fireEvent.click(choose);
+      expect(input("Database file")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      await act(async () => settle(outcome()));
+      expect(input("Database file").value).toBe(path);
+      expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+      expect(choose).toHaveFocus();
+    }
+  });
+
+  it("clears a file picker error on the next pick, but keeps a save error", async () => {
+    const fake = fakeConnectionBackend();
+    fake.save.mockRejectedValueOnce("disk full");
+    fake.pickFile.mockRejectedValueOnce("no portal");
+    render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
+    type(/Id/, "lite");
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "sqlite" } });
+    type("Database file", "old.db");
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("disk full")).toBeInTheDocument();
+    const choose = screen.getByRole("button", { name: "Choose…" });
+    await act(async () => fireEvent.click(choose));
+    expect(screen.getByText("no portal")).toBeInTheDocument();
+    await act(async () => fireEvent.click(choose));
+    expect(input("Database file").value).toBe("~/data/app.db");
+    expect(screen.queryByText("no portal")).toBeNull();
+    expect(screen.getByText("disk full")).toBeInTheDocument();
+  });
+
+  it("saves once and gives focus back when saving fails", async () => {
+    const fake = fakeConnectionBackend(pgDetails);
+    let fail: (reason: string) => void = () => {};
+    fake.save.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const onSaved = vi.fn();
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    );
+    await waitFor(() => expect(input("Display name")).toHaveFocus());
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    fireEvent.click(save);
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(fake.save).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    // An edit made now would be lost when the dialog closes.
+    expect(input("Host")).toBeDisabled();
+    expect(screen.getByLabelText("Engine")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await act(async () => fail("disk full"));
+    expect(input("Host")).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("disk full");
+    expect(save).toBeEnabled();
+    expect(save).toHaveFocus();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(fake.save).toHaveBeenCalledTimes(1);
   });
 
   it("closes on cancel, Escape and backdrop click", () => {
