@@ -1047,7 +1047,7 @@ impl Connections {
                     return Ok(vec![message("switch to this database to browse it")]);
                 }
                 let session = self.session(connection_id).await?;
-                self.schema_nodes(&id, &session).await
+                self.schema_nodes(&id, &session, Asking::User).await
             }
             NodeRef::SqlFolder { connection_id } => {
                 let id = parse_id(connection_id)?;
@@ -1150,7 +1150,14 @@ impl Connections {
                         name,
                     }));
                 }
-                None => nodes.extend(self.schema_nodes(id, &session).await?),
+                None => match self.schema_nodes(id, &session, asking).await {
+                    Ok(schemas) => nodes.extend(schemas),
+                    // Its connection was lost, and only the user may log in again.
+                    Err(text) if asking == Asking::Never => {
+                        nodes.push(TreeNode::Message { text, error: true });
+                    }
+                    Err(text) => return Err(text),
+                },
             },
             Err(text) => nodes.push(TreeNode::Message { text, error: true }),
         }
@@ -1162,8 +1169,9 @@ impl Connections {
         &self,
         id: &ConnectionId,
         session: &Session,
+        asking: Asking,
     ) -> Result<Vec<TreeNode>, String> {
-        let schemas = session.schemas().await.map_err(|e| e.0)?;
+        let schemas = session.schemas_as(asking).await.map_err(|e| e.0)?;
         let default = self.default_schema(id);
         Ok(schemas
             .into_iter()

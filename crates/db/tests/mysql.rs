@@ -1672,11 +1672,29 @@ async fn expired_tokens_are_replaced_for_every_later_connection() {
         session.set_default_schema(None).await.unwrap();
         assert_eq!(fetched(), 5);
 
+        // A lost metadata connection: background work does not log in again.
+        expire("t6").await;
+        let sql = format!("select id from information_schema.processlist where user = '{user}'");
+        let (_, ids) = rows(admin.execute(&sql, 100).await.unwrap());
+        for id in &ids.rows {
+            // One may have ended meanwhile.
+            let _ = admin
+                .execute(&format!("kill {}", cells(id)[0].unwrap()), 1)
+                .await;
+        }
+        // The first call may only notice the loss.
+        for _ in 0..2 {
+            session.schemas_as(Asking::Never).await.unwrap_err();
+        }
+        assert_eq!((fetched(), tokens.known()), (5, None));
+        session.schemas().await.unwrap();
+        assert_eq!(fetched(), 6);
+
         // The second rejection is the server's error.
         run(format!("alter user {user} identified by 'other'")).await;
         let err = test_connection(&target).await.unwrap_err();
         assert!(err.message.contains("Access denied"), "{err}");
-        assert_eq!((fetched(), tokens.known()), (6, None));
+        assert_eq!((fetched(), tokens.known()), (7, None));
         run(format!("drop user {user}")).await;
     }
 }

@@ -369,9 +369,19 @@ impl Session {
     ///
     /// The query failed.
     pub async fn schemas(&self) -> Result<Vec<String>, DbError> {
+        self.schemas_as(Asking::User).await
+    }
+
+    /// As [`schemas`](Self::schemas); `asking` says whether a lost connection may
+    /// be opened again with a new token (MySQL).
+    ///
+    /// # Errors
+    ///
+    /// The query failed.
+    pub async fn schemas_as(&self, asking: Asking) -> Result<Vec<String>, DbError> {
         match self {
             Self::Postgres(s) => s.schemas().await,
-            Self::Mysql(s) => s.schemas().await,
+            Self::Mysql(s) => s.schemas_as(asking).await,
             Self::Sqlite(s) => s.schemas().await,
         }
     }

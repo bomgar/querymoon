@@ -721,11 +721,7 @@ impl MySession {
         self.version.clone()
     }
 
-    pub async fn schemas(&self) -> Result<Vec<String>, DbError> {
-        self.schemas_as(Asking::User).await
-    }
-
-    async fn schemas_as(&self, asking: Asking) -> Result<Vec<String>, DbError> {
+    pub async fn schemas_as(&self, asking: Asking) -> Result<Vec<String>, DbError> {
         let sql = format!(
             "select schema_name from information_schema.schemata \
              where schema_name not in ({SYSTEM_DATABASES}) order by schema_name"
