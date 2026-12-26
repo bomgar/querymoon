@@ -949,10 +949,8 @@ impl Execution {
         if let RunPhase::Executing(canceller) = phase(&self.running, connection, &flag) {
             // MySQL logs in to cancel, which may need a new token. That can take
             // a while, so the loop below sends the cancel, if the run still goes on.
-            if !canceller.cancel().await
-                && let Err(err) = canceller.renew_token().await
-            {
-                tracing::warn!("cannot cancel the query on {connection}: {err}");
+            if !canceller.cancel().await && canceller.renew_token().await.is_err() {
+                tracing::warn!("cannot cancel the query on {connection}: token renewal failed");
             }
         }
         let running = Arc::clone(&self.running);

@@ -232,8 +232,12 @@ exit status and stderr, never the output.
 MySQL and MariaDB may ask for the token in cleartext. It is sent only over
 TLS, so set ssl_mode to "require" for such servers.
 
-A connection file can run any program with your permissions, without asking.
-Only use connection files you trust.
+Before the first run, review the server, working directory, program and arguments.
+"Allow until quit" permits renewals for this connection until querymoon exits.
+Changing the server, command or working directory requires fresh approval.
+Test uses your home directory until the connection directory exists.
+Only approve programs and directories you trust. The program runs with your
+permissions and files it uses can change even if the arguments stay the same.
 
 ==============================================================================
 Databases and schemas                *querymoon-databases* *querymoon-schema*

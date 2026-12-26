@@ -34,7 +34,7 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   clipboard. Closing the app saves modified files first; nothing is discarded silently.
 - **Connections and tree:** connections edited in a dialog or as TOML, with
   passwords in the OS keychain, an environment variable, asked for or printed by
-  a command (short-lived tokens). The tree
+  a command approved until quit (short-lived tokens). The tree
   browses database objects and SQL files with fuzzy search, manages those files,
   and shows, copies or saves an object's DDL. A default schema (PostgreSQL) or
   database (MySQL) is chosen per connection; PostgreSQL connections can switch databases.

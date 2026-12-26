@@ -7,6 +7,9 @@ const run = (runId: number, label: string): PasswordCommand => ({
   runId,
   label,
   command: ["your-cli", "a b"],
+  server: "user@db:5432",
+  directory: "/pg",
+  needsApproval: false,
 });
 
 function fakeSource(running: Promise<PasswordCommand[]> = Promise.resolve([])) {
@@ -19,6 +22,7 @@ function fakeSource(running: Promise<PasswordCommand[]> = Promise.resolve([])) {
       return Promise.resolve(unlisten);
     },
     running: () => running,
+    approve: vi.fn().mockResolvedValue(undefined),
     cancel,
   };
   const start = (command: PasswordCommand) =>
@@ -35,6 +39,24 @@ describe("PasswordCommands", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("requires explicit approval before showing the running command", async () => {
+    const fake = fakeSource();
+    render(<PasswordCommands source={fake.source} />);
+    await fake.start({ ...run(7, "PG"), needsApproval: true });
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveFocus();
+    expect(dialog).toHaveTextContent("user@db:5432");
+    expect(dialog).toHaveTextContent("/pg");
+    expect(dialog).toHaveTextContent('["your-cli","a b"]');
+    expect(fake.source.approve).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Allow until quit" }));
+    expect(fake.source.approve).toHaveBeenCalledWith(7);
+    await fake.start(run(7, "PG"));
+    await wait(SHOW_AFTER_MS);
+    expect(screen.getByRole("status")).toHaveTextContent("running");
+    await fake.finish(7);
   });
 
   it("shows only commands that take a while", async () => {
@@ -107,7 +129,7 @@ describe("PasswordCommands", () => {
   });
 
   it("stops listening when unmounted before subscribing finished", async () => {
-    const fake = fakeSource(Promise.reject(new Error("no backend")));
+    const fake = fakeSource();
     render(<PasswordCommands source={fake.source} />).unmount();
     await wait(0);
     expect(fake.unlisten).toHaveBeenCalled();

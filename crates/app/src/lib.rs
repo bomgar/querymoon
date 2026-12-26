@@ -328,6 +328,7 @@ register_commands! {
     password_requests,
     password_answer,
     password_commands,
+    password_command_approve,
     password_command_cancel,
     result_fetch,
     query_cancel,

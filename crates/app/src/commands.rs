@@ -347,6 +347,13 @@ pub fn password_commands(connections: tauri::State<'_, Arc<Connections>>) -> Vec
     connections.password_commands()
 }
 
+/// Approves a pending password command.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn password_command_approve(connections: tauri::State<'_, Arc<Connections>>, run_id: u64) {
+    connections.approve_password_command(run_id);
+}
+
 /// Ends a password command; the actions waiting for it fail.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.

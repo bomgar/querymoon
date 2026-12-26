@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  approvePasswordCommand,
   cancelPasswordCommand,
   onPasswordCommand,
   type PasswordCommand,
@@ -8,19 +9,30 @@ import {
 } from "../backend";
 import { formatCommand } from "./command";
 import { Modal } from "./Modal";
+import styles from "./PasswordCommands.module.css";
 
 /** Where running password commands are reported (the backend; a fake in tests). */
 export type CommandSource = {
   subscribe: (handler: (event: PasswordCommandEvent) => void) => Promise<() => void>;
   running: () => Promise<PasswordCommand[]>;
+  approve: (runId: number) => Promise<void>;
   cancel: (runId: number) => Promise<void>;
 };
 
 const backendSource: CommandSource = {
   subscribe: onPasswordCommand,
   running: runningPasswordCommands,
+  approve: approvePasswordCommand,
   cancel: cancelPasswordCommand,
 };
+
+// Quote each argument and make invisible formatting controls visible.
+function display(value: string | string[]) {
+  return JSON.stringify(value).replace(
+    /\p{Cf}/gu,
+    (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,
+  );
+}
 
 /** Commands that finish sooner are not shown. */
 export const SHOW_AFTER_MS = 500;
@@ -60,14 +72,19 @@ export function PasswordCommands({ source = backendSource }: { source?: CommandS
     // The list of running commands may arrive after one of them finished.
     const finished = new Set<number>();
     const add = (added: PasswordCommand[]) =>
-      setRuns((current) => [
-        ...current,
-        ...added.filter(
-          (run) => !finished.has(run.runId) && !current.some((r) => r.runId === run.runId),
-        ),
-      ]);
+      setRuns((current) => {
+        const next = new Map(current.map((run) => [run.runId, run]));
+        for (const run of added) {
+          // A late snapshot cannot undo approval.
+          if (!finished.has(run.runId) && next.get(run.runId)?.needsApproval !== false) {
+            next.set(run.runId, run);
+          }
+        }
+        return [...next.values()];
+      });
     source
       .subscribe((event) => {
+        if (!active) return;
         if (event.state === "started") {
           add([event]);
         } else {
@@ -78,14 +95,13 @@ export function PasswordCommands({ source = backendSource }: { source?: CommandS
       .then((unlisten) => {
         if (active) {
           unsubscribe = unlisten;
+          return source.running().then((running) => {
+            if (active) add(running);
+          });
         } else {
           unlisten();
         }
       })
-      .catch(() => {});
-    source
-      .running()
-      .then((running) => active && add(running))
       .catch(() => {});
     return () => {
       active = false;
@@ -98,5 +114,36 @@ export function PasswordCommands({ source = backendSource }: { source?: CommandS
   }
   // The backend reports a cancelled run as finished, which removes it.
   const cancel = () => void source.cancel(run.runId).catch(() => {});
+  if (run.needsApproval) {
+    return (
+      <Modal key={run.runId} title="Allow password command?" onClose={cancel} unprompted>
+        <p>
+          This program runs with your permissions and sends its output as the database password.
+          Only allow it if you trust the command and its working directory.
+        </p>
+        <div className={styles.details}>
+          <p>
+            Connection <code>{display(run.label)}</code>
+          </p>
+          <p>
+            Server <code>{display(run.server)}</code>
+          </p>
+          <p>
+            Directory <code>{display(run.directory)}</code>
+          </p>
+          <p>Program and arguments</p>
+          <pre>{display(run.command)}</pre>
+        </div>
+        <div className="modal-actions">
+          <button type="button" onClick={cancel}>
+            Cancel
+          </button>
+          <button type="button" onClick={() => void source.approve(run.runId).catch(() => {})}>
+            Allow until quit
+          </button>
+        </div>
+      </Modal>
+    );
+  }
   return <Waiting key={run.runId} run={run} onCancel={cancel} />;
 }

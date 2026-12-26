@@ -25,6 +25,7 @@ pub struct Key {
     pub connection: ConnectionId,
     /// User, host and port.
     pub server: String,
+    pub directory: std::path::PathBuf,
     pub command: Vec<String>,
 }
 
@@ -37,6 +38,9 @@ pub struct PasswordCommand {
     pub run_id: u64,
     /// The connection's name for users.
     pub label: String,
+    pub server: String,
+    pub directory: String,
+    pub needs_approval: bool,
     /// The program and its arguments.
     pub command: Vec<String>,
 }
@@ -59,6 +63,7 @@ struct Run {
     key: Key,
     shown: PasswordCommand,
     waiters: Vec<oneshot::Sender<Result<String, String>>>,
+    approval: Option<oneshot::Sender<()>>,
     cancel: oneshot::Sender<()>,
 }
 
@@ -70,6 +75,8 @@ struct State {
     /// The tasks of all processes, also of cancelled runs still ending.
     processes: HashMap<u64, JoinHandle<()>>,
     next_id: u64,
+    closing: bool,
+    approved: HashMap<ConnectionId, Key>,
 }
 
 /// The tokens in memory and the commands running for new ones.
@@ -140,6 +147,9 @@ impl Tokens {
         let (answer, answered) = oneshot::channel();
         let started = {
             let mut state = self.state();
+            if state.closing {
+                return Err(CANCELLED.into());
+            }
             match state.tokens.get(key) {
                 Some(token) if Some(token.as_str()) != rejected => return Ok(token.clone()),
                 _ => state.tokens.remove(key),
@@ -153,34 +163,68 @@ impl Tokens {
                 let shown = PasswordCommand {
                     run_id: state.next_id,
                     label: label.to_owned(),
+                    server: key.server.clone(),
+                    directory: key.directory.display().to_string(),
+                    needs_approval: state.approved.get(&key.connection) != Some(key),
                     command: key.command.clone(),
                 };
-                let run = Run {
+                let mut run = Run {
                     key: key.clone(),
                     shown: shown.clone(),
                     waiters: vec![answer],
                     cancel,
+                    approval: None,
                 };
-                state.runs.insert(shown.run_id, run);
-                Some((shown, cancelled))
+                let (allow, allowed) = oneshot::channel();
+                if shown.needs_approval {
+                    run.approval = Some(allow);
+                } else {
+                    let _ = allow.send(());
+                }
+                let run_id = shown.run_id;
+                state.runs.insert(run_id, run);
+                // Register the task before releasing the lock so shutdown always
+                // sees both the run and its task, even during event delivery.
+                let tokens = Arc::clone(self);
+                let (command, launch) = (key.command.clone(), launch.clone());
+                let process = tokio::spawn(async move {
+                    if allowed.await.is_ok() {
+                        let result = password_command::run(&command, &launch, cancelled).await;
+                        tokens.finish(run_id, &result);
+                    }
+                    tokens.state().processes.remove(&run_id);
+                });
+                state.processes.insert(run_id, process);
+                Some(shown)
             }
         };
-        if let Some((shown, cancelled)) = started {
-            let run_id = shown.run_id;
+        if let Some(shown) = started {
             self.emit(PasswordCommandEvent::Started(shown));
-            // A task of its own: the run outlives the action that started it,
-            // others may wait for it.
-            let tokens = Arc::clone(self);
-            let (command, launch) = (key.command.clone(), launch.clone());
-            let mut state = self.state();
-            let process = tokio::spawn(async move {
-                let result = password_command::run(&command, &launch, cancelled).await;
-                tokens.finish(run_id, &result);
-                tokens.state().processes.remove(&run_id);
-            });
-            state.processes.insert(run_id, process);
         }
         answered.await.unwrap_or_else(|_| Err(CANCELLED.into()))
+    }
+
+    /// Authorizes only the command the backend showed for this pending run.
+    pub fn approve(&self, run_id: u64) {
+        let shown = {
+            let mut state = self.state();
+            if state.closing {
+                return;
+            }
+            let Some(run) = state.runs.get_mut(&run_id) else {
+                return;
+            };
+            let Some(allow) = run.approval.take() else {
+                return;
+            };
+            run.shown.needs_approval = false;
+            let shown = run.shown.clone();
+            let key = run.key.clone();
+            state.approved.insert(key.connection.clone(), key);
+            let _ = allow.send(());
+            shown
+        };
+        self.emit(PasswordCommandEvent::Started(shown));
     }
 
     /// Ends a run: keeps its token and answers everyone waiting. A run that
@@ -231,13 +275,16 @@ impl Tokens {
     /// The connection changed to `current` (`None`: deleted, or another
     /// password source): drops its other tokens and cancels their runs.
     pub fn retain(&self, connection: &ConnectionId, current: Option<&Key>) {
-        let stale = |key: &Key| key.connection == *connection && Some(key) != current;
-        self.cancel_where(stale);
-        self.state().tokens.retain(|key, _| !stale(key));
+        let obsolete = |key: &Key| key.connection == *connection && Some(key) != current;
+        self.cancel_where(obsolete);
+        let mut state = self.state();
+        state.tokens.retain(|key, _| !obsolete(key));
+        state.approved.retain(|_, key| !obsolete(key));
     }
 
     /// Cancels all runs and waits until their processes ended (the app exits).
     pub async fn shut_down(&self) {
+        self.state().closing = true;
         self.cancel_where(|_| true);
         let processes: Vec<_> = self.state().processes.drain().map(|(_, p)| p).collect();
         for process in processes {
@@ -286,6 +333,7 @@ mod tests {
             key: Key {
                 connection: ConnectionId::new(id).unwrap(),
                 server: "u@h:1".into(),
+                directory: dir.to_owned(),
                 command: ["sh", "-c", script].map(str::to_owned).to_vec(),
             },
             label: id.into(),
@@ -340,6 +388,10 @@ mod tests {
         let running = tokens.running();
         assert_eq!(running.len(), 1);
         assert_eq!(running[0].label, "pg");
+        assert!(running[0].needs_approval);
+        assert!(tokens.state().approved.is_empty());
+        tokens.approve(1);
+        assert!(!tokens.running()[0].needs_approval);
         // The run goes on when the action that started it is dropped.
         first.abort();
         std::fs::write(dir.path().join("go"), "").unwrap();
@@ -349,6 +401,10 @@ mod tests {
             *events.lock().unwrap(),
             [
                 PasswordCommandEvent::Started(running[0].clone()),
+                PasswordCommandEvent::Started(PasswordCommand {
+                    needs_approval: false,
+                    ..running[0].clone()
+                }),
                 PasswordCommandEvent::Finished { run_id: 1 }
             ]
         );
@@ -368,9 +424,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tokens = Arc::new(Tokens::default());
         let pg = source(&tokens, dir.path(), "pg", "echo no >&2; exit 1");
-        for _ in 0..2 {
-            assert!(pg.fetch(None).await.unwrap_err().ends_with(": no"));
-        }
+        let action = fetching(&pg, None);
+        waiting(&tokens, 1).await;
+        tokens.approve(1);
+        assert!(action.await.unwrap().unwrap_err().ends_with(": no"));
+        assert!(pg.fetch(None).await.unwrap_err().ends_with(": no"));
         assert_eq!(tokens.state().next_id, 2);
         assert_eq!(pg.known(), None);
     }
@@ -380,17 +438,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tokens = Arc::new(Tokens::default());
         let events = recording(&tokens);
-        let pg = source(&tokens, dir.path(), "pg", "sleep 60");
+        let pg = source(&tokens, dir.path(), "pg", "touch started; sleep 60");
         let waiting_action = fetching(&pg, None);
         waiting(&tokens, 1).await;
         tokens.cancel(1);
+        tokens.approve(1); // Late approval cannot start a cancelled command.
         tokens.cancel(1); // Already gone.
         assert_eq!(waiting_action.await.unwrap(), Err(CANCELLED.into()));
         assert_eq!(events.lock().unwrap().len(), 2);
+        assert!(!dir.path().join("started").exists());
         // Exiting waits for the processes.
         let waiting_action = fetching(&pg, None);
         waiting(&tokens, 1).await;
+        tokens.approve(2);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !dir.path().join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
         tokens.shut_down().await;
+        assert_eq!(pg.fetch(None).await, Err(CANCELLED.into()));
         assert_eq!(waiting_action.await.unwrap(), Err(CANCELLED.into()));
         assert!(tokens.state().processes.is_empty());
     }
@@ -404,7 +473,12 @@ mod tests {
         let other = source(&tokens, dir.path(), "other", "echo old");
         let slow = source(&tokens, dir.path(), "pg", "sleep 60");
         for source in [&old, &new, &other] {
-            source.fetch(None).await.unwrap();
+            let action = fetching(source, None);
+            waiting(&tokens, 1).await;
+            let run = tokens.running().pop().unwrap();
+            assert!(run.needs_approval);
+            tokens.approve(run.run_id);
+            action.await.unwrap().unwrap();
         }
         let waiting_action = fetching(&slow, None);
         waiting(&tokens, 1).await;
@@ -423,11 +497,15 @@ mod tests {
         let started = PasswordCommandEvent::Started(PasswordCommand {
             run_id: 1,
             label: "PG".into(),
+            directory: "/pg".into(),
+            server: "u@h:1".into(),
+            needs_approval: true,
             command: vec!["aws".into(), "x".into()],
         });
         assert_eq!(
             serde_json::to_value(started).unwrap(),
             serde_json::json!({
+                "server":"u@h:1", "directory":"/pg", "needsApproval":true,
                 "state": "started", "runId": 1, "label": "PG", "command": ["aws", "x"]
             })
         );

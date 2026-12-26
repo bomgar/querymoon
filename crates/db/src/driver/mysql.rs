@@ -290,7 +290,12 @@ impl Killer {
         match result {
             Ok(()) => true,
             Err(err) => {
-                tracing::warn!("cancelling the query failed: {err}");
+                // A token provider error can include private command stderr.
+                if self.credentials.is_token() {
+                    tracing::warn!("cancelling the query failed with token credentials");
+                } else {
+                    tracing::warn!("cancelling the query failed: {err}");
+                }
                 !(self.credentials.is_token() && err.login_rejected)
             }
         }

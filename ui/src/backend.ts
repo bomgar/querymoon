@@ -303,6 +303,10 @@ export function runningPasswordCommands(): Promise<PasswordCommand[]> {
   return invoke<PasswordCommand[]>("password_commands");
 }
 
+export function approvePasswordCommand(runId: number): Promise<void> {
+  return invoke<void>("password_command_approve", { runId });
+}
+
 /** Ends a password command; the actions waiting for it fail. */
 export function cancelPasswordCommand(runId: number): Promise<void> {
   return invoke<void>("password_command_cancel", { runId });

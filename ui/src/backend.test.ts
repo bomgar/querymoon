@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   abortEdits,
   answerPassword,
+  approvePasswordCommand,
   attachEditor,
   cancelPasswordCommand,
   cancelQuery,
@@ -392,9 +393,11 @@ describe("backend", () => {
       { shouldMockEvents: true },
     );
     await expect(runningPasswordCommands()).resolves.toEqual([run]);
+    await approvePasswordCommand(3);
     await cancelPasswordCommand(3);
     expect(calls).toEqual([
       { cmd: "password_commands", payload: {} },
+      { cmd: "password_command_approve", payload: { runId: 3 } },
       { cmd: "password_command_cancel", payload: { runId: 3 } },
     ]);
     const seen: PasswordCommandEvent[] = [];

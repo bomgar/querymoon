@@ -181,8 +181,9 @@ one of them, type the password to test.
 For short-lived tokens, `password = { command = ["your-cli", "token"] }` ("Command"
 in the dialog) runs a program, without a shell, and uses its output as the
 password. It stays in memory until the server rejects it, then the command runs
-again. Only your own actions run it, and a dialog lets you cancel one that takes a
-while. A connection file can therefore run any program: only use files you trust.
+again. Approve the program and arguments before the first run in each app session.
+Changing the server, command or working directory requires fresh approval. Only
+approve commands and directories you trust. You can cancel a slow login.
 `:help querymoon-password-command` has the details.
 
 Hover over a truncated error in the connection tree to read the full message.

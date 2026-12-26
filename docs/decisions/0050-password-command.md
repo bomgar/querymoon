@@ -53,10 +53,17 @@ This extends ADR 0007 and ADR 0028.
   command runs first, and the kill is sent only if the run still goes on.
 - **MySQL's cleartext plugin** is enabled for these tokens, only over TLS: servers
   that check tokens elsewhere (cloud logins, PAM) cannot use a hash of them.
-- **No approval step.** querymoon only reads connections from its working directory and
-  has no sharing feature. A connection file can run a program with the user's
-  permissions, so only trusted files belong there, as the manual says. Sharing
-  connections would need approval of commands.
+- **Approval before launch.** A pull or checkout can change connection files
+  (ADR 0006). Show the server, directory and exact argument list and wait for an
+  explicit decision, including for Test. Cancel fails all waiters without launch.
+  Remember approval in memory for the connection, server, working directory and
+  command until quit so token renewal can proceed without another prompt. Saving
+  a different command or deleting the connection revokes approval. Approval covers
+  the invocation only. Executables and files in the directory can still change.
+- **Login and shutdown.** Recheck the saved config after a command login because
+  the watcher can miss changes while a session is opening. Register the task and
+  run together and block new runs during shutdown. Keep command diagnostics out
+  of cancellation logs.
 
 ## Consequences
 

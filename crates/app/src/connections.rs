@@ -601,15 +601,17 @@ impl Connections {
             return None;
         };
         let path = (self.env)("PATH").map(Into::into);
+        let launch = Launch::new(path, &self.home, self.store.dir(id));
         Some(ConnectionTokens {
             tokens: Arc::clone(&self.tokens),
             key: Key {
                 connection: id.clone(),
                 server: server_of(config),
+                directory: launch.dir.clone(),
                 command: command.clone(),
             },
             label: config.name.clone().unwrap_or_else(|| id.to_string()),
-            launch: Launch::new(path, &self.home, self.store.dir(id)),
+            launch,
         })
     }
 
@@ -617,6 +619,11 @@ impl Connections {
     #[must_use]
     pub fn password_commands(&self) -> Vec<PasswordCommand> {
         self.tokens.running()
+    }
+
+    /// Allows the displayed command for this app session.
+    pub fn approve_password_command(&self, run_id: u64) {
+        self.tokens.approve(run_id);
     }
 
     /// Ends a password command; the actions waiting for it fail.
@@ -809,7 +816,10 @@ impl Connections {
         // not held meanwhile.
         let result = self.open_session(&id, asking).await;
         let mut open = self.open.lock().await;
-        if self.closed_count(&id) != closed {
+        // The watcher sees only cached sessions. Check the snapshot under
+        // the same lock as reconcile before publishing a slow login.
+        let changed = matches!(&result, Ok(Some((saved, _))) if self.command_changed(&id, saved));
+        if self.closed_count(&id) != closed || changed {
             // Closed meanwhile (e.g. switched to another database): neither
             // this session nor its failure may outlive that. Background work
             // just skips this round.
@@ -844,10 +854,19 @@ impl Connections {
     /// The config is invalid, the password cannot be resolved or was not given,
     /// or connecting fails.
     pub async fn connect_separate(&self, id: &ConnectionId) -> Result<Session, String> {
-        self.open_session(id, Asking::User)
+        let (saved, session) = self
+            .open_session(id, Asking::User)
             .await?
-            .map(|(_, session)| session)
-            .ok_or_else(|| NO_PASSWORD.to_owned())
+            .ok_or_else(|| NO_PASSWORD.to_owned())?;
+        if self.command_changed(id, &saved) {
+            return Err(CLOSED_WHILE_CONNECTING.to_owned());
+        }
+        Ok(session)
+    }
+
+    fn command_changed(&self, id: &ConnectionId, saved: &ConnectionConfig) -> bool {
+        matches!(saved.engine.password(), Some(PasswordSource::Command(_)))
+            && self.store.load(id).as_ref().ok() != Some(saved)
     }
 
     /// Connects with the configured password source. When the password must be
@@ -3496,6 +3515,42 @@ mod tests {
             .unwrap();
     }
 
+    fn approve_commands(connections: &Arc<Connections>) {
+        let weak = Arc::downgrade(connections);
+        connections.on_password_command(Arc::new(move |event| {
+            if let crate::tokens::PasswordCommandEvent::Started(run) = event
+                && run.needs_approval
+            {
+                weak.upgrade().unwrap().approve_password_command(run.run_id);
+            }
+        }));
+    }
+
+    #[tokio::test]
+    async fn changing_the_file_during_approval_discards_the_login() {
+        let f = fixture();
+        let Some((config, password)) = test_server(token_command()) else {
+            return;
+        };
+        let id = create(&f, "pg", &config);
+        std::fs::write(f.connections.store().dir(&id).join("token"), password).unwrap();
+        let connections = Arc::clone(&f.connections);
+        let login = tokio::spawn(async move { connections.session("pg").await });
+        while f.connections.password_commands().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        f.connections
+            .store()
+            .update(&id, &postgres(PasswordSource::None))
+            .unwrap();
+        f.connections.approve_password_command(1);
+        assert_eq!(
+            login.await.unwrap().err().as_deref(),
+            Some(CLOSED_WHILE_CONNECTING)
+        );
+        assert!(!f.connections.is_connected(&id).await);
+    }
+
     /// A command that counts its runs and prints the file `token`, both in the
     /// connection's directory.
     fn token_command() -> PasswordSource {
@@ -3515,6 +3570,7 @@ mod tests {
             return;
         };
         let f = fixture();
+        approve_commands(&f.connections);
         let seen = answering(&f.connections, vec![]);
         let (admin, _) = test_server(PasswordSource::Prompt).unwrap();
         let admin = Session::connect(&f.connections.target(
@@ -3618,6 +3674,7 @@ mod tests {
     #[tokio::test]
     async fn reloading_changed_files_runs_no_password_command() {
         let f = fixture();
+        approve_commands(&f.connections);
         let command = ["sh", "-c", "echo >> runs; echo expired >&2; exit 1"];
         let config = postgres(PasswordSource::Command(command.map(str::to_owned).to_vec()));
         let id = create(&f, "pg", &config);
@@ -3647,6 +3704,7 @@ mod tests {
     #[tokio::test]
     async fn saving_another_command_drops_the_token() {
         let f = fixture();
+        approve_commands(&f.connections);
         let command = |token: &str| {
             let command = ["echo", token].map(str::to_owned).to_vec();
             postgres(PasswordSource::Command(command))

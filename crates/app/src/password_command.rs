@@ -35,7 +35,7 @@ pub struct Launch {
     home: PathBuf,
     /// The connection's directory: where the command runs (the home directory
     /// while it does not exist), and what a relative program path starts from.
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     timeout: Duration,
 }
 
@@ -51,7 +51,11 @@ impl Launch {
                 home: Some(home.to_path_buf()),
             }),
             home: home.to_path_buf(),
-            dir,
+            dir: if dir.is_dir() {
+                dir
+            } else {
+                home.to_path_buf()
+            },
             timeout: TIMEOUT,
         }
     }
@@ -151,15 +155,13 @@ pub async fn run(
     let (program, args) = command
         .split_first()
         .ok_or("the password command is empty")?;
-    let dir = if launch.dir.is_dir() {
-        &launch.dir
-    } else {
-        &launch.home
-    };
+    if cancel.try_recv().is_ok() {
+        return Err(crate::tokens::CANCELLED.into());
+    }
     let mut child = Command::new(launch.resolve(program)?)
         .args(args)
         .env("PATH", &launch.path)
-        .current_dir(dir)
+        .current_dir(&launch.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -326,6 +328,7 @@ mod tests {
         }
         // An unsaved connection has no directory yet.
         std::fs::remove_dir_all(&connection).unwrap();
+        let launch = Launch::new(None, &home, connection);
         let (_cancel, cancelled) = oneshot::channel();
         let output = run(&sh("pwd"), &launch, cancelled).await.unwrap();
         assert!(output.ends_with("/home"), "{output}");
