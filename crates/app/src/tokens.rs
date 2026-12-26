@@ -1,10 +1,10 @@
 //! Passwords printed by a command (`password = { command = [...] }`, decision
-//! record 0050): kept in memory per connection, server and command until the
-//! server rejects them. Actions that need one at the same time share a run,
+//! record 0050): kept in memory per connection, server, TLS mode and command
+//! until the server rejects them. Actions that need one at the same time share a run,
 //! so one browser login opens; the frontend shows it and can cancel it.
 
 use crate::password_command::{self, Launch};
-use querymoon_db::config::ConnectionId;
+use querymoon_db::config::{ConnectionId, SslMode};
 use querymoon_db::driver::TokenSource;
 use querymoon_lsp::execute::BoxFuture;
 use serde::Serialize;
@@ -25,6 +25,8 @@ pub struct Key {
     pub connection: ConnectionId,
     /// User, host and port.
     pub server: String,
+    /// Weaker TLS exposes the token, so another mode needs approval again.
+    pub ssl_mode: SslMode,
     pub directory: std::path::PathBuf,
     pub command: Vec<String>,
 }
@@ -39,6 +41,7 @@ pub struct PasswordCommand {
     /// The connection's name for users.
     pub label: String,
     pub server: String,
+    pub ssl_mode: SslMode,
     pub directory: String,
     pub needs_approval: bool,
     /// The program and its arguments.
@@ -76,7 +79,8 @@ struct State {
     processes: HashMap<u64, JoinHandle<()>>,
     next_id: u64,
     closing: bool,
-    approved: HashMap<ConnectionId, Key>,
+    /// A connection can have several: Test may approve a draft of it.
+    approved: HashSet<Key>,
     // Only saved commands follow filesystem changes. Test may use a draft.
     saved: HashSet<Key>,
 }
@@ -166,8 +170,9 @@ impl Tokens {
                     run_id: state.next_id,
                     label: label.to_owned(),
                     server: key.server.clone(),
+                    ssl_mode: key.ssl_mode,
                     directory: key.directory.display().to_string(),
-                    needs_approval: state.approved.get(&key.connection) != Some(key),
+                    needs_approval: !state.approved.contains(key),
                     command: key.command.clone(),
                 };
                 let mut run = Run {
@@ -222,7 +227,7 @@ impl Tokens {
             run.shown.needs_approval = false;
             let shown = run.shown.clone();
             let key = run.key.clone();
-            state.approved.insert(key.connection.clone(), key);
+            state.approved.insert(key);
             let _ = allow.send(());
             shown
         };
@@ -302,7 +307,7 @@ impl Tokens {
         let mut state = self.state();
         state.saved.retain(|key| !obsolete(key));
         state.tokens.retain(|key, _| !obsolete(key));
-        state.approved.retain(|_, key| !obsolete(key));
+        state.approved.retain(|key| !obsolete(key));
     }
 
     /// Cancels all runs and waits until their processes ended (the app exits).
@@ -356,6 +361,7 @@ mod tests {
             key: Key {
                 connection: ConnectionId::new(id).unwrap(),
                 server: "u@h:1".into(),
+                ssl_mode: SslMode::Require,
                 directory: dir.to_owned(),
                 command: ["sh", "-c", script].map(str::to_owned).to_vec(),
             },
@@ -515,6 +521,54 @@ mod tests {
         assert_eq!(other.known().as_deref(), Some("old"));
     }
 
+    #[tokio::test]
+    async fn approving_a_draft_keeps_the_approval_of_the_saved_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokens = Arc::new(Tokens::default());
+        let saved = source(&tokens, dir.path(), "pg", "echo saved");
+        let draft = source(&tokens, dir.path(), "pg", "echo draft");
+        for source in [&saved, &draft] {
+            let action = fetching(source, None);
+            waiting(&tokens, 1).await;
+            let run = tokens.running().pop().unwrap();
+            assert!(run.needs_approval);
+            tokens.approve(run.run_id);
+            action.await.unwrap().unwrap();
+        }
+        // A renewal runs without waiting for another approval.
+        let renewed = saved.fetch(Some("saved".into()));
+        let renewed = tokio::time::timeout(Duration::from_secs(10), renewed).await;
+        assert_eq!(renewed.unwrap(), Ok("saved".into()));
+    }
+
+    #[tokio::test]
+    async fn another_tls_mode_needs_its_own_approval_and_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokens = Arc::new(Tokens::default());
+        let secure = source(&tokens, dir.path(), "pg", "echo token");
+        let action = fetching(&secure, None);
+        waiting(&tokens, 1).await;
+        tokens.approve(1);
+        action.await.unwrap().unwrap();
+        let plain = Arc::new(ConnectionTokens {
+            tokens: Arc::clone(&tokens),
+            key: Key {
+                ssl_mode: SslMode::Disable,
+                ..secure.key.clone()
+            },
+            label: secure.label.clone(),
+            launch: secure.launch.clone(),
+        });
+        assert_eq!(plain.known(), None);
+        let action = fetching(&plain, None);
+        waiting(&tokens, 1).await;
+        let run = tokens.running().pop().unwrap();
+        assert!(run.needs_approval);
+        assert_eq!(run.ssl_mode, SslMode::Disable);
+        tokens.cancel(run.run_id);
+        assert_eq!(action.await.unwrap(), Err(CANCELLED.into()));
+    }
+
     #[test]
     fn events_serialize_for_the_frontend() {
         let started = PasswordCommandEvent::Started(PasswordCommand {
@@ -522,13 +576,14 @@ mod tests {
             label: "PG".into(),
             directory: "/pg".into(),
             server: "u@h:1".into(),
+            ssl_mode: SslMode::Require,
             needs_approval: true,
             command: vec!["aws".into(), "x".into()],
         });
         assert_eq!(
             serde_json::to_value(started).unwrap(),
             serde_json::json!({
-                "server":"u@h:1", "directory":"/pg", "needsApproval":true,
+                "server":"u@h:1", "sslMode":"require", "directory":"/pg", "needsApproval":true,
                 "state": "started", "runId": 1, "label": "PG", "command": ["aws", "x"]
             })
         );

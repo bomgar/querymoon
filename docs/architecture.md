@@ -235,10 +235,10 @@ asks and yields `None` while no password is known.
 it opens later (execution, reconnect, MySQL's `KILL QUERY`) uses the current token. The
 driver asks for another one once when the server rejects the login
 (`ConnectError::login_rejected`); `Asking::Never` only uses a token in memory.
-`tokens::Tokens` keeps tokens per connection, server and command and lets concurrent
+`tokens::Tokens` keeps tokens per connection, server, TLS mode and command and lets concurrent
 actions share a run. A pending run waits for `password_command_approve` with its
 run ID before `password_command::run` executes the program. Approval is in memory
-for that connection, server, command and working directory. The backend checks the
+for that connection, server, TLS mode, command and working directory. The backend checks the
 saved configuration again after login before handing out the session. The watcher
 revokes tokens and approvals for removed or replaced commands even after disconnect.
 Unsaved Test commands stay independent of file changes.

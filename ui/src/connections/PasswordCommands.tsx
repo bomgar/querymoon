@@ -26,10 +26,11 @@ const backendSource: CommandSource = {
   cancel: cancelPasswordCommand,
 };
 
-// Quote each argument and make invisible formatting controls visible.
+// Quote each argument and make everything invisible but plain spaces visible,
+// so a program cannot pass for another one. U+2800 is a blank braille pattern.
 function display(value: string | string[]) {
   return JSON.stringify(value).replace(
-    /\p{Cf}/gu,
+    /(?! )[\p{Default_Ignorable_Code_Point}\p{C}\p{Z}⠀]/gu,
     (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,
   );
 }
@@ -127,6 +128,9 @@ export function PasswordCommands({ source = backendSource }: { source?: CommandS
           </p>
           <p>
             Server <code>{display(run.server)}</code>
+          </p>
+          <p>
+            SSL mode <code>{run.sslMode}</code>
           </p>
           <p>
             Directory <code>{display(run.directory)}</code>

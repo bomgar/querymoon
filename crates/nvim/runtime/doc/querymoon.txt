@@ -232,9 +232,11 @@ exit status and stderr, never the output.
 MySQL and MariaDB may ask for the token in cleartext. It is sent only over
 TLS, so set ssl_mode to "require" for such servers.
 
-Before the first run, review the server, working directory, program and arguments.
+Before the first run, review the server, SSL mode, working directory, program
+and arguments.
 "Allow until quit" permits renewals for this connection until querymoon exits.
-Changing the server, command or working directory requires fresh approval.
+Changing the server, SSL mode, command or working directory requires fresh
+approval. Testing a changed command does not revoke the saved one's.
 Test uses your home directory until the connection directory exists.
 Only approve programs and directories you trust. The program runs with your
 permissions and files it uses can change even if the arguments stay the same.

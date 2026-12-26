@@ -72,12 +72,17 @@ describe("remembered tree state", () => {
     expect(withoutGone(unchanged, "c:pg", nodes)).toBe(unchanged);
   });
 
-  it("drops nothing below children that carry an error (incomplete)", () => {
+  it("drops nothing below children that are incomplete (an error, not connected)", () => {
     const failed: TreeNode[] = [
       { kind: "sqlFolder", connectionId: "pg", count: 0 },
       { kind: "message", text: "connection refused", error: true },
     ];
     expect(stillThere("c:pg/s:a", "c:pg", failed)).toBe(true);
+    const waiting: TreeNode[] = [
+      { kind: "sqlFolder", connectionId: "pg", count: 0 },
+      { kind: "message", text: "not connected", error: false, incomplete: true },
+    ];
+    expect(stillThere("c:pg/s:a", "c:pg", waiting)).toBe(true);
     const empty: TreeNode[] = [{ kind: "message", text: "no schemas", error: false }];
     expect(stillThere("c:pg/s:a", "c:pg", empty)).toBe(false);
   });

@@ -30,7 +30,8 @@ This extends ADR 0007 and ADR 0028.
   After the command ends, programs it left running are neither waited for nor ended.
 - **Errors** show the exit status and the end of stderr. Stdout never appears in errors
   or logs.
-- **Tokens stay in memory**, per connection, server (user, host, port) and command.
+- **Tokens stay in memory**, per connection, server (user, host, port), `ssl_mode` and
+  command.
   Disconnecting keeps them; deleting the connection or saving another command drops
   them. A token is used until the server rejects it. Then the command runs again and
   the connect is retried once; a second rejection is the server's error, without the
@@ -50,15 +51,18 @@ This extends ADR 0007 and ADR 0028.
   files would otherwise start itself again. Actions waiting for the same
   connection share one run.
 - **Cancelling a MySQL query** logs in for `KILL QUERY`. With an expired token the
-  command runs first, and the kill is sent only if the run still goes on.
+  command runs first, and the kill is sent only if the run still goes on. A cancelled
+  export keeps its session open until then, so the kill still finds its query.
 - **MySQL's cleartext plugin** is enabled for these tokens, only over TLS: servers
   that check tokens elsewhere (cloud logins, PAM) cannot use a hash of them.
 - **Approval before launch.** A pull or checkout can change connection files
-  (ADR 0006). Show the server, directory and exact argument list and wait for an
+  (ADR 0006). Show the server, `ssl_mode`, directory and exact argument list and wait for an
   explicit decision, including for Test. Cancel fails all waiters without launch.
-  Remember approval in memory for the connection, server, working directory and
-  command until quit so token renewal can proceed without another prompt. Saving
-  a different command or deleting the connection revokes approval. Approval covers
+  Remember approval in memory for the connection, server, `ssl_mode`, working
+  directory and command until quit so token renewal can proceed without another prompt. Saving
+  a different command or deleting the connection revokes approval. Approving a
+  draft for Test leaves the saved command's approval alone. A weaker `ssl_mode`
+  could expose the token, so it needs approval too. Approval covers
   the invocation only. Executables and files in the directory can still change.
 - **Login and shutdown.** Recheck the saved config after a command login because
   the watcher can miss changes while a session is opening. Register the task and

@@ -69,18 +69,18 @@ export function keepConnections(pending: Pending, ids: readonly string[]): Pendi
  * Is `key` (somewhere under `parent`) still there, now that `parent`'s
  * children are `nodes`? Only the level directly under `parent` is checked:
  * deeper levels are checked when their own children load. Children with an
- * error (e.g. a failed connect: SQL files and the error) are incomplete, so
- * nothing counts as gone then.
+ * error (e.g. a failed connect: SQL files and the error) or the note that the
+ * connection is not connected are incomplete, so nothing counts as gone then.
  */
 export function stillThere(key: string, parent: string, nodes: readonly TreeNode[]): boolean {
-  if (!isWithin(key, parent) || key === parent || nodes.some(isError)) {
+  if (!isWithin(key, parent) || key === parent || nodes.some(isIncomplete)) {
     return true;
   }
   return nodes.some((node, index) => isWithin(key, childKey(parent, node, index)));
 }
 
-function isError(node: TreeNode): boolean {
-  return node.kind === "message" && node.error;
+function isIncomplete(node: TreeNode): boolean {
+  return node.kind === "message" && (node.error || node.incomplete === true);
 }
 
 /** `keys` without those under `parent` that are gone; the same set if none is. */

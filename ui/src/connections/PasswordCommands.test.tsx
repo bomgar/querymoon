@@ -8,6 +8,7 @@ const run = (runId: number, label: string): PasswordCommand => ({
   label,
   command: ["your-cli", "a b"],
   server: "user@db:5432",
+  sslMode: "require",
   directory: "/pg",
   needsApproval: false,
 });
@@ -48,6 +49,7 @@ describe("PasswordCommands", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveFocus();
     expect(dialog).toHaveTextContent("user@db:5432");
+    expect(dialog).toHaveTextContent("SSL mode require");
     expect(dialog).toHaveTextContent("/pg");
     expect(dialog).toHaveTextContent('["your-cli","a b"]');
     expect(fake.source.approve).not.toHaveBeenCalled();
@@ -58,6 +60,19 @@ describe("PasswordCommands", () => {
     expect(screen.getByRole("status")).toHaveTextContent("running");
     await fake.finish(7);
   });
+
+  it.each([0x3164, 0x115f, 0x034f, 0xfe0f, 0x2028, 0x00a0, 0x200b, 0x202e, 0x2800, 0xe0041])(
+    "makes the invisible character %i visible before approval",
+    async (code) => {
+      const fake = fakeSource();
+      render(<PasswordCommands source={fake.source} />);
+      const command = [`./get-token${String.fromCodePoint(code)}`, "a b"];
+      await fake.start({ ...run(1, "PG"), needsApproval: true, command });
+      expect(screen.getByRole("dialog")).toHaveTextContent(
+        `["./get-token\\u{${code.toString(16)}}","a b"]`,
+      );
+    },
+  );
 
   it("shows only commands that take a while", async () => {
     const fake = fakeSource();

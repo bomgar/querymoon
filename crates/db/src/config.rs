@@ -75,7 +75,7 @@ impl From<ConnectionId> for String {
 
 /// TLS usage for PostgreSQL and MySQL, with libpq's meaning (no certificate
 /// verification).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum SslMode {
@@ -180,6 +180,16 @@ impl Engine {
         match self {
             Self::Postgres(pg) => Some(&pg.password),
             Self::Mysql(my) => Some(&my.password),
+            Self::Sqlite(_) => None,
+        }
+    }
+
+    /// How the connection uses TLS; `None` for engines without a server (SQLite).
+    #[must_use]
+    pub fn ssl_mode(&self) -> Option<SslMode> {
+        match self {
+            Self::Postgres(pg) => Some(pg.ssl_mode),
+            Self::Mysql(my) => Some(my.ssl_mode),
             Self::Sqlite(_) => None,
         }
     }

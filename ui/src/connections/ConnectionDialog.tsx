@@ -297,7 +297,9 @@ export function ConnectionDialog({
               {form.passwordKind === "command" && (
                 <>
                   <Field label="Command" error={fieldError("command")}>
-                    <input
+                    {/* An argument may contain line breaks, which an input drops. */}
+                    <textarea
+                      rows={2}
                       {...text("command")}
                       placeholder="your-cli token"
                       autoCapitalize="off"

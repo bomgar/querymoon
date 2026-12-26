@@ -154,6 +154,29 @@ describe("ConnectionDialog", () => {
     expect(fake.test.mock.calls[0]?.[2]).toBeNull();
   });
 
+  it("keeps line breaks in the arguments of a password command", async () => {
+    const config = structuredClone(pgDetails.config);
+    if (config.engine.engine !== "sqlite") {
+      config.engine.password = { kind: "command", var: ["sh", "-c", "cd /x\nget-token"] };
+    }
+    const fake = fakeConnectionBackend({ ...pgDetails, hasStoredPassword: false, config });
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    await screen.findByLabelText("Command");
+    type("Command", `${input("Command").value} more`);
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await screen.findByText(/Connected/);
+    expect(fake.test.mock.calls[0]?.[1].engine).toMatchObject({
+      password: { kind: "command", var: ["sh", "-c", "cd /x\nget-token", "more"] },
+    });
+  });
+
   it("offers a password that is asked for and kept until restart", async () => {
     const fake = fakeConnectionBackend();
     const onSaved = vi.fn();

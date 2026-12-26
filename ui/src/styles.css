@@ -166,13 +166,18 @@ button.danger {
 }
 
 .form-field input,
-.form-field select {
+.form-field select,
+.form-field textarea {
   font: inherit;
   padding: 4px 6px;
   border: 1px solid var(--color-border);
   border-radius: 3px;
   background: var(--color-bg);
   color: var(--color-fg);
+}
+
+.form-field textarea {
+  resize: vertical;
 }
 
 .form-file {

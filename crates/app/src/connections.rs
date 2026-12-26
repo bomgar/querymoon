@@ -207,6 +207,11 @@ pub enum TreeNode {
     Message {
         text: String,
         error: bool,
+        /// Stands for children that could not be listed: the frontend keeps
+        /// what was expanded or selected there. Errors always do.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+        incomplete: bool,
     },
 }
 
@@ -607,6 +612,7 @@ impl Connections {
             key: Key {
                 connection: id.clone(),
                 server: server_of(config),
+                ssl_mode: config.engine.ssl_mode().unwrap_or_default(),
                 directory: launch.dir.clone(),
                 command: command.clone(),
             },
@@ -820,13 +826,21 @@ impl Connections {
             }
             self.closed_count(&id)
         };
+        let before = self.store.load(&id).ok();
         // Connecting may take long (slow server, password dialog); the lock is
         // not held meanwhile.
         let result = self.open_session(&id, asking).await;
         let mut open = self.open.lock().await;
         // The watcher sees only cached sessions. Check the snapshot under
         // the same lock as reconcile before publishing a slow login.
-        let changed = matches!(&result, Ok(Some((saved, _))) if self.command_changed(&id, saved));
+        let used = match &result {
+            Ok(Some((saved, _))) => Some(saved),
+            Ok(None) => None,
+            // The change itself may have cancelled the command: that failure
+            // says nothing about the new configuration.
+            Err(_) => before.as_ref(),
+        };
+        let changed = used.is_some_and(|saved| self.command_changed(&id, saved));
         if self.closed_count(&id) != closed || changed {
             // Closed meanwhile (e.g. switched to another database): neither
             // this session nor its failure may outlive that. Background work
@@ -1167,8 +1181,12 @@ impl Connections {
         }];
         match self.session_with(id.as_str(), asking).await {
             Ok(None) => nodes.push(match self.failure(id) {
-                Some(text) => TreeNode::Message { text, error: true },
-                None => message("not connected; refresh the connection to connect"),
+                Some(text) => error_message(text),
+                None => TreeNode::Message {
+                    text: "not connected; refresh the connection to connect".to_owned(),
+                    error: false,
+                    incomplete: true,
+                },
             }),
             Ok(Some(session)) => match session.databases().await.map_err(|e| e.0)? {
                 Some(databases) => {
@@ -1183,12 +1201,12 @@ impl Connections {
                     Ok(schemas) => nodes.extend(schemas),
                     // Its connection was lost, and only the user may log in again.
                     Err(text) if asking == Asking::Never => {
-                        nodes.push(TreeNode::Message { text, error: true });
+                        nodes.push(error_message(text));
                     }
                     Err(text) => return Err(text),
                 },
             },
-            Err(text) => nodes.push(TreeNode::Message { text, error: true }),
+            Err(text) => nodes.push(error_message(text)),
         }
         Ok(nodes)
     }
@@ -1611,6 +1629,15 @@ fn message(text: &str) -> TreeNode {
     TreeNode::Message {
         text: text.to_owned(),
         error: false,
+        incomplete: false,
+    }
+}
+
+fn error_message(text: String) -> TreeNode {
+    TreeNode::Message {
+        text,
+        error: true,
+        incomplete: true,
     }
 }
 
@@ -2179,7 +2206,7 @@ mod tests {
         let top = f.connections.children(&conn("missing")).await.unwrap();
         assert!(matches!(top[0], TreeNode::SqlFolder { .. }));
         assert!(
-            matches!(&top[1], TreeNode::Message { error: true, text } if text.contains("not found"))
+            matches!(&top[1], TreeNode::Message { error: true, text, .. } if text.contains("not found"))
         );
         let status = f.connections.list().await.unwrap()[0].status.clone();
         assert!(matches!(status, ConnectionStatus::Failed(m) if m.contains("not found")));
@@ -3564,6 +3591,27 @@ mod tests {
         assert!(!f.connections.is_connected(&id).await);
     }
 
+    #[tokio::test]
+    async fn a_command_cancelled_by_a_changed_file_is_no_failure() {
+        let f = fixture();
+        let command =
+            |arg: &str| postgres(PasswordSource::Command(vec!["echo".into(), arg.into()]));
+        let id = create(&f, "pg", &command("old"));
+        let connections = Arc::clone(&f.connections);
+        let login = tokio::spawn(async move { connections.session("pg").await });
+        while f.connections.password_commands().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        f.connections.store().update(&id, &command("new")).unwrap();
+        f.connections.reconcile().await;
+        assert_eq!(
+            login.await.unwrap().err().as_deref(),
+            Some(CLOSED_WHILE_CONNECTING)
+        );
+        let status = f.connections.list().await.unwrap()[0].status.clone();
+        assert_eq!(status, ConnectionStatus::Disconnected);
+    }
+
     /// A command that counts its runs and prints the file `token`, both in the
     /// connection's directory.
     fn token_command() -> PasswordSource {
@@ -3693,7 +3741,14 @@ mod tests {
         let id = create(&f, "pg", &config);
         let runs = || std::fs::read_to_string(f.connections.store().dir(&id).join("runs"));
         let shown = async || match f.connections.reload_children("pg").await.unwrap().pop() {
-            Some(TreeNode::Message { text, error }) => (text, error),
+            Some(TreeNode::Message {
+                text,
+                error,
+                incomplete,
+            }) => {
+                assert!(incomplete);
+                (text, error)
+            }
             other => panic!("a message expected: {other:?}"),
         };
         let (text, error) = shown().await;
