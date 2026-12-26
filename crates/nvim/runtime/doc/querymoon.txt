@@ -207,10 +207,11 @@ only for the same host, port, user and (PostgreSQL) database.
 
 Password from a command                          *querymoon-password-command*
 
-For short-lived tokens printed by a CLI tool, name the program and its
-arguments. In the dialog, choose Command and enter the command line.
+Choose "From command output" and enter a program that prints your password
+or token. For example, if your script is named get-db-token and lives in the
+connection directory, enter ./get-db-token in the Command field. In TOML:
 >toml
-    password = { command = ["your-cli", "token"] }
+    password = { command = ["./get-db-token"] }
 <
 The trimmed output is the password. It is kept in memory until the server
 rejects it. Then the command runs again and querymoon retries once. An open

@@ -140,6 +140,9 @@ describe("ConnectionDialog", () => {
       />,
     );
     await screen.findByLabelText("Command");
+    expect(
+      screen.getByRole("option", { name: "From command output", selected: true }),
+    ).toBeVisible();
     expect(input("Command").value).toBe("your-cli 'a b'");
     type("Command", "your-cli 'open");
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
