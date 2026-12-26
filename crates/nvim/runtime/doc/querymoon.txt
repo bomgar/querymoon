@@ -223,7 +223,8 @@ where the command also runs. ~/… works too. Variables set only in your shell
 are missing when the app starts from a desktop launcher.
 
 Only your own actions run it, such as expanding the tree, a run or Test.
-Background checks wait for a token. A dialog shows a command that takes a
+Background checks wait for a token. After a failure, refresh the connection to
+try again. A dialog shows a command that takes a
 while, for example for a login in the browser. Cancel ends the command and
 the programs it started. It is also ended after five minutes. Errors show the
 exit status and stderr, never the output.

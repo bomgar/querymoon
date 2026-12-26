@@ -22,7 +22,8 @@ This extends ADR 0007 and ADR 0028.
   runs in the connection directory, which is also where relative program paths
   start, like SQLite paths (the home directory for an unsaved connection).
 - **Running.** Five minutes at most. The window shows a dialog with Cancel once it
-  takes half a second, without taking the focus from a browser. The command has its
+  takes half a second, without taking the focus from a browser. Typed keys do not
+  cancel it: Cancel has no focus at first, and Escape does nothing. The command has its
   own process group, and cancel, timeout and quitting end the whole group, so no
   login helper stays behind holding a port. A browser started by the command itself is
   part of that group and closes too; one that was already running is not affected.
@@ -44,7 +45,9 @@ This extends ADR 0007 and ADR 0028.
   ADR 0028.
 - **Who runs it:** the same actions that may ask for a password (ADR 0028). Background
   work uses a token in memory. If that is rejected, it is dropped and background work
-  waits, instead of failing to log in again and again. Actions waiting for the same
+  waits, instead of failing to log in again and again. Reloading the tree because
+  files changed is background work too (also for `prompt`): a command that writes
+  files would otherwise start itself again. Actions waiting for the same
   connection share one run.
 - **Cancelling a MySQL query** logs in for `KILL QUERY`. With an expired token the
   command runs first, and the kill is sent only if the run still goes on.

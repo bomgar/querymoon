@@ -191,6 +191,20 @@ pub async fn connection_children(
     connections.children(&node).await
 }
 
+/// Children of a connection after files changed (never asks for a password
+/// or runs a password command).
+///
+/// # Errors
+///
+/// As [`connection_children`].
+#[tauri::command]
+pub async fn connection_reload_children(
+    connections: tauri::State<'_, Arc<Connections>>,
+    id: String,
+) -> Result<Vec<TreeNode>, String> {
+    connections.reload_children(&id).await
+}
+
 /// Opens a connection's metadata session.
 ///
 /// # Errors

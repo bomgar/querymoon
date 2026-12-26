@@ -1035,7 +1035,8 @@ impl Connections {
     pub async fn children(&self, node: &NodeRef) -> Result<Vec<TreeNode>, String> {
         match node {
             NodeRef::Connection { connection_id } => {
-                self.connection_children(&parse_id(connection_id)?).await
+                self.connection_children(&parse_id(connection_id)?, Asking::User)
+                    .await
             }
             NodeRef::Database {
                 connection_id,
@@ -1112,15 +1113,35 @@ impl Connections {
         }
     }
 
+    /// Children of a connection shown again because files changed: not an
+    /// action of the user, so it asks for no password and runs no command.
+    /// While one is needed, a message node says why there is no session.
+    ///
+    /// # Errors
+    ///
+    /// As [`children`](Self::children).
+    pub async fn reload_children(&self, raw_id: &str) -> Result<Vec<TreeNode>, String> {
+        self.connection_children(&parse_id(raw_id)?, Asking::Never)
+            .await
+    }
+
     /// The SQL folder, then the databases (PostgreSQL) or schemas (SQLite).
-    async fn connection_children(&self, id: &ConnectionId) -> Result<Vec<TreeNode>, String> {
+    async fn connection_children(
+        &self,
+        id: &ConnectionId,
+        asking: Asking,
+    ) -> Result<Vec<TreeNode>, String> {
         let count = self.store.sql_files(id).map_err(store_err)?.len();
         let mut nodes = vec![TreeNode::SqlFolder {
             connection_id: id.to_string(),
             count,
         }];
-        match self.session(id.as_str()).await {
-            Ok(session) => match session.databases().await.map_err(|e| e.0)? {
+        match self.session_with(id.as_str(), asking).await {
+            Ok(None) => nodes.push(match self.failure(id) {
+                Some(text) => TreeNode::Message { text, error: true },
+                None => message("not connected; refresh the connection to connect"),
+            }),
+            Ok(Some(session)) => match session.databases().await.map_err(|e| e.0)? {
                 Some(databases) => {
                     let active = self.active_database(id);
                     nodes.extend(databases.into_iter().map(|name| TreeNode::Database {
@@ -3584,6 +3605,35 @@ mod tests {
         }
         assert_eq!(*events.lock().unwrap(), 4);
         f.connections.end_password_commands().await;
+    }
+
+    #[tokio::test]
+    async fn reloading_changed_files_runs_no_password_command() {
+        let f = fixture();
+        let command = ["sh", "-c", "echo >> runs; echo expired >&2; exit 1"];
+        let config = postgres(PasswordSource::Command(command.map(str::to_owned).to_vec()));
+        let id = create(&f, "pg", &config);
+        let runs = || std::fs::read_to_string(f.connections.store().dir(&id).join("runs"));
+        let shown = async || match f.connections.reload_children("pg").await.unwrap().pop() {
+            Some(TreeNode::Message { text, error }) => (text, error),
+            other => panic!("a message expected: {other:?}"),
+        };
+        let (text, error) = shown().await;
+        assert!(text.contains("not connected") && !error, "{text}");
+        assert!(runs().is_err());
+        // Expanding runs it; its failure stays without running it again.
+        f.connections.children(&conn("pg")).await.unwrap();
+        let (text, error) = shown().await;
+        assert!(text.ends_with(": expired") && error, "{text}");
+        assert_eq!(runs().unwrap(), "\n");
+        // Other sources connect as before.
+        add_sqlite(&f, "local");
+        assert!(f.connections.reload_children("local").await.unwrap().len() > 1);
+        assert!(
+            f.connections
+                .is_connected(&ConnectionId::new("local").unwrap())
+                .await
+        );
     }
 
     #[tokio::test]

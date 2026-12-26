@@ -156,6 +156,7 @@ export function fakeTreeBackend(
   let onReveal: ((target: RevealTarget) => void) | undefined;
   const refreshed: string[] = [];
   const calls: NodeRef[] = [];
+  const reloaded: string[] = [];
   const disconnected: string[] = [];
   const switched: string[] = [];
   let failSwitch: string | null = null;
@@ -165,6 +166,10 @@ export function fakeTreeBackend(
     children: (ref) => {
       calls.push(ref);
       return children(ref);
+    },
+    reloadChildren: (id) => {
+      reloaded.push(id);
+      return children({ kind: "connection", connectionId: id });
     },
     disconnect: (id) => {
       disconnected.push(id);
@@ -203,6 +208,8 @@ export function fakeTreeBackend(
   return {
     backend,
     calls,
+    /** Connections reloaded because files changed. */
+    reloaded,
     disconnected,
     /** `<connection> <database>` per switch. */
     switched,

@@ -46,6 +46,7 @@ import {
   quitApp,
   type RevealTarget,
   refreshCatalog,
+  reloadConnectionChildren,
   renameSqlFile,
   resizeEditor,
   restartEditor,
@@ -165,6 +166,7 @@ describe("backend", () => {
     const node = { kind: "sqlFolder", connectionId: "a" } as const;
     await listConnections();
     await connectionChildren(node);
+    await reloadConnectionChildren("a");
     await connectConnection("a");
     await disconnectConnection("a");
     await connectionDetails("a");
@@ -174,6 +176,7 @@ describe("backend", () => {
     expect(calls).toEqual([
       { cmd: "connections_list", payload: {} },
       { cmd: "connection_children", payload: { node } },
+      { cmd: "connection_reload_children", payload: { id: "a" } },
       { cmd: "connection_connect", payload: { id: "a" } },
       { cmd: "connection_disconnect", payload: { id: "a" } },
       { cmd: "connection_details", payload: { id: "a" } },

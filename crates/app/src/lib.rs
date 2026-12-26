@@ -318,6 +318,7 @@ register_commands! {
     ddl_append,
     connections_list,
     connection_children,
+    connection_reload_children,
     connection_connect,
     connection_disconnect,
     connection_details,

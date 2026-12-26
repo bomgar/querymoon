@@ -222,6 +222,11 @@ export function connectionChildren(node: NodeRef): Promise<TreeNode[]> {
   return invoke<TreeNode[]>("connection_children", { node });
 }
 
+/** Children of a connection after files changed: never asks for a password or runs a command. */
+export function reloadConnectionChildren(id: string): Promise<TreeNode[]> {
+  return invoke<TreeNode[]>("connection_reload_children", { id });
+}
+
 export function connectConnection(id: string): Promise<void> {
   return invoke<void>("connection_connect", { id });
 }

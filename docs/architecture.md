@@ -237,7 +237,8 @@ driver asks for another one once when the server rejects the login
 (`ConnectError::login_rejected`); `Asking::Never` only uses a token in memory.
 `tokens::Tokens` keeps tokens per connection, server and command and lets concurrent
 actions share a run. `password_command::run` executes the program.
-`password-command` events show the run in the window, and
+The tree reloads a connection whose files changed with `connection_reload_children`,
+which never runs a command. `password-command` events show the run in the window, and
 `password_command_cancel` ends it. Exiting ends all runs.
 
 A session closes when the connection is disconnected, saved, deleted, or its

@@ -123,7 +123,14 @@ async fn stop(child: &mut Child) {
         }
     };
     signal(rustix::process::Signal::TERM);
-    if tokio::time::timeout(GRACE, child.wait()).await.is_err() {
+    let ended = async {
+        let _ = child.wait().await;
+        // What it started may take longer, or ignore the signal.
+        while group.is_some_and(|g| rustix::process::test_kill_process_group(g).is_ok()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    if tokio::time::timeout(GRACE, ended).await.is_err() {
         signal(rustix::process::Signal::KILL);
         let _ = child.wait().await;
     }
@@ -358,19 +365,24 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_ends_the_command_and_what_it_started() {
-        let dir = tempfile::tempdir().unwrap();
-        let (cancel, cancelled) = oneshot::channel();
-        let launch = launch(dir.path());
-        let task = tokio::spawn(async move {
-            let script = sh("sleep 60 & echo $! > child; echo $$ > parent; wait");
-            run(&script, &launch, cancelled).await
-        });
-        let child = pid_in(&dir.path().join("child")).await;
-        let parent = pid_in(&dir.path().join("parent")).await;
-        cancel.send(()).unwrap();
-        assert_eq!(task.await.unwrap(), Err(crate::tokens::CANCELLED.into()));
-        ends(parent).await;
-        ends(child).await;
+        // The second child ignores the request to end; its parent does not.
+        for child in [
+            "sleep 60 & echo $! > child",
+            "(trap '' TERM; echo > ready; while :; do sleep 0.1; done) & \
+             until [ -e ready ]; do sleep 0.01; done; echo $! > child",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (cancel, cancelled) = oneshot::channel();
+            let launch = launch(dir.path());
+            let script = sh(&format!("{child}; echo $$ > parent; wait"));
+            let task = tokio::spawn(async move { run(&script, &launch, cancelled).await });
+            let child = pid_in(&dir.path().join("child")).await;
+            let parent = pid_in(&dir.path().join("parent")).await;
+            cancel.send(()).unwrap();
+            assert_eq!(task.await.unwrap(), Err(crate::tokens::CANCELLED.into()));
+            ends(parent).await;
+            ends(child).await;
+        }
     }
 
     #[tokio::test]

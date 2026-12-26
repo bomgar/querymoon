@@ -35,7 +35,7 @@ function Waiting({ run, onCancel }: { run: PasswordCommand; onCancel: () => void
     return null;
   }
   return (
-    <Modal title={`Waiting for the password of ${run.label}`} onClose={onCancel}>
+    <Modal title={`Waiting for the password of ${run.label}`} onClose={onCancel} unprompted>
       <p role="status">The password command is running. It may ask you to log in elsewhere.</p>
       <p className="form-hint">{formatCommand(run.command)}</p>
       <div className="modal-actions">

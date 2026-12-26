@@ -70,6 +70,23 @@ describe("PasswordCommands", () => {
     ).toBeInTheDocument();
   });
 
+  it("is not cancelled by keys meant for the editor", async () => {
+    const fake = fakeSource();
+    render(<PasswordCommands source={fake.source} />);
+    await fake.start(run(1, "Local"));
+    await wait(SHOW_AFTER_MS);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("modal-backdrop"));
+    await wait(0);
+    expect(fake.cancel).not.toHaveBeenCalled();
+    expect(dialog).toHaveFocus();
+    // The keyboard still reaches Cancel.
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  });
+
   it("shows commands started before it listened, unless they finished", async () => {
     let list: (running: PasswordCommand[]) => void = () => {};
     const fake = fakeSource(
