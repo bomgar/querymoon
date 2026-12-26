@@ -365,6 +365,7 @@ Use :colorscheme to change the whole app live. Colors follow 'background'
 and groups including Normal, NormalFloat, Comment, WinSeparator, Title,
 Visual, Pmenu, PmenuSel, DiagnosticError, DiagnosticWarn, Search and CurSearch.
 Override individual tokens in [theme] with quoted #rgb or #rrggbb values.
+Connection text fields and closed dropdowns use bg for their background.
 The available names are: >
     bg surface fg muted border accent selection error warning_fg warning_bg
     menu menu_selection search_bg search_fg search_current_bg search_current_fg

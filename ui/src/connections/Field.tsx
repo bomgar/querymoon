@@ -1,4 +1,14 @@
-import type { ReactNode } from "react";
+import { IconChevronDown } from "@tabler/icons-react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
+
+export function FormSelect(props: ComponentPropsWithoutRef<"select">) {
+  return (
+    <span className="form-select">
+      <select {...props} />
+      <IconChevronDown size={12} aria-hidden="true" />
+    </span>
+  );
+}
 
 export type FieldError = { id: string; message: string };
 
