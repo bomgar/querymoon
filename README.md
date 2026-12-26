@@ -58,12 +58,6 @@ Linux also needs WebKitGTK 4.1 development packages. See the
 [CI setup](.github/actions/setup/action.yml) for dependencies including the
 coverage and license tools used by `just check`.
 
-The tests start PostgreSQL, MySQL and MariaDB in containers. This needs Docker, or
-Podman with its socket enabled (`systemctl --user enable --now podman.socket`) and
-`DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`. Set
-`QUERYMOON_SKIP_SERVER_TESTS=1` to run the other tests without either. A remote
-Docker host and running the tests inside a container are not supported.
-
 ```sh
 just install   # frontend dependencies
 just dev       # run the app
