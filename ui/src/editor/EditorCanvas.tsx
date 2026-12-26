@@ -506,6 +506,7 @@ export function EditorCanvas({
       <canvas ref={canvasRef} data-testid="editor-canvas" />
       <canvas ref={overlayRef} className={styles.cursor} data-testid="editor-cursor" />
       <textarea
+        data-pane-target=""
         ref={inputRef}
         className={styles.input}
         aria-label="Editor input"

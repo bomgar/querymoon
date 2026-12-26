@@ -224,6 +224,26 @@ fails on an open connection is left unsaved.
 ==============================================================================
 Panel shortcuts and menus                               *querymoon-shortcuts*
 
+Switch panes from the tree, any Neovim split or results. Use Ctrl+W for
+splits inside Neovim. Returning to a pane keeps its selection.
+
+    Linux    macOS         Action
+    Alt+H    Ctrl+Cmd+H    Left to the connection tree
+    Alt+J    Ctrl+Cmd+J    Down from the editor to results
+    Alt+K    Ctrl+Cmd+K    Up from results to the editor
+    Alt+L    Ctrl+Cmd+L    From the tree to the last right-hand pane
+                           (initially the editor)
+    Alt+P    Ctrl+Cmd+P    Toggle between the last two panes
+
+At an edge, focus stays put. Search, cell editing, menus and dialogs keep
+their own keys. To change shortcuts in config.toml, set left, down, up,
+right or previous under [panes]. Use Ctrl, Alt or Cmd with a letter and
+optional Shift. An empty string disables a shortcut. A key you assign
+replaces any default that uses it. Restart to apply. >
+    [panes]
+    previous = "Ctrl+Shift+B"
+    left = ""
+<
 Click a panel to focus it. Press ? or click its ? button for local keys.
 Esc closes shortcut help. Search fields and cell editors take text input.
 These keys belong to the GUI and are independent of |querymoon-keymaps|.

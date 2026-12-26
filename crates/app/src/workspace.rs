@@ -38,6 +38,7 @@ pub struct WorkspaceInfo {
     pub config_file: String,
     /// Human-readable problems found while resolving; empty when all is well.
     pub problems: Vec<String>,
+    pub panes: config::PaneShortcuts,
 }
 
 impl WorkspaceInfo {
@@ -145,6 +146,7 @@ pub fn load(
         working_dir_source: source,
         config_file: paths::display_path(&config_file, &dirs.home),
         problems,
+        panes: loaded.config.panes.clone(),
     };
     Ok(Loaded {
         info,
@@ -236,6 +238,7 @@ mod tests {
             working_dir_path: "/home/u/dbs".into(),
             working_dir_source: WorkingDirSource::Config,
             config_file: "~/.config/querymoon/config.toml".into(),
+            panes: crate::config::PaneShortcuts::default(),
             problems: vec![],
         };
         assert_eq!(info.window_title(), "querymoon — ~/dbs");
@@ -370,6 +373,7 @@ mod tests {
             working_dir_path: "/home/u/w".into(),
             working_dir_source: WorkingDirSource::Env,
             config_file: "~/c".into(),
+            panes: crate::config::PaneShortcuts::default(),
             problems: vec!["p".into()],
         };
         let json = serde_json::to_value(&info).unwrap();

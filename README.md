@@ -69,6 +69,15 @@ working_dir = "~/databases"
 # (Homebrew, MacPorts, Nix, ~/.local/bin, …).
 nvim = "/opt/homebrew/bin/nvim"
 
+# Application pane focus. Linux defaults shown, macOS uses Ctrl+Cmd
+# in place of Alt. Omit a key to keep its platform default.
+[panes]
+# left = "Alt+H"
+# down = "Alt+J"
+# up = "Alt+K"
+# right = "Alt+L"
+# previous = "Alt+P"
+
 # Keys for running SQL, set in every SQL buffer (Neovim key notation).
 # An empty string turns a mapping off. Shown are the defaults.
 [keymaps]
@@ -219,6 +228,17 @@ Shift+Enter or Shift+F3 moves to the previous one. Both directions wrap.
 Escape clears the search and returns to the tree, ArrowDown returns without
 clearing. Connections that are not connected are not searched beyond their names
 (searching never connects). The status next to the box counts them.
+
+**Switch panes** with Alt on Linux or Ctrl+Cmd on macOS. Hold the
+modifier and press `H` for the connection tree, `J` from the editor for results,
+or `K` from results for the editor. From the tree, `L` returns to the last
+right-hand pane (initially the editor). `P` toggles between the last two panes.
+Neovim splits stay together. Use Ctrl+W inside Neovim as usual.
+
+In `[panes]`, use a letter with Ctrl, Alt or Cmd, optionally combined with
+Shift (e.g. `previous = "Ctrl+Shift+B"`). Set a shortcut to `""` to disable it.
+A key you assign replaces any default that uses it.
+Search, cell editing, menus and dialogs keep their own keys.
 
 **Panel shortcuts** work while the connection tree, result grid or EXPLAIN
 tree has focus. Press `?` or click the **?** button in the header to see the

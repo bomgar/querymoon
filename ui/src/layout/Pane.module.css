@@ -1,8 +1,28 @@
 .pane {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   background: var(--color-surface);
+}
+
+/* The active pane, unless something inside already shows where focus is: a
+   selected row or cell, or the editor's cursor. An overlay, because rows and
+   sticky headers would cover an outline. */
+.pane:focus {
+  outline: none;
+}
+
+.pane:focus-visible::after,
+.pane:is([data-pane="tree"], [data-pane="results"]):focus-within:not(
+  :has([role="treeitem"][aria-selected="true"], tr[aria-selected="true"], [data-selected])
+)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border: 1px solid var(--color-accent);
+  pointer-events: none;
 }
 
 /* Fixed height, so headers side by side line up whatever buttons they hold. */

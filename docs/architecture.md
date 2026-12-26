@@ -189,6 +189,14 @@ append: the plugin's `append_to_file` changes a loaded buffer and reports
 whether it did; otherwise the app appends to the file. The submenu of SQL
 files loads them when it opens (`ContextMenu` submenus).
 
+**Pane focus** is handled by `ui/src/layout/PaneNavigation.tsx` during key
+capture on the window, before the editor input and local shortcuts, so it also
+works when nothing has focus. `Pane` keeps focus when its focused content is
+replaced. Rust resolves `[panes]`
+and sends the bindings in `WorkspaceInfo`. Focus events track the previous pane
+and last right-hand pane. Each pane marks its primary focus target with
+`data-pane-target`. See [ADR 0050](decisions/0050-pane-navigation.md).
+
 **Panel shortcuts** stay on the focused view. `ui/src/panelKeys.ts` maps Vim
 keys to navigation keys and shares labels with `ShortcutHelp.tsx`. Each view
 tracks its own pending sequence and clears it on blur. The header button and

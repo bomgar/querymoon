@@ -392,6 +392,7 @@ describe("ResultsPane", () => {
     fireEvent.keyDown(grid, { key: "Enter" });
     await userEvent.click(screen.getByRole("button", { name: "Close row details" }));
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(grid).toHaveFocus();
   });
 
   it("ignores row keys in an empty result", async () => {
