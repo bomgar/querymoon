@@ -43,32 +43,38 @@ export function PasswordPrompt({
   /** Rejects with why the answer could not be used (the dialog stays open). */
   onAnswer: (answer: PasswordAnswer | null) => Promise<void>;
 }) {
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const form = useDialogForm({
     defaultValues: { password: "", save: request.save },
-    onSubmitMeta: { action: "connect" } as { action: "connect" | "cancel" },
-    onSubmit: ({ value, meta }) =>
-      onAnswer(
-        meta.action === "cancel"
-          ? null
-          : { password: value.password, save: request.canSave && value.save },
-      ),
+    onSubmit: ({ value }) =>
+      onAnswer({ password: value.password, save: request.canSave && value.save }),
   });
   const save = useStore(form.store, (state) => state.values.save);
   // Stays locked once answered: the queue then removes the request.
-  const busy = useStore(form.store, (state) => state.isSubmitting || state.isSubmitSuccessful);
-  const submit = (action: "connect" | "cancel") => {
+  const submitting = useStore(
+    form.store,
+    (state) => state.isSubmitting || state.isSubmitSuccessful,
+  );
+  const busy = submitting || cancelling;
+  // Not a submit action: Escape also cancels while an answer is on its way, and
+  // overlapping submissions would share one `isSubmitting`.
+  const cancel = () => {
+    setCancelling(true);
     setError(null);
-    form.handleSubmit({ action }).catch((err: unknown) => setError(describeError(err)));
+    onAnswer(null).catch((err: unknown) => {
+      setError(describeError(err));
+      setCancelling(false);
+    });
   };
-  const cancel = () => submit("cancel");
   return (
     <Modal title={`Password for ${request.label}`} onClose={cancel}>
       <form
         className="form"
         onSubmit={(event) => {
           event.preventDefault();
-          submit("connect");
+          setError(null);
+          form.handleSubmit().catch((err: unknown) => setError(describeError(err)));
         }}
         noValidate
       >

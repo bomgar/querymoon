@@ -19,8 +19,9 @@ and keep their local state.
   checkbox fields. Dialogs use it instead of `useForm`.
 - The rules stay plain functions (`form.ts`), registered as validators.
   `revalidateLogic` shows errors from the first attempt and then follows edits.
-- Test connection and cancelling a password request are submit actions
-  (`onSubmitMeta`), so every action validates, locks and fails the same way.
+- Test connection is a submit action (`onSubmitMeta`), so it validates and locks
+  like saving. Cancelling a password request is not: it has to work while an
+  answer is on its way, and overlapping submissions share one `isSubmitting`.
 - A test result is kept with the values it is about and shown only while the
   form still holds them.
 - Backend errors stay outside the form. As form errors they would mark values
@@ -37,6 +38,10 @@ per dialog. It avoids asynchronous validation but repeats what the library does.
 Validation on submit is asynchronous, so tests wait for its errors. Test
 connection is locked while saving. The error for an empty file name now goes
 away while typing.
+
+In development, StrictMode remounts new fields and TanStack Form then resets their
+errors: after a rejected attempt, a field that appears with another engine shows
+its error only after the next edit or attempt. Production builds are unaffected.
 
 The production bundle gains about 17 kB of gzipped JavaScript. All new
 packages are MIT licensed.

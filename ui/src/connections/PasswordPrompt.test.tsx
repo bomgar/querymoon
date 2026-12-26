@@ -152,6 +152,26 @@ describe("PasswordPrompts", () => {
     expect(fake.answer).toHaveBeenCalledTimes(2);
   });
 
+  it("stays locked while cancelling when an earlier answer fails", async () => {
+    const fake = fakeSource();
+    let fail: (reason: string) => void = () => {};
+    fake.answer.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    fake.answer.mockReturnValueOnce(new Promise(() => {}));
+    render(<PasswordPrompts source={fake.source} />);
+    fake.send(request());
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(fake.answer).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("modal-backdrop"));
+    await waitFor(() => expect(fake.answer).toHaveBeenLastCalledWith(1, null));
+    await act(async () => fail("keychain locked"));
+    expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  });
+
   it("offers no keychain for passwords typed for a test", () => {
     const fake = fakeSource();
     render(<PasswordPrompts source={fake.source} />);
