@@ -390,31 +390,36 @@ describe("ConnectionDialog", () => {
     }
   });
 
-  it("drops the result of a test when a file is chosen meanwhile", async () => {
+  it("is locked while a file is being chosen", async () => {
     const fake = fakeConnectionBackend();
-    let choose: (path: string) => void = () => {};
-    let settle: (version: string) => void = () => {};
-    fake.pickFile.mockReturnValueOnce(
-      new Promise((resolve) => {
-        choose = resolve;
-      }),
-    );
-    fake.test.mockReturnValueOnce(
-      new Promise((resolve) => {
-        settle = resolve;
-      }),
-    );
     render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
     type(/Id/, "lite");
     fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "sqlite" } });
     type("Database file", "old.db");
-    fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
-    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-    await waitFor(() => expect(fake.test).toHaveBeenCalled());
-    await act(async () => choose("new.db"));
-    expect(input("Database file").value).toBe("new.db");
-    await act(async () => settle("SQLite 3"));
-    expect(screen.queryByText(/Connected:/)).toBeNull();
+    const choose = screen.getByRole("button", { name: "Choose…" });
+    const outcomes: [() => Promise<string | null>, string][] = [
+      [() => Promise.resolve(null), "old.db"],
+      [() => Promise.reject("no portal"), "old.db"],
+      [() => Promise.resolve("new.db"), "new.db"],
+    ];
+    for (const [outcome, path] of outcomes) {
+      let settle: (result: Promise<string | null>) => void = () => {};
+      fake.pickFile.mockReturnValueOnce(
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+      );
+      choose.focus();
+      fireEvent.click(choose);
+      expect(input("Database file")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      await act(async () => settle(outcome()));
+      expect(input("Database file").value).toBe(path);
+      expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+      expect(choose).toHaveFocus();
+    }
   });
 
   it("saves once and gives focus back when saving fails", async () => {

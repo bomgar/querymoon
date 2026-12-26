@@ -91,6 +91,7 @@ export function ConnectionDialog({
   const [hasStoredPassword, setHasStoredPassword] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [test, setTest] = useState<ConnectionTest | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const runTest = async (values: ConnectionForm) => {
     setTest({ values, state: "running" });
     try {
@@ -162,15 +163,20 @@ export function ConnectionDialog({
   }
 
   const chooseFile = () => {
-    backend.pickFile().then(
-      (path) => path !== null && form.setFieldValue("path", path),
-      (err: unknown) => setError(describeError(err)),
-    );
+    setChoosing(true);
+    backend
+      .pickFile()
+      .then(
+        (path) => path !== null && form.setFieldValue("path", path),
+        (err: unknown) => setError(describeError(err)),
+      )
+      .finally(() => setChoosing(false));
   };
 
-  const testing = test?.state === "running";
+  // Also while choosing a file: chosen during a save, it would be lost.
+  const locked = submitting || choosing;
   // Any edit makes new values, which the last test says nothing about.
-  const shownTest = testing || test?.values === values ? test : null;
+  const shownTest = test?.values === values ? test : null;
   const mysql = values.engine === "mysql";
   return (
     <Modal title={title} onClose={onClose}>
@@ -182,8 +188,8 @@ export function ConnectionDialog({
         }}
         noValidate
       >
-        {/* Locked while saving or testing; Cancel (outside) stays available. */}
-        <fieldset className="form-fields" disabled={submitting}>
+        {/* Cancel (outside) stays available while locked. */}
+        <fieldset className="form-fields" disabled={locked}>
           <div className="form-row">
             <form.AppField name="id">
               {(field) => (
@@ -327,14 +333,14 @@ export function ConnectionDialog({
           </p>
         )}
         <div className="modal-actions">
-          <button type="button" onClick={() => submit("test")} disabled={submitting}>
+          <button type="button" onClick={() => submit("test")} disabled={locked}>
             Test connection
           </button>
           <span className="modal-actions-spacer" />
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={submitting}>
+          <button type="submit" className="primary" disabled={locked}>
             {creating ? "Create" : "Save"}
           </button>
         </div>
