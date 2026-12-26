@@ -39,10 +39,12 @@ describe("NewSqlFileDialog", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("enter a file name");
+    expect(await screen.findByRole("alert")).toHaveTextContent("enter a file name");
     expect(create).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/File name/), { target: { value: " " } });
     expect(screen.getByRole("alert")).toHaveTextContent("enter a file name");
+    fireEvent.change(screen.getByLabelText(/File name/), { target: { value: "r" } });
+    expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.change(screen.getByLabelText(/File name/), { target: { value: "report" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");

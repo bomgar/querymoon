@@ -1,5 +1,5 @@
-import { useForm, useStore } from "@tanstack/react-form";
-import { type FormEvent, useEffect, useState } from "react";
+import { useStore } from "@tanstack/react-form";
+import { useEffect, useState } from "react";
 import {
   answerPassword,
   onPasswordRequest,
@@ -8,6 +8,7 @@ import {
   pendingPasswordRequests,
 } from "../backend";
 import { describeError } from "../errorForwarding";
+import { useDialogForm } from "./dialogForm";
 import { Modal } from "./Modal";
 
 /** Where password requests come from and go to (the backend; a fake in tests). */
@@ -42,69 +43,50 @@ export function PasswordPrompt({
   /** Rejects with why the answer could not be used (the dialog stays open). */
   onAnswer: (answer: PasswordAnswer | null) => Promise<void>;
 }) {
-  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const form = useForm({
+  const form = useDialogForm({
     defaultValues: { password: "", save: request.save },
-    onSubmit: ({ value }) =>
-      onAnswer({ password: value.password, save: request.canSave && value.save }),
+    onSubmitMeta: { action: "connect" } as { action: "connect" | "cancel" },
+    onSubmit: ({ value, meta }) =>
+      onAnswer(
+        meta.action === "cancel"
+          ? null
+          : { password: value.password, save: request.canSave && value.save },
+      ),
   });
   const save = useStore(form.store, (state) => state.values.save);
-  // Stays locked once answered: the queue then removes the request. Read here
-  // rather than in form.Subscribe, because Modal restores focus when it renders.
-  const submitting = useStore(
-    form.store,
-    (state) => state.isSubmitting || state.isSubmitSuccessful,
-  );
-  const busy = submitting || cancelling;
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  // Stays locked once answered: the queue then removes the request.
+  const busy = useStore(form.store, (state) => state.isSubmitting || state.isSubmitSuccessful);
+  const submit = (action: "connect" | "cancel") => {
     setError(null);
-    form.handleSubmit().catch((err: unknown) => setError(describeError(err)));
+    form.handleSubmit({ action }).catch((err: unknown) => setError(describeError(err)));
   };
-  const cancel = () => {
-    setCancelling(true);
-    setError(null);
-    onAnswer(null).catch((err: unknown) => {
-      setError(describeError(err));
-      setCancelling(false);
-    });
-  };
+  const cancel = () => submit("cancel");
   return (
     <Modal title={`Password for ${request.label}`} onClose={cancel}>
-      <form className="form" onSubmit={submit} noValidate>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit("connect");
+        }}
+        noValidate
+      >
         {request.wrong && (
           <p className="form-error" role="alert">
             The password was rejected. Enter it again.
           </p>
         )}
         <p className="form-hint">{request.target}</p>
-        <form.Field name="password">
+        <form.AppField name="password">
           {(field) => (
-            <label className="form-field">
-              <span className="form-label">Password</span>
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value)}
-              />
-            </label>
+            <field.TextField label="Password" type="password" autoComplete="current-password" />
           )}
-        </form.Field>
+        </form.AppField>
         {request.canSave && (
-          <form.Field name="save">
-            {(field) => (
-              <label className="form-check">
-                <input
-                  type="checkbox"
-                  checked={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.checked)}
-                />
-                Save in keychain
-              </label>
-            )}
-          </form.Field>
+          <form.AppField name="save">
+            {(field) => <field.CheckboxField label="Save in keychain" />}
+          </form.AppField>
         )}
         <p className="form-hint">
           {request.canSave && save

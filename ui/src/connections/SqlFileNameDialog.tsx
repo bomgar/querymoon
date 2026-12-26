@@ -1,6 +1,7 @@
-import { useForm, useStore } from "@tanstack/react-form";
+import { revalidateLogic, useStore } from "@tanstack/react-form";
 import { type FormEvent, useRef, useState } from "react";
 import { describeError } from "../errorForwarding";
+import { useDialogForm } from "./dialogForm";
 import { Modal } from "./Modal";
 
 /** The part of a file name before `.sql` (case ignored). */
@@ -32,20 +33,16 @@ export function SqlFileNameDialog({
   onDone: (path: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const form = useForm({
+  const form = useDialogForm({
     defaultValues: { name: initial },
+    validationLogic: revalidateLogic(),
     onSubmit: async ({ value }) => onDone(await submit(value.name)),
   });
-  // Stays locked once submitted: the caller closes the dialog. Read here rather
-  // than in form.Subscribe, because Modal restores focus when it renders.
+  // Stays locked once submitted: the caller closes the dialog.
   const busy = useStore(form.store, (state) => state.isSubmitting || state.isSubmitSuccessful);
   const input = useRef<HTMLInputElement>(null);
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!form.state.values.name.trim()) {
-      setError("enter a file name");
-      return;
-    }
     setError(null);
     form.handleSubmit().catch((err: unknown) => setError(describeError(err)));
   };
@@ -61,19 +58,16 @@ export function SqlFileNameDialog({
       }}
     >
       <form className="form" onSubmit={onSubmit} noValidate>
-        <form.Field name="name">
+        <form.AppField
+          name="name"
+          validators={{
+            onDynamic: ({ value }) => (value.trim() ? undefined : "enter a file name"),
+          }}
+        >
           {(field) => (
-            <label className="form-field">
-              <span className="form-label">File name (.sql is added)</span>
-              <input
-                ref={input}
-                value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value)}
-                spellCheck={false}
-              />
-            </label>
+            <field.TextField ref={input} label="File name (.sql is added)" spellCheck={false} />
           )}
-        </form.Field>
+        </form.AppField>
         <p className="form-hint">{hint}</p>
         {error && (
           <p className="form-error" role="alert">

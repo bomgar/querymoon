@@ -80,13 +80,18 @@ describe("ConnectionDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("no portal");
   });
 
-  it("shows validation errors only after an attempt", () => {
+  it("shows validation errors only after an attempt", async () => {
     const fake = fakeConnectionBackend();
     render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.queryByText("required")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(screen.getAllByText("required")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findAllByText("required")).toHaveLength(2);
+    // The rejected attempt leaves the focus and the buttons as they were.
+    const testButton = screen.getByRole("button", { name: "Test connection" });
+    testButton.focus();
+    await act(async () => fireEvent.click(testButton));
+    expect(testButton).toBeEnabled();
+    expect(testButton).toHaveFocus();
     expect(fake.save).not.toHaveBeenCalled();
     expect(fake.test).not.toHaveBeenCalled();
   });
@@ -152,7 +157,6 @@ describe("ConnectionDialog", () => {
     type("User", "me");
     type("Password", "pw");
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Testing…");
     expect(await screen.findByText("Connected: PostgreSQL 17.2")).toBeInTheDocument();
     expect(fake.test).toHaveBeenCalledWith("pg", expect.anything(), "pw");
     // Editing clears the result.
@@ -202,7 +206,7 @@ describe("ConnectionDialog", () => {
     const testButton = screen.getByRole("button", { name: "Test connection" });
     testButton.focus();
     fireEvent.click(testButton);
-    expect(screen.getByRole("status")).toHaveTextContent("Testing…");
+    expect(await screen.findByText("Testing…")).toBeInTheDocument();
     for (const control of locked()) {
       expect(control).toBeDisabled();
     }
@@ -230,7 +234,7 @@ describe("ConnectionDialog", () => {
         settle = resolve;
       }),
     );
-    fireEvent.click(testButton);
+    await act(async () => fireEvent.click(testButton));
     const cancel = screen.getByRole("button", { name: "Cancel" });
     cancel.focus();
     await act(async () => settle("PostgreSQL 17.2"));
@@ -305,13 +309,13 @@ describe("ConnectionDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
   });
 
-  it("updates the errors while typing once an attempt was made", () => {
+  it("updates the errors while typing once an attempt was made", async () => {
     const fake = fakeConnectionBackend();
     render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
     type(/^Port/, "0");
     expect(screen.queryByText("1–65535")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-    expect(screen.getByText("1–65535")).toBeInTheDocument();
+    expect(await screen.findByText("1–65535")).toBeInTheDocument();
     type(/^Port/, "5433");
     expect(screen.queryByText("1–65535")).toBeNull();
     type(/^Host/, " ");
@@ -371,6 +375,7 @@ describe("ConnectionDialog", () => {
     type("Database file", "old.db");
     fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(fake.test).toHaveBeenCalled());
     await act(async () => choose("new.db"));
     expect(input("Database file").value).toBe("new.db");
     await act(async () => settle("SQLite 3"));

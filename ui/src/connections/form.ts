@@ -16,15 +16,10 @@ export function isServer(form: ConnectionForm): form is ConnectionForm & { engin
   return form.engine !== "sqlite";
 }
 
-/**
- * The form after choosing another engine: a port that was the old engine's
- * default becomes the new one's.
- */
-export function withEngine(form: ConnectionForm, engine: Engine): ConnectionForm {
+/** The port after choosing another engine: a default port becomes the new engine's. */
+export function portFor(engine: Engine, port: string): string {
   const defaults: string[] = Object.values(DEFAULT_PORTS);
-  const port =
-    engine !== "sqlite" && defaults.includes(form.port) ? DEFAULT_PORTS[engine] : form.port;
-  return { ...form, engine, port };
+  return engine !== "sqlite" && defaults.includes(port) ? DEFAULT_PORTS[engine] : port;
 }
 
 /** Everything the connection dialog edits, as strings where inputs need them. */

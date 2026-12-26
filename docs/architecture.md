@@ -43,10 +43,10 @@ The shared `ui/src/connections/Modal.tsx` uses Radix Dialog for keyboard navigat
 focus containment and stacked prompts. The app restores focus to the previous
 control when a prompt closes. See [ADR 0042](decisions/0042-radix-dialog.md).
 
-The connection, password and SQL file name dialogs keep their values and submission
-state in TanStack Form. Connection validation, engine defaults, password handling and
-wire conversion are plain functions in `ui/src/connections/form.ts`. Connection tests
-and the queue of password requests stay outside the form. See
+The connection, password and SQL file name dialogs use TanStack Form through the
+shared hook and fields in `ui/src/connections/dialogForm.tsx`. Connection validation,
+engine defaults, password handling and wire conversion are plain functions in
+`ui/src/connections/form.ts`. The queue of password requests stays outside the form. See
 [ADR 0050](decisions/0050-tanstack-form.md).
 
 The tree and grid pass their target coordinates and action groups to

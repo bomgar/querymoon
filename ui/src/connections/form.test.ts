@@ -5,11 +5,11 @@ import {
   formFromDetails,
   idError,
   passwordChange,
+  portFor,
   takesPassword,
   testPassword,
   toConfig,
   validate,
-  withEngine,
 } from "./form";
 
 const pg = (patch: Partial<ConnectionForm> = {}): ConnectionForm => ({
@@ -75,10 +75,10 @@ describe("connection form", () => {
   });
 
   it("switches default ports with the engine", () => {
-    expect(withEngine(pg(), "mysql")).toMatchObject({ engine: "mysql", port: "3306" });
-    expect(withEngine(pg({ engine: "mysql", port: "3306" }), "postgres").port).toBe("5432");
-    expect(withEngine(pg({ port: "6000" }), "mysql").port).toBe("6000");
-    expect(withEngine(pg(), "sqlite")).toMatchObject({ engine: "sqlite", port: "5432" });
+    expect(portFor("mysql", "5432")).toBe("3306");
+    expect(portFor("postgres", "3306")).toBe("5432");
+    expect(portFor("mysql", "6000")).toBe("6000");
+    expect(portFor("sqlite", "5432")).toBe("5432");
   });
 
   it("builds configs", () => {

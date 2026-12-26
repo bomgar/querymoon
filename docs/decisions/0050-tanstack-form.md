@@ -15,23 +15,30 @@ asynchronous submission. We already use TanStack Virtual (ADR 0041).
 Confirmations, the transaction prompt and informational dialogs have no fields
 and keep their local state.
 
-- The form holds the values and the submission state. `form.ts` keeps
-  validation, engine defaults, password handling and wire conversion as plain
-  functions.
-- Dialogs call the validation helper themselves instead of registering it as a
-  form validator. Errors appear in the same render as the attempt, and Test
-  connection needs them without submitting. TanStack Form validates
-  asynchronously on submit, and its synchronous entry point is private.
-- Backend errors stay outside the form: they do not make its values invalid.
-- Connection tests and the queue of password requests stay outside the form.
-  Every edit clears the test result, and drops one that is still on its way.
+- `dialogForm.tsx` creates one form hook with the app's text, select and
+  checkbox fields. Dialogs use it instead of `useForm`.
+- The rules stay plain functions (`form.ts`), registered as validators.
+  `revalidateLogic` shows errors from the first attempt and then follows edits.
+- Test connection and cancelling a password request are submit actions
+  (`onSubmitMeta`), so every action validates, locks and fails the same way.
+- A test result is kept with the values it is about and shown only while the
+  form still holds them.
+- Backend errors stay outside the form. As form errors they would mark values
+  invalid that may be fine to submit again.
 - Dialogs read the submission state with `useStore`, not `form.Subscribe`.
   `Modal` restores focus when it renders (ADR 0042), so it has to render when
   a button is disabled or enabled.
 
+Rejected: calling the validation helper by hand and keeping an "attempted" flag
+per dialog. It avoids asynchronous validation but repeats what the library does.
+
 ## Consequences
 
-The production bundle gains about 15 kB of gzipped JavaScript. All new
+Validation on submit is asynchronous, so tests wait for its errors. Test
+connection is locked while saving. The error for an empty file name now goes
+away while typing.
+
+The production bundle gains about 17 kB of gzipped JavaScript. All new
 packages are MIT licensed.
 
 TanStack Form includes a client for its devtools that offers form state,
