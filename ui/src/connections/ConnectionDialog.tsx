@@ -116,6 +116,7 @@ export function ConnectionDialog({
       if (meta.action === "test") {
         return runTest(value);
       }
+      setError(null);
       await backend.save(
         value.id,
         creating,
@@ -177,7 +178,6 @@ export function ConnectionDialog({
   };
 
   const submit = (action: "save" | "test") => {
-    setError(null);
     form.handleSubmit({ action }).catch((err: unknown) => setError(describeError(err)));
   };
 

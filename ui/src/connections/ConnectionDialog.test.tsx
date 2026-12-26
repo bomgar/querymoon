@@ -309,6 +309,36 @@ describe("ConnectionDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
   });
 
+  it("keeps a save error through testing until a valid save retry", async () => {
+    const fake = fakeConnectionBackend(pgDetails);
+    fake.save.mockRejectedValueOnce("disk full");
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    const save = await screen.findByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    expect(await screen.findByText("disk full")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await screen.findByText(/Connected:/);
+    expect(screen.getByText("disk full")).toBeInTheDocument();
+
+    type(/^Host/, "");
+    await act(async () => fireEvent.click(save));
+    expect(screen.getByText("disk full")).toBeInTheDocument();
+    expect(fake.save).toHaveBeenCalledTimes(1);
+
+    type(/^Host/, "db");
+    fireEvent.click(save);
+    await waitFor(() => expect(fake.save).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("disk full")).toBeNull();
+  });
+
   it("updates the errors while typing once an attempt was made", async () => {
     const fake = fakeConnectionBackend();
     render(<ConnectionDialog backend={fake.backend} onClose={vi.fn()} onSaved={vi.fn()} />);
