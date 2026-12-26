@@ -8,7 +8,7 @@ use querymoon_db::config::ConnectionId;
 use querymoon_db::driver::TokenSource;
 use querymoon_lsp::execute::BoxFuture;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -77,6 +77,8 @@ struct State {
     next_id: u64,
     closing: bool,
     approved: HashMap<ConnectionId, Key>,
+    // Only saved commands follow filesystem changes. Test may use a draft.
+    saved: HashSet<Key>,
 }
 
 /// The tokens in memory and the commands running for new ones.
@@ -275,9 +277,30 @@ impl Tokens {
     /// The connection changed to `current` (`None`: deleted, or another
     /// password source): drops its other tokens and cancels their runs.
     pub fn retain(&self, connection: &ConnectionId, current: Option<&Key>) {
-        let obsolete = |key: &Key| key.connection == *connection && Some(key) != current;
-        self.cancel_where(obsolete);
+        self.discard(|key| key.connection == *connection && Some(key) != current);
+        if let Some(key) = current {
+            self.track(key);
+        }
+    }
+
+    /// Remember a saved command even after its session disconnects.
+    pub fn track(&self, key: &Key) {
+        self.state().saved.insert(key.clone());
+    }
+
+    /// Revoke removed or replaced commands. Read files outside the state lock.
+    pub fn reconcile(&self, current: impl Fn(&Key) -> bool) {
+        let mut removed = self.state().saved.clone();
+        removed.retain(|key| !current(key));
+        if !removed.is_empty() {
+            self.discard(|key| removed.contains(key));
+        }
+    }
+
+    fn discard(&self, obsolete: impl Fn(&Key) -> bool) {
+        self.cancel_where(&obsolete);
         let mut state = self.state();
+        state.saved.retain(|key| !obsolete(key));
         state.tokens.retain(|key, _| !obsolete(key));
         state.approved.retain(|_, key| !obsolete(key));
     }

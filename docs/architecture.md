@@ -239,7 +239,9 @@ driver asks for another one once when the server rejects the login
 actions share a run. A pending run waits for `password_command_approve` with its
 run ID before `password_command::run` executes the program. Approval is in memory
 for that connection, server, command and working directory. The backend checks the
-saved configuration again after login before handing out the session.
+saved configuration again after login before handing out the session. The watcher
+revokes tokens and approvals for removed or replaced commands even after disconnect.
+Unsaved Test commands stay independent of file changes.
 The tree reloads a connection whose files changed with `connection_reload_children`,
 which never runs a command. `password-command` events show the run in the window, and
 `password_command_cancel` ends it. Exiting ends all runs.

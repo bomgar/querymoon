@@ -615,6 +615,14 @@ impl Connections {
         })
     }
 
+    fn saved_command(&self, key: &Key) -> bool {
+        self.store
+            .load(&key.connection)
+            .ok()
+            .and_then(|config| self.token_source(&key.connection, &config))
+            .is_some_and(|source| source.key == *key)
+    }
+
     /// Password commands that are running.
     #[must_use]
     pub fn password_commands(&self) -> Vec<PasswordCommand> {
@@ -887,6 +895,7 @@ impl Connections {
             let saved = self.store.load(id).map_err(store_err)?;
             let config = self.active_config(id, saved.clone());
             if let Some(source) = self.token_source(id, &config) {
+                self.tokens.track(&source.key);
                 let target = self.target(id, &config, Credentials::Tokens(Arc::new(source)));
                 return match Session::connect_as(&target, asking).await {
                     Ok(session) => Ok(Some((saved, session))),
@@ -1025,6 +1034,7 @@ impl Connections {
     /// dependants; they go back to the configured database. Returns whether
     /// any session was dropped.
     pub async fn reconcile(&self) -> bool {
+        self.tokens.reconcile(|key| self.saved_command(key));
         let mut dropped = Vec::new();
         let mut open = self.open.lock().await;
         open.retain(|id, o| {
@@ -1359,6 +1369,9 @@ impl Connections {
     ) -> Result<String, String> {
         let id = parse_id(raw_id)?;
         if let Some(source) = self.token_source(&id, config) {
+            if self.saved_command(&source.key) {
+                self.tokens.track(&source.key);
+            }
             let target = self.target(&id, config, Credentials::Tokens(Arc::new(source)));
             return querymoon_db::driver::test_connection(&target)
                 .await
@@ -3699,6 +3712,43 @@ mod tests {
                 .is_connected(&ConnectionId::new("local").unwrap())
                 .await
         );
+    }
+
+    #[tokio::test]
+    async fn disk_deletion_revokes_disconnected_commands_but_keeps_drafts() {
+        use querymoon_db::driver::TokenSource as _;
+        let f = fixture();
+        let connections = &f.connections;
+        approve_commands(connections);
+        let config = postgres(PasswordSource::Command(vec!["echo".into(), "test".into()]));
+        let id = create(&f, "pg", &config);
+        let source = connections.token_source(&id, &config).unwrap();
+        assert!(connections.test("pg", &config, None).await.is_err());
+        assert_eq!(source.known().as_deref(), Some("test"));
+        connections.disconnect("pg").await.unwrap();
+        connections.store().delete(&id).unwrap();
+        connections.reconcile().await;
+        assert_eq!(source.known(), None);
+        connections.store().create(&id, &config).unwrap();
+        let weak = Arc::downgrade(connections);
+        connections.on_password_command(Arc::new(move |event| {
+            if let crate::tokens::PasswordCommandEvent::Started(run) = event {
+                assert!(run.needs_approval);
+                weak.upgrade().unwrap().cancel_password_command(run.run_id);
+            }
+        }));
+        assert_eq!(
+            source.fetch(None).await,
+            Err(crate::tokens::CANCELLED.into())
+        );
+
+        approve_commands(connections);
+        assert!(connections.test("draft", &config, None).await.is_err());
+        connections.reconcile().await;
+        let draft = connections
+            .token_source(&ConnectionId::new("draft").unwrap(), &config)
+            .unwrap();
+        assert_eq!(draft.known().as_deref(), Some("test"));
     }
 
     #[tokio::test]

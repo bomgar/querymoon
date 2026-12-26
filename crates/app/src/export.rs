@@ -95,14 +95,22 @@ impl Exports {
     pub async fn cancel(&self, id: u64) {
         let canceller = lock(&self.running).get(&id).and_then(|r| {
             r.cancelled.store(true, Ordering::SeqCst);
-            r.canceller.clone()
+            Some((r.canceller.clone()?, Arc::clone(&r.cancelled)))
         });
-        if let Some(canceller) = canceller {
-            // MySQL logs in to cancel, which may need a new token.
-            if !canceller.cancel().await && canceller.renew_token().await.is_ok() {
-                canceller.cancel().await;
-            }
+        if let Some((canceller, flag)) = canceller
+            && !canceller.cancel().await
+            && canceller.renew_token().await.is_ok()
+            && self.still_running(id, &flag)
+        {
+            canceller.cancel().await;
         }
+    }
+
+    // Browser login may outlast the export, even allowing its ID to be reused.
+    fn still_running(&self, id: u64, flag: &Arc<AtomicBool>) -> bool {
+        lock(&self.running)
+            .get(&id)
+            .is_some_and(|run| run.canceller.is_some() && Arc::ptr_eq(&run.cancelled, flag))
     }
 
     /// Exports `request`; `progress` gets the number of rows written so far.
@@ -201,6 +209,9 @@ impl Exports {
             Ok((file, rows))
         }
         .await;
+        if let Some(running) = lock(&self.running).get_mut(&id) {
+            running.canceller = None;
+        }
         session.close().await;
         outcome
     }
@@ -399,6 +410,8 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), started.notified())
             .await
             .expect("the export did not start writing");
+        let original = Arc::clone(&lock(&exports.running)[&7].cancelled);
+        assert!(exports.still_running(7, &original));
         exports.cancel(7).await;
         let err = tokio::time::timeout(Duration::from_secs(10), running)
             .await
@@ -408,6 +421,16 @@ mod tests {
         assert_eq!(err, "Export cancelled");
         assert_eq!(std::fs::read_to_string(&req.path).unwrap(), "previous");
         assert_no_side_effects(dir.path());
+        // A delayed token renewal must skip both completed and replaced exports.
+        assert!(!exports.still_running(7, &original));
+        lock(&exports.running).insert(
+            7,
+            Running {
+                cancelled: Arc::default(),
+                canceller: Some(Canceller::Sqlite(Arc::default())),
+            },
+        );
+        assert!(!exports.still_running(7, &original));
         exports.cancel(99).await; // Unknown ids are ignored.
     }
 
