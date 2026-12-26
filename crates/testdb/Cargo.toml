@@ -1,0 +1,16 @@
+[package]
+name = "querymoon-testdb"
+description = "Database servers in containers for querymoon's tests (dev-dependency only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Without TLS to the Docker daemon: a local socket needs none.
+testcontainers = { version = "0.29.2", default-features = false }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
+
+[lints]
+workspace = true

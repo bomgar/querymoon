@@ -1,4 +1,4 @@
-# 0048. Keyboard focus across application panes
+# 0050. Keyboard focus across application panes
 
 - Status: Accepted
 - Date: 2026-12-24

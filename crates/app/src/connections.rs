@@ -2632,7 +2632,6 @@ mod tests {
     #[tokio::test]
     async fn a_connect_in_flight_does_not_outlive_a_switch_or_disconnect() {
         let Some((config, right)) = test_server(PasswordSource::Prompt) else {
-            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
         };
         let f = fixture();
@@ -2936,58 +2935,43 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
-    /// The PostgreSQL test server (`QUERYMOON_TEST_POSTGRES_URL`, e.g.
-    /// `postgres://user:password@host:port/db`): a config with `source`, and the
-    /// right password.
+    /// The PostgreSQL test server: a config with `source`, and the right password.
     fn test_server(source: PasswordSource) -> Option<(ConnectionConfig, String)> {
-        let url = std::env::var("QUERYMOON_TEST_POSTGRES_URL").ok()?;
-        let rest = url.split_once("://")?.1;
-        let (credentials, location) = rest.rsplit_once('@')?;
-        let (user, password) = credentials.split_once(':')?;
-        let (address, database) = location.split_once('/').unwrap_or((location, "postgres"));
-        let database = database.split('?').next().unwrap_or("postgres");
-        let (host, port) = address.rsplit_once(':').unwrap_or((address, "5432"));
+        let server = querymoon_testdb::postgres()?;
         let config = ConnectionConfig {
             name: None,
             engine: Engine::Postgres(PostgresConfig {
-                host: host.into(),
-                port: port.parse().ok()?,
-                database: database.into(),
-                user: user.into(),
+                host: server.host,
+                port: server.port,
+                database: "postgres".into(),
+                user: server.user.into(),
                 ssl_mode: SslMode::Prefer,
                 password: source,
                 default_schema: None,
             }),
         };
-        Some((config, password.to_owned()))
+        Some((config, server.password.into()))
     }
 
-    /// The MySQL test server (`QUERYMOON_TEST_MYSQL_URL`, else
-    /// `QUERYMOON_TEST_MARIADB_URL`, e.g. `mysql://user:password@host:port`): a
-    /// config with `source` and `database`, and the right password.
+    /// The MySQL test server: a config with `source` and `database`, and the
+    /// right password.
     fn mysql_server(
         source: PasswordSource,
         database: Option<&str>,
     ) -> Option<(ConnectionConfig, String)> {
-        let url = std::env::var("QUERYMOON_TEST_MYSQL_URL")
-            .or_else(|_| std::env::var("QUERYMOON_TEST_MARIADB_URL"))
-            .ok()?;
-        let rest = url.split_once("://")?.1;
-        let (credentials, address) = rest.rsplit_once('@')?;
-        let (user, password) = credentials.split_once(':')?;
-        let (host, port) = address.trim_end_matches('/').rsplit_once(':')?;
+        let server = querymoon_testdb::mysql()?;
         let config = ConnectionConfig {
             name: None,
             engine: Engine::Mysql(MysqlConfig {
-                host: host.into(),
-                port: port.parse().ok()?,
+                host: server.host,
+                port: server.port,
                 database: database.map(str::to_owned),
-                user: user.into(),
+                user: server.user.into(),
                 ssl_mode: SslMode::Prefer,
                 password: source,
             }),
         };
-        Some((config, password.to_owned()))
+        Some((config, server.password.into()))
     }
 
     /// The groups of a MySQL database with a table and a procedure `p`.
@@ -3030,7 +3014,6 @@ mod tests {
     #[tokio::test]
     async fn browses_a_mysql_server_and_asks_again_for_rejected_passwords() {
         let Some((config, right)) = mysql_server(PasswordSource::Prompt, None) else {
-            eprintln!("skipped: QUERYMOON_TEST_MYSQL_URL / QUERYMOON_TEST_MARIADB_URL not set");
             return;
         };
         let f = fixture();
@@ -3119,7 +3102,6 @@ mod tests {
     #[tokio::test]
     async fn rejected_passwords_are_asked_for_again() {
         let Some((config, right)) = test_server(PasswordSource::Prompt) else {
-            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
         };
         let f = fixture();
@@ -3159,7 +3141,6 @@ mod tests {
     #[tokio::test]
     async fn rejected_keychain_passwords_update_the_keychain() {
         let Some((config, right)) = test_server(PasswordSource::Keyring) else {
-            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
         };
         let f = fixture();
@@ -3354,7 +3335,6 @@ mod tests {
     #[tokio::test]
     async fn switches_to_another_database_of_the_server() {
         let Some((config, right)) = test_server(PasswordSource::Prompt) else {
-            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
         };
         let Engine::Postgres(pg) = &config.engine else {

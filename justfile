@@ -21,6 +21,45 @@ install:
 dev: bindings
     pnpm tauri dev
 
+# Run with disposable configuration, data, state and cache; passwords stay in memory
+dev-isolated: bindings
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$(mktemp -d)
+    # XDG ignores relative paths.
+    root=$(CDPATH= cd -- "$root" && pwd -P)
+    trap 'rm -rf "$root"' EXIT
+    export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
+    export XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
+    export QUERYMOON_SECRETS=memory
+    pnpm tauri dev
+
+# Regenerate the bundled Neovim help index (`cquit`: +qa alone exits 0 after errors)
+helptags:
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" nvim --headless -u NONE -i NONE +'try | helptags crates/nvim/runtime/doc | catch | echo v:exception | cquit | endtry' +qa
+
+# Regenerate the app icons listed in tauri.conf.json from assets/app-icon.png (assets/icon.png cut out and padded)
+icons:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    pnpm tauri icon assets/app-icon.png -o "$tmp"
+    jq -r '.bundle.icon[]' crates/app/tauri.conf.json | while read -r icon; do
+        cp "$tmp/${icon#icons/}" "crates/app/$icon"
+    done
+
+# Check architecture, decision records and bundled help without modifying the checkout
+contracts:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo metadata --locked --no-deps --format-version=1 | node scripts/contracts.test.mjs
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp crates/nvim/runtime/doc/*.txt "$tmp/"
+    (cd "$tmp" && NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" nvim --headless -u NONE -i NONE +'try | helptags . | catch | echo v:exception | cquit | endtry' +qa)
+    diff -u crates/nvim/runtime/doc/tags "$tmp/tags" || { echo "Run just helptags"; exit 1; }
+
 # Build a release binary (no installer bundles)
 build:
     pnpm tauri build --no-bundle
@@ -36,12 +75,12 @@ bundle-macos: notices
 
 # Third-party license notices for the bundles (target/notices/THIRD-PARTY-NOTICES.txt);
 # fails when a Rust or frontend production dependency has a license not accepted
-# in about.toml
+# in about.toml. From the app crate: crates/testdb is not shipped.
 notices:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p target/notices
-    cargo about generate --workspace --locked --fail \
+    cargo about generate --manifest-path crates/app/Cargo.toml --locked --fail \
         packaging/licenses/rust.hbs -o target/notices/rust.txt
     pnpm licenses list --prod --json \
         | node packaging/licenses/frontend-notices.mjs about.toml > target/notices/frontend.txt
@@ -83,16 +122,16 @@ fmt-check:
     pnpm exec biome format .
 
 # Lint and typecheck (warnings are errors)
-lint:
+lint: contracts
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     pnpm lint
     pnpm typecheck
 
-# Run all tests
+# Run all tests (database servers start in containers: needs Docker or Podman)
 test: test-rust test-ui
 
 test-rust:
-    cargo test --workspace --all-features --locked --no-fail-fast
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" cargo test --workspace --all-features --locked --no-fail-fast
 
 test-ui:
     pnpm test
@@ -102,7 +141,7 @@ coverage: coverage-rust coverage-ui
 
 coverage-rust:
     mkdir -p coverage/rust
-    cargo llvm-cov --workspace --all-features --locked \
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" cargo llvm-cov --workspace --all-features --locked \
         --ignore-filename-regex '{{rust_cov_ignore}}' \
         --lcov --output-path coverage/rust/lcov.info \
         --fail-under-lines {{coverage_min}}
@@ -124,7 +163,7 @@ coverage-summary:
 
 # Open the Rust coverage report as HTML
 coverage-html:
-    cargo llvm-cov --workspace --all-features --ignore-filename-regex '{{rust_cov_ignore}}' --open
+    NVIM_LOG_FILE="${NVIM_LOG_FILE:-/dev/null}" cargo llvm-cov --workspace --all-features --ignore-filename-regex '{{rust_cov_ignore}}' --open
 
 # (Re)build the demo SQLite database testdata/demo/demo.sqlite from testdata/demo/seed.sql
 demo-db:

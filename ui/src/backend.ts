@@ -2,12 +2,13 @@
  * Typed access to the Rust backend's Tauri commands. All frontend→backend calls go
  * through this module so they are easy to find and to mock.
  */
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActiveBuffer,
   CatalogOutline,
   ColumnKind,
+  CommandName,
   ConnectionConfig,
   ConnectionDetails,
   ConnectionStatus,
@@ -72,6 +73,8 @@ import type {
   WorkingDirSource,
   WorkspaceInfo,
 } from "./generated/bindings";
+
+const invoke: <T>(name: CommandName, args?: Record<string, unknown>) => Promise<T> = tauriInvoke;
 
 // The types the backend exchanges, generated from the Rust types (`just bindings`).
 export type {

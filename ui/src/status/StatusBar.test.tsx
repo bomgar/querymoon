@@ -18,6 +18,7 @@ describe("StatusBar", () => {
     ["default", "default"],
     ["config", "from config"],
     ["env", "from QUERYMOON_WORKING_DIR"],
+    ["disposable", "temporary — deleted on exit"],
   ] as const)("shows working dir and %s source", (source, label) => {
     const info = workspaceInfo({
       workingDir: "~/dbs",

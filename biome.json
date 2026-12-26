@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["ui/**", "packaging/licenses/*.mjs", "*.ts", "*.json", "!ui/dist"]
+    "includes": ["ui/**", "packaging/licenses/*.mjs", "*.ts", "*.json", "!ui/dist", "scripts/*.mjs"]
   },
   "formatter": {
     "enabled": true,
@@ -33,5 +33,27 @@
         "organizeImports": "on"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["ui/src/**", "!ui/src/backend.ts", "!ui/src/backend.test.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@tauri-apps/**", "**/generated/**"],
+                    "message": "Use ui/src/backend.ts for IPC and wire types (ADR 0035)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

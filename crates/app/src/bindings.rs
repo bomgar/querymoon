@@ -25,7 +25,7 @@ struct Collect<'a> {
     cfg: &'a Config,
     seen: HashSet<TypeId>,
     /// Declarations by TypeScript name, so the file is sorted and stable.
-    decls: BTreeMap<String, (TypeId, String)>,
+    decls: BTreeMap<String, String>,
 }
 
 impl TypeVisitor for Collect<'_> {
@@ -41,9 +41,10 @@ impl TypeVisitor for Collect<'_> {
             let mut decl = T::docs().unwrap_or_default();
             decl.push_str("export ");
             decl.push_str(&T::decl(self.cfg));
-            if let Some((other, _)) = self.decls.insert(name.clone(), (id, decl)) {
-                assert!(other == id, "two Rust types are named {name} in TypeScript");
-            }
+            assert!(
+                self.decls.insert(name.clone(), decl).is_none(),
+                "two Rust types are named {name} in TypeScript"
+            );
         }
         T::visit_dependencies(self);
     }
@@ -97,9 +98,14 @@ pub fn typescript() -> String {
         seen: HashSet::new(),
         decls: BTreeMap::new(),
     };
+    let names = crate::COMMAND_NAMES.join(r#"" | ""#);
+    collect.decls.insert(
+        "CommandName".into(),
+        format!(r#"export type CommandName = "{names}";"#),
+    );
     visit_roots(&mut collect);
     let mut out = HEADER.to_owned();
-    for (_, decl) in collect.decls.values() {
+    for decl in collect.decls.values() {
         // Writing to a String cannot fail.
         let _ = write!(out, "\n{decl}\n");
     }

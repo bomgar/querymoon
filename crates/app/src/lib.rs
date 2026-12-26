@@ -23,13 +23,13 @@ pub mod paths;
 pub mod result_settings;
 pub mod runtime_dir;
 pub mod search;
+pub mod secret_store;
 pub mod sql_files;
 pub mod theme;
 pub mod tree_state;
 pub mod watcher;
 pub mod workspace;
 
-use querymoon_db::secrets::{KeyringSecrets, MemorySecrets, SecretStore};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
@@ -43,7 +43,8 @@ pub fn run() {
     logging::init(std::env::var(logging::LOG_ENV).ok().as_deref());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting querymoon");
 
-    let loaded = match workspace::load(var) {
+    let runtime = create_runtime_dir(var);
+    let loaded = match workspace::load(var, runtime.as_ref()) {
         Ok(loaded) => loaded,
         Err(err) => {
             tracing::error!("{err}");
@@ -51,7 +52,7 @@ pub fn run() {
         }
     };
     let mut workspace = loaded.info;
-    let secrets = open_secrets(&mut workspace.problems);
+    let secrets = secret_store::for_workspace(&mut workspace);
     let connections = Arc::new(connections::Connections::new(
         querymoon_db::store::Store::new(&workspace.working_dir_path),
         loaded.dirs.home.clone(),
@@ -63,7 +64,6 @@ pub fn run() {
         tracing::warn!("{problem}");
     }
     let title = workspace.window_title();
-    let runtime = create_runtime_dir(var);
     let runtime_path = runtime.as_ref().map(|dir| dir.path().to_path_buf());
     let documents = querymoon_lsp::Documents::new(&workspace.working_dir_path);
     let tree_state = tree_state::TreeStateStore::new(&workspace.working_dir_path);
@@ -272,70 +272,79 @@ fn request_close(handle: &AppHandle, (guard, editor, execution): &Closer) -> boo
     )
 }
 
-/// The Tauri commands the frontend can call.
-fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        commands::workspace_info,
-        commands::editor_status,
-        commands::editor_settings,
-        commands::editor_attach,
-        commands::editor_input,
-        commands::editor_resize,
-        commands::editor_mouse,
-        commands::editor_paste,
-        commands::editor_restart,
-        commands::editor_font_fallbacks,
-        commands::editor_active_buffer,
-        commands::editor_open_file,
-        commands::connection_new_sql_file,
-        commands::sql_file_rename,
-        commands::sql_file_duplicate,
-        commands::sql_file_copy,
-        commands::sql_files_paste_plan,
-        commands::sql_file_paste,
-        commands::tree_copy_name,
-        commands::sql_file_modified,
-        commands::sql_file_delete,
-        commands::ddl_show,
-        commands::ddl_copy,
-        commands::ddl_new_file,
-        commands::ddl_append,
-        commands::connections_list,
-        commands::connection_children,
-        commands::connection_connect,
-        commands::connection_disconnect,
-        commands::connection_details,
-        commands::connection_save,
-        commands::connection_delete,
-        commands::connection_test,
-        commands::password_requests,
-        commands::password_answer,
-        commands::result_fetch,
-        commands::query_cancel,
-        commands::catalog_refresh,
-        commands::catalog_outline,
-        commands::theme_current,
-        commands::result_sort,
-        commands::result_editability,
-        commands::result_preview_edits,
-        commands::result_abort_edits,
-        commands::result_settings,
-        commands::result_settings_set,
-        commands::tree_state,
-        commands::tree_state_save,
-        commands::copy_rows,
-        commands::copy_text,
-        commands::pick_sqlite_file,
-        commands::result_export,
-        commands::export_cancel,
-        commands::connection_set_default_schema,
-        commands::connection_switch_database,
-        commands::session_state,
-        commands::session_set_auto_commit,
-        commands::transaction_end,
-        commands::app_quit,
-        commands::log_frontend
-    ]
+// Keep the TypeScript command names and Tauri dispatch in lockstep.
+macro_rules! register_commands {
+    ($($name:ident),+ $(,)?) => {
+        #[cfg(feature = "ts")]
+        const COMMAND_NAMES: &[&str] = &[$(stringify!($name)),+];
+
+        fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+            tauri::generate_handler![$(commands::$name),+]
+        }
+    };
+}
+
+register_commands! {
+    workspace_info,
+    editor_status,
+    editor_settings,
+    editor_attach,
+    editor_input,
+    editor_resize,
+    editor_mouse,
+    editor_paste,
+    editor_restart,
+    editor_font_fallbacks,
+    editor_active_buffer,
+    editor_open_file,
+    connection_new_sql_file,
+    sql_file_rename,
+    sql_file_duplicate,
+    sql_file_copy,
+    sql_files_paste_plan,
+    sql_file_paste,
+    tree_copy_name,
+    sql_file_modified,
+    sql_file_delete,
+    ddl_show,
+    ddl_copy,
+    ddl_new_file,
+    ddl_append,
+    connections_list,
+    connection_children,
+    connection_connect,
+    connection_disconnect,
+    connection_details,
+    connection_save,
+    connection_delete,
+    connection_test,
+    password_requests,
+    password_answer,
+    result_fetch,
+    query_cancel,
+    catalog_refresh,
+    catalog_outline,
+    theme_current,
+    result_sort,
+    result_editability,
+    result_preview_edits,
+    result_abort_edits,
+    result_settings,
+    result_settings_set,
+    tree_state,
+    tree_state_save,
+    copy_rows,
+    copy_text,
+    pick_sqlite_file,
+    result_export,
+    export_cancel,
+    connection_set_default_schema,
+    connection_switch_database,
+    session_state,
+    session_set_auto_commit,
+    transaction_end,
+    app_quit,
+    log_frontend,
 }
 
 /// The private runtime directory (language server socket, Lua runtime); without
@@ -372,20 +381,6 @@ fn launch_input(
             keymaps: config.keymaps.enabled(),
             icon_fonts: Arc::clone(icon_fonts),
         }),
-    }
-}
-
-/// The platform keychain, or in-memory secrets (with a visible problem) if it is
-/// unavailable.
-fn open_secrets(problems: &mut Vec<String>) -> Arc<dyn SecretStore> {
-    match KeyringSecrets::platform() {
-        Ok(keyring) => Arc::new(keyring),
-        Err(err) => {
-            problems.push(format!(
-                "{err}; passwords are kept in memory only until the app closes"
-            ));
-            Arc::new(MemorySecrets::default())
-        }
     }
 }
 

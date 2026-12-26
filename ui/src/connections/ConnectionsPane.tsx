@@ -1,3 +1,4 @@
+import { IconPlus, IconX } from "@tabler/icons-react";
 import { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -229,7 +230,7 @@ export function ConnectionsPane({
             title="New connection"
             onClick={() => setDialog({ kind: "create" })}
           >
-            +
+            <IconPlus size={12} aria-hidden="true" />
           </button>
         </>
       }
@@ -243,7 +244,7 @@ export function ConnectionsPane({
             aria-label="Dismiss"
             onClick={() => setError(null)}
           >
-            ×
+            <IconX size={12} aria-hidden="true" />
           </button>
         </div>
       )}

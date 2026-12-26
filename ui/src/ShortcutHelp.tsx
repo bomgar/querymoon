@@ -1,3 +1,4 @@
+import { IconQuestionMark } from "@tabler/icons-react";
 import { useContext, useState } from "react";
 import { Modal } from "./connections/Modal";
 import { PaneBindings } from "./layout/PaneNavigation";
@@ -63,7 +64,7 @@ export function useShortcutHelp(
           title={`${title} (?)`}
           onClick={show}
         >
-          ?
+          <IconQuestionMark size={12} aria-hidden="true" />
         </button>
         {open && (
           <Modal title={title} onClose={() => setOpen(false)}>

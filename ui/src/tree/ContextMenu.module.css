@@ -55,7 +55,7 @@
   color: var(--color-muted);
 }
 
-.item.hasSubmenu::after {
+.arrow {
+  align-self: center;
   margin-left: auto;
-  content: "▸";
 }

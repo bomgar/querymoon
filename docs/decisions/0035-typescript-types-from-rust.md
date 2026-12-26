@@ -65,6 +65,6 @@ fields or unhandled variants. One copy had already drifted (PostgreSQL's
   frontend that does not match the backend, whichever way it was started.
 - A new type sent to or from the frontend needs the derive and, if no root uses
   it yet, an entry in the root list in `crates/app/src/bindings.rs`.
-- Command names and parameters are still hand-written: a renamed command or
-  argument is not caught. tauri-specta can be considered again once it has a
-  stable Tauri 2 release.
+- 2026-12-25 (#250). The registration macro now also emits command names
+  for the generated TypeScript union. Renaming a registered command breaks
+  stale wrapper calls at type check time. Parameter keys remain hand-written.

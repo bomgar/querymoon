@@ -1,4 +1,5 @@
 import * as Menu from "@radix-ui/react-menu";
+import { IconChevronRight } from "@tabler/icons-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { describeError } from "../errorForwarding";
 import { useRestoreFocus } from "../focus";
@@ -173,7 +174,7 @@ function Submenu({
   return (
     <Menu.Sub open={open} onOpenChange={change}>
       <Menu.SubTrigger
-        className={`${styles.item} ${styles.hasSubmenu}`}
+        className={styles.item}
         disabled={disabled}
         onClick={(event) => {
           if (disabled) return;
@@ -186,6 +187,7 @@ function Submenu({
         }}
       >
         {label}
+        <IconChevronRight className={styles.arrow} size={12} aria-hidden="true" />
       </Menu.SubTrigger>
       <Menu.Portal>
         <Menu.SubContent {...placement} ref={content}>

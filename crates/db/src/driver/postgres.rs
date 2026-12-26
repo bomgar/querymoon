@@ -675,11 +675,14 @@ impl PgSession {
             )
             .await?
             .iter()
-            .map(|r| FunctionInfo {
-                schema: r.get(0),
-                name: r.get(1),
-                arguments: r.get(2),
-                result: r.get(3),
+            .filter_map(|r| {
+                Some(FunctionInfo {
+                    schema: r.get(0),
+                    name: r.get(1),
+                    // Null when the function was dropped while the query ran.
+                    arguments: r.get::<_, Option<String>>(2)?,
+                    result: r.get(3),
+                })
             })
             .collect())
     }
@@ -764,18 +767,19 @@ impl PgSession {
             .await?;
         Ok(rows
             .iter()
-            .map(|r| {
+            .filter_map(|r| {
                 let procedure: bool = r.get(1);
-                Routine {
+                Some(Routine {
                     name: r.get(0),
                     kind: if procedure {
                         RoutineKind::Procedure
                     } else {
                         RoutineKind::Function
                     },
-                    arguments: r.get(2),
+                    // Null when the routine was dropped while the query ran.
+                    arguments: r.get::<_, Option<String>>(2)?,
                     result: if procedure { None } else { r.get(3) },
-                }
+                })
             })
             .collect())
     }
@@ -905,7 +909,8 @@ impl PgSession {
                     on_delete: action(&r.get::<_, String>(6)),
                     on_update: action(&r.get::<_, String>(7)),
                 });
-                let definition: String = r.get(8);
+                // Null when the constraint was dropped while the query ran.
+                let definition: String = r.get::<_, Option<String>>(8)?;
                 let definition = match kind {
                     ConstraintKind::Check => definition.strip_prefix("CHECK "),
                     ConstraintKind::Exclusion => definition.strip_prefix("EXCLUDE "),
@@ -948,18 +953,23 @@ impl PgSession {
             .await?;
         Ok(rows
             .iter()
-            .map(|r| {
+            .filter_map(|r| {
+                // Null when the index was dropped while the query ran.
+                let columns = r
+                    .get::<_, Vec<Option<String>>>(1)
+                    .into_iter()
+                    .collect::<Option<_>>()?;
                 let predicate: Option<String> = r.get(6);
-                Index {
+                Some(Index {
                     name: r.get(0),
-                    columns: r.get(1),
+                    columns,
                     unique: r.get(2),
                     primary_key: r.get(3),
                     constraint: r.get(4),
                     method: Some(r.get(5)),
                     partial: predicate.is_some(),
                     predicate,
-                }
+                })
             })
             .collect())
     }
