@@ -104,6 +104,54 @@ describe("PasswordPrompts", () => {
     expect(fake.answer).toHaveBeenLastCalledWith(1, { password: "new", save: false });
   });
 
+  it("starts every queued prompt with fresh values", async () => {
+    const fake = fakeSource();
+    render(<PasswordPrompts source={fake.source} />);
+    fake.send(request());
+    fake.send(request({ requestId: 2, label: "Other" }));
+    fake.send(request({ requestId: 3, label: "Third", save: true }));
+    const save = () => screen.getByLabelText("Save in keychain") as HTMLInputElement;
+    fireEvent.change(password(), { target: { value: "first" } });
+    fireEvent.click(save());
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await screen.findByRole("dialog", { name: "Password for Other" });
+    expect(fake.answer).toHaveBeenLastCalledWith(1, { password: "first", save: true });
+    expect(password().value).toBe("");
+    expect(save().checked).toBe(false);
+    expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
+    fireEvent.change(password(), { target: { value: "second" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("dialog", { name: "Password for Third" });
+    expect(fake.answer).toHaveBeenLastCalledWith(2, null);
+    expect(password().value).toBe("");
+    expect(save().checked).toBe(true);
+  });
+
+  it("is locked while an answer is on its way, also a cancelled one", async () => {
+    const fake = fakeSource();
+    render(<PasswordPrompts source={fake.source} />);
+    fake.send(request());
+    for (const name of ["Connect", "Cancel"]) {
+      let fail: (reason: string) => void = () => {};
+      fake.answer.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+      );
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      fireEvent.click(button);
+      expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(screen.queryByRole("alert")).toBeNull();
+      await act(async () => fail(`${name} failed`));
+      expect(screen.getByRole("alert")).toHaveTextContent(`${name} failed`);
+      expect(button).toBeEnabled();
+      expect(button).toHaveFocus();
+    }
+    expect(fake.answer).toHaveBeenCalledTimes(2);
+  });
+
   it("offers no keychain for passwords typed for a test", () => {
     const fake = fakeSource();
     render(<PasswordPrompts source={fake.source} />);

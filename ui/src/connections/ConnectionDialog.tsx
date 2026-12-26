@@ -1,4 +1,5 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { useForm, useStore } from "@tanstack/react-form";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   type ConnectionConfig,
   type ConnectionDetails,
@@ -60,6 +61,16 @@ function Field({ label, error, children }: { label: string; error?: string; chil
   );
 }
 
+/** Props of a text input bound to a form field. */
+function text(field: { state: { value: string }; handleChange: (value: string) => void }) {
+  return {
+    value: field.state.value,
+    onChange: (event: { target: { value: string } }) => field.handleChange(event.target.value),
+  };
+}
+
+const EMPTY = emptyForm();
+
 /** Create or edit a connection. */
 export function ConnectionDialog({
   editId,
@@ -74,14 +85,37 @@ export function ConnectionDialog({
   onSaved: (id: string) => void;
 }) {
   const creating = editId === undefined;
-  const [form, setForm] = useState<ConnectionForm | null>(creating ? emptyForm() : null);
+  /** What the form starts with; `null` until the connection to edit is loaded. */
+  const [initial, setInitial] = useState<ConnectionForm | null>(creating ? EMPTY : null);
   const [hasStoredPassword, setHasStoredPassword] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [touched, setTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
+  /** Whether saving or testing was tried: errors show from then on. */
+  const [attempted, setAttempted] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ state: "idle" });
   const testing = test.state === "running";
+  /** The latest test; editing the form disowns it, so its result is dropped. */
+  const latestTest = useRef(0);
+  const clearTest = () => {
+    latestTest.current += 1;
+    setTest({ state: "idle" });
+  };
+  const form = useForm({
+    defaultValues: initial ?? EMPTY,
+    listeners: { onChange: clearTest },
+    onSubmit: async ({ value }) => {
+      await backend.save(
+        value.id,
+        creating,
+        toConfig(value),
+        passwordChange(value, hasStoredPassword),
+      );
+      onSaved(value.id);
+    },
+  });
+  // Read here rather than in form.Subscribe: Modal restores focus when it renders.
+  const values = useStore(form.store, (state) => state.values);
+  const saving = useStore(form.store, (state) => state.isSubmitting);
   useEffect(() => {
     if (editId === undefined) {
       return;
@@ -90,7 +124,7 @@ export function ConnectionDialog({
     backend.details(editId).then(
       (details) => {
         if (active) {
-          setForm(formFromDetails(details));
+          setInitial(formFromDetails(details));
           setHasStoredPassword(details.hasStoredPassword);
         }
       },
@@ -116,7 +150,7 @@ export function ConnectionDialog({
       </Modal>
     );
   }
-  if (!form) {
+  if (!initial) {
     return (
       <Modal title={title} onClose={onClose}>
         <p className="placeholder">Loading…</p>
@@ -124,24 +158,20 @@ export function ConnectionDialog({
     );
   }
 
-  const errors = validate(form);
-  const shown = touched ? errors : {};
-  const valid = Object.keys(errors).length === 0;
-  const update = (patch: Partial<ConnectionForm>) => {
-    setForm({ ...form, ...patch });
-    setTest({ state: "idle" });
+  const shown = attempted ? validate(values) : {};
+  /** Shows the errors from now on; whether there are none. */
+  const attempt = () => {
+    setAttempted(true);
+    return Object.keys(validate(form.state.values)).length === 0;
   };
-  const text = (key: keyof ConnectionForm) => ({
-    value: String(form[key]),
-    onChange: (event: { target: { value: string } }) => update({ [key]: event.target.value }),
-  });
 
   const chooseFile = () => {
     backend.pickFile().then(
       (path) => {
         if (path !== null) {
-          setForm((current) => (current ? { ...current, path } : current));
-          setTest({ state: "idle" });
+          form.setFieldValue("path", path);
+          // The field's listener is gone if the engine changed meanwhile.
+          clearTest();
         }
       },
       (err: unknown) => setSaveError(describeError(err)),
@@ -149,134 +179,182 @@ export function ConnectionDialog({
   };
 
   const runTest = () => {
-    setTouched(true);
-    if (!valid) {
+    if (!attempt()) {
       return;
     }
     // The form stays locked until the test settled, so its result belongs to
     // the form as shown.
+    clearTest();
+    const current = latestTest.current;
+    const settle = (result: TestState) => {
+      if (latestTest.current === current) {
+        setTest(result);
+      }
+    };
     setTest({ state: "running" });
-    backend.test(form.id, toConfig(form), testPassword(form)).then(
-      (version) => setTest({ state: "ok", version }),
-      (err: unknown) => setTest({ state: "failed", message: describeError(err) }),
+    const value = form.state.values;
+    backend.test(value.id, toConfig(value), testPassword(value)).then(
+      (version) => settle({ state: "ok", version }),
+      (err: unknown) => settle({ state: "failed", message: describeError(err) }),
     );
   };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    setTouched(true);
-    if (!valid) {
+    if (!attempt()) {
       return;
     }
-    setSaving(true);
     setSaveError(null);
-    backend
-      .save(form.id, creating, toConfig(form), passwordChange(form, hasStoredPassword))
-      .then(
-        () => onSaved(form.id),
-        (err: unknown) => setSaveError(describeError(err)),
-      )
-      .finally(() => setSaving(false));
+    form.handleSubmit().catch((err: unknown) => setSaveError(describeError(err)));
   };
 
-  const server = isServer(form);
-  const mysql = form.engine === "mysql";
+  const server = isServer(values);
+  const mysql = values.engine === "mysql";
   return (
     <Modal title={title} onClose={onClose}>
       <form className="form" onSubmit={submit} noValidate>
         {/* Locked while a test runs; Cancel (outside) stays available. */}
         <fieldset className="form-fields" disabled={testing}>
           <div className="form-row">
-            <Field label="Id (directory name)" error={shown.id}>
-              <input {...text("id")} disabled={!creating} spellCheck={false} />
-            </Field>
+            <form.Field name="id">
+              {(field) => (
+                <Field label="Id (directory name)" error={shown.id}>
+                  <input {...text(field)} disabled={!creating} spellCheck={false} />
+                </Field>
+              )}
+            </form.Field>
             <Field label="Display name">
-              <input {...text("name")} placeholder={form.id || "optional"} />
+              <form.Field name="name">
+                {(field) => <input {...text(field)} placeholder={values.id || "optional"} />}
+              </form.Field>
             </Field>
           </div>
           <Field label="Engine">
-            <select
-              value={form.engine}
-              onChange={(e) => {
-                setForm(withEngine(form, e.target.value as Engine));
-                setTest({ state: "idle" });
-              }}
-            >
-              <option value="postgres">PostgreSQL</option>
-              <option value="mysql">MySQL / MariaDB</option>
-              <option value="sqlite">SQLite</option>
-            </select>
+            <form.Field name="engine">
+              {(field) => (
+                <select
+                  value={field.state.value}
+                  onChange={(e) => {
+                    const next = withEngine(form.state.values, e.target.value as Engine);
+                    form.setFieldValue("port", next.port);
+                    field.handleChange(next.engine);
+                  }}
+                >
+                  <option value="postgres">PostgreSQL</option>
+                  <option value="mysql">MySQL / MariaDB</option>
+                  <option value="sqlite">SQLite</option>
+                </select>
+              )}
+            </form.Field>
           </Field>
           {server ? (
             <>
               <div className="form-row">
-                <Field label="Host" error={shown.host}>
-                  <input {...text("host")} spellCheck={false} />
-                </Field>
-                <Field label="Port" error={shown.port}>
-                  <input {...text("port")} inputMode="numeric" className="form-port" />
-                </Field>
+                <form.Field name="host">
+                  {(field) => (
+                    <Field label="Host" error={shown.host}>
+                      <input {...text(field)} spellCheck={false} />
+                    </Field>
+                  )}
+                </form.Field>
+                <form.Field name="port">
+                  {(field) => (
+                    <Field label="Port" error={shown.port}>
+                      <input {...text(field)} inputMode="numeric" className="form-port" />
+                    </Field>
+                  )}
+                </form.Field>
               </div>
               <div className="form-row">
                 <Field label={mysql ? "Default database" : "Database"}>
-                  <input
-                    {...text("database")}
-                    placeholder={mysql ? "optional" : form.user || "same as user"}
-                    spellCheck={false}
-                  />
+                  <form.Field name="database">
+                    {(field) => (
+                      <input
+                        {...text(field)}
+                        placeholder={mysql ? "optional" : values.user || "same as user"}
+                        spellCheck={false}
+                      />
+                    )}
+                  </form.Field>
                 </Field>
-                <Field label="User" error={shown.user}>
-                  <input {...text("user")} spellCheck={false} />
-                </Field>
+                <form.Field name="user">
+                  {(field) => (
+                    <Field label="User" error={shown.user}>
+                      <input {...text(field)} spellCheck={false} />
+                    </Field>
+                  )}
+                </form.Field>
               </div>
               <Field label="TLS">
-                <select
-                  value={form.sslMode}
-                  onChange={(e) => update({ sslMode: e.target.value as ConnectionForm["sslMode"] })}
-                >
-                  <option value="prefer">prefer</option>
-                  <option value="require">require</option>
-                  <option value="disable">disable</option>
-                </select>
+                <form.Field name="sslMode">
+                  {(field) => (
+                    <select
+                      value={field.state.value}
+                      onChange={(e) =>
+                        field.handleChange(e.target.value as ConnectionForm["sslMode"])
+                      }
+                    >
+                      <option value="prefer">prefer</option>
+                      <option value="require">require</option>
+                      <option value="disable">disable</option>
+                    </select>
+                  )}
+                </form.Field>
               </Field>
               <Field label="Password source">
-                <select
-                  value={form.passwordKind}
-                  onChange={(e) =>
-                    update({ passwordKind: e.target.value as ConnectionForm["passwordKind"] })
-                  }
-                >
-                  <option value="keyring">Stored in the keychain</option>
-                  <option value="prompt">Ask (keep until restart)</option>
-                  <option value="env">From an environment variable</option>
-                  <option value="none">No password</option>
-                </select>
+                <form.Field name="passwordKind">
+                  {(field) => (
+                    <select
+                      value={field.state.value}
+                      onChange={(e) =>
+                        field.handleChange(e.target.value as ConnectionForm["passwordKind"])
+                      }
+                    >
+                      <option value="keyring">Stored in the keychain</option>
+                      <option value="prompt">Ask (keep until restart)</option>
+                      <option value="env">From an environment variable</option>
+                      <option value="none">No password</option>
+                    </select>
+                  )}
+                </form.Field>
               </Field>
-              {form.passwordKind === "keyring" && (
+              {values.passwordKind === "keyring" && (
                 <>
                   <Field
                     label={
                       hasStoredPassword ? "New password (empty keeps the stored one)" : "Password"
                     }
                   >
-                    <input type="password" autoComplete="new-password" {...text("password")} />
+                    <form.Field name="password">
+                      {(field) => (
+                        <input type="password" autoComplete="new-password" {...text(field)} />
+                      )}
+                    </form.Field>
                   </Field>
                   {hasStoredPassword && (
-                    <label className="form-check">
-                      <input
-                        type="checkbox"
-                        checked={form.clearStoredPassword}
-                        onChange={(e) => update({ clearStoredPassword: e.target.checked })}
-                      />
-                      Remove the stored password
-                    </label>
+                    <form.Field name="clearStoredPassword">
+                      {(field) => (
+                        <label className="form-check">
+                          <input
+                            type="checkbox"
+                            checked={field.state.value}
+                            onChange={(e) => field.handleChange(e.target.checked)}
+                          />
+                          Remove the stored password
+                        </label>
+                      )}
+                    </form.Field>
                   )}
                 </>
               )}
-              {form.passwordKind === "prompt" && (
+              {values.passwordKind === "prompt" && (
                 <>
                   <Field label="Password">
-                    <input type="password" autoComplete="current-password" {...text("password")} />
+                    <form.Field name="password">
+                      {(field) => (
+                        <input type="password" autoComplete="current-password" {...text(field)} />
+                      )}
+                    </form.Field>
                   </Field>
                   <p className="form-hint">
                     Kept in memory until querymoon quits, never stored; asked for when connecting
@@ -284,32 +362,40 @@ export function ConnectionDialog({
                   </p>
                 </>
               )}
-              {form.passwordKind === "env" && (
-                <Field label="Environment variable" error={shown.envVar}>
-                  <input
-                    {...text("envVar")}
-                    placeholder={mysql ? "MYSQL_PWD" : "PGPASSWORD"}
-                    spellCheck={false}
-                  />
-                </Field>
+              {values.passwordKind === "env" && (
+                <form.Field name="envVar">
+                  {(field) => (
+                    <Field label="Environment variable" error={shown.envVar}>
+                      <input
+                        {...text(field)}
+                        placeholder={mysql ? "MYSQL_PWD" : "PGPASSWORD"}
+                        spellCheck={false}
+                      />
+                    </Field>
+                  )}
+                </form.Field>
               )}
             </>
           ) : (
-            <Field label="Database file" error={shown.path}>
-              <div className="form-file">
-                <input
-                  {...text("path")}
-                  placeholder="app.db, ~/data/app.db or /abs/path"
-                  spellCheck={false}
-                />
-                <button type="button" onClick={chooseFile}>
-                  Choose…
-                </button>
-              </div>
-            </Field>
+            <form.Field name="path">
+              {(field) => (
+                <Field label="Database file" error={shown.path}>
+                  <div className="form-file">
+                    <input
+                      {...text(field)}
+                      placeholder="app.db, ~/data/app.db or /abs/path"
+                      spellCheck={false}
+                    />
+                    <button type="button" onClick={chooseFile}>
+                      Choose…
+                    </button>
+                  </div>
+                </Field>
+              )}
+            </form.Field>
           )}
         </fieldset>
-        <p className="form-hint">Saved to connections/{form.id || "<id>"}/connection.toml</p>
+        <p className="form-hint">Saved to connections/{values.id || "<id>"}/connection.toml</p>
         {test.state !== "idle" && (
           <p
             className={test.state === "failed" ? "form-test form-error" : "form-test"}

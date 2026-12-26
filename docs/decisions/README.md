@@ -59,3 +59,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0047 | [Per-connection SQL history in SQLite](0047-query-history.md) | Accepted |
 | 0048 | [Tabler icons for the app UI](0048-tabler-icons.md) | Accepted |
 | 0049 | [Test databases started by the tests (Testcontainers)](0049-testcontainers.md) | Accepted |
+| 0050 | [TanStack Form for dialogs with form state](0050-tanstack-form.md) | Accepted |

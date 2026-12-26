@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { NewSqlFileDialog } from "./NewSqlFileDialog";
 
@@ -41,10 +41,52 @@ describe("NewSqlFileDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(screen.getByRole("alert")).toHaveTextContent("enter a file name");
     expect(create).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/File name/), { target: { value: " " } });
+    expect(screen.getByRole("alert")).toHaveTextContent("enter a file name");
     fireEvent.change(screen.getByLabelText(/File name/), { target: { value: "report" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
     expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+  });
+
+  it("submits once and gives focus back when creating fails", async () => {
+    let fail: (reason: string) => void = () => {};
+    const create = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+      )
+      .mockResolvedValueOnce("/w/report.sql");
+    const onCreated = vi.fn();
+    render(
+      <NewSqlFileDialog
+        connectionId="local"
+        create={create}
+        onClose={vi.fn()}
+        onCreated={onCreated}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/File name/), { target: { value: "report" } });
+    const button = screen.getByRole("button", { name: "Create" });
+    button.focus();
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    await act(async () => fail("disk full"));
+    expect(screen.getByRole("alert")).toHaveTextContent("disk full");
+    expect(button).toHaveFocus();
+    expect(create).toHaveBeenCalledTimes(1);
+
+    // Once created, it stays locked until the caller closes it.
+    fireEvent.click(button);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(button).toBeDisabled();
   });
 
   it("closes on cancel", () => {
