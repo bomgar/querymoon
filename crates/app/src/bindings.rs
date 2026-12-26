@@ -54,7 +54,7 @@ impl TypeVisitor for Collect<'_> {
 fn visit_roots(v: &mut impl TypeVisitor) {
     use crate::{
         clipboard, commands, config, connections, editing, editor, execution, export, passwords,
-        result_settings, search, sql_files, theme, tree_state, workspace,
+        result_settings, search, sql_files, theme, tokens, tree_state, workspace,
     };
     use querymoon_nvim::grid;
 
@@ -74,6 +74,7 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<connections::PasswordChange>();
     v.visit::<connections::PasswordAnswer>();
     v.visit::<passwords::PasswordRequest>();
+    v.visit::<tokens::PasswordCommandEvent>();
     v.visit::<execution::QueryEvent>();
     v.visit::<execution::SingleResult>();
     v.visit::<execution::SessionState>();

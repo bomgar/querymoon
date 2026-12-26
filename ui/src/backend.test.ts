@@ -5,6 +5,7 @@ import {
   abortEdits,
   answerPassword,
   attachEditor,
+  cancelPasswordCommand,
   cancelQuery,
   connectConnection,
   connectionChildren,
@@ -29,6 +30,7 @@ import {
   onActiveBuffer,
   onConnectionsChanged,
   onEditorStatus,
+  onPasswordCommand,
   onPasswordRequest,
   onQueryEvent,
   onQuitWithTransactions,
@@ -36,6 +38,7 @@ import {
   onTheme,
   onTreeReveal,
   openFile,
+  type PasswordCommandEvent,
   type PasswordRequest,
   pendingPasswordRequests,
   previewEdits,
@@ -43,10 +46,12 @@ import {
   quitApp,
   type RevealTarget,
   refreshCatalog,
+  reloadConnectionChildren,
   renameSqlFile,
   resizeEditor,
   restartEditor,
   resultEditability,
+  runningPasswordCommands,
   type SessionState,
   saveConnection,
   sendEditorInput,
@@ -161,6 +166,7 @@ describe("backend", () => {
     const node = { kind: "sqlFolder", connectionId: "a" } as const;
     await listConnections();
     await connectionChildren(node);
+    await reloadConnectionChildren("a");
     await connectConnection("a");
     await disconnectConnection("a");
     await connectionDetails("a");
@@ -170,6 +176,7 @@ describe("backend", () => {
     expect(calls).toEqual([
       { cmd: "connections_list", payload: {} },
       { cmd: "connection_children", payload: { node } },
+      { cmd: "connection_reload_children", payload: { id: "a" } },
       { cmd: "connection_connect", payload: { id: "a" } },
       { cmd: "connection_disconnect", payload: { id: "a" } },
       { cmd: "connection_details", payload: { id: "a" } },
@@ -372,5 +379,28 @@ describe("backend", () => {
     await emit("password-request", request);
     unlisten();
     expect(seen).toEqual([request]);
+  });
+
+  it("lists, follows and cancels password commands", async () => {
+    const run = { runId: 3, label: "Local", command: ["your-cli", "token"] };
+    const calls: unknown[] = [];
+    mockIPC(
+      (cmd, payload) => {
+        calls.push({ cmd, payload });
+        return cmd === "password_commands" ? [run] : undefined;
+      },
+      { shouldMockEvents: true },
+    );
+    await expect(runningPasswordCommands()).resolves.toEqual([run]);
+    await cancelPasswordCommand(3);
+    expect(calls).toEqual([
+      { cmd: "password_commands", payload: {} },
+      { cmd: "password_command_cancel", payload: { runId: 3 } },
+    ]);
+    const seen: PasswordCommandEvent[] = [];
+    const unlisten = await onPasswordCommand((event) => seen.push(event));
+    await emit("password-command", { state: "finished", runId: 3 });
+    unlisten();
+    expect(seen).toEqual([{ state: "finished", runId: 3 }]);
   });
 });

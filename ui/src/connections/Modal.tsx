@@ -8,11 +8,17 @@ export function Modal({
   title,
   onClose,
   onOpenAutoFocus,
+  unprompted = false,
   children,
 }: {
   title: string;
   onClose: () => void;
   onOpenAutoFocus?: (event: Event) => void;
+  /**
+   * It opens by itself, maybe while the user types: no control has the focus
+   * at first, and only the dialog's own buttons close it.
+   */
+  unprompted?: boolean;
   children: ReactNode;
 }) {
   const content = useRef<HTMLDivElement>(null);
@@ -35,7 +41,7 @@ export function Modal({
       } else if (active === dialog) {
         last.focus();
       }
-    } else if (active === dialog) {
+    } else if (active === dialog && !unprompted) {
       // The form may arrive after Radix focused the loading container.
       dialog
         .querySelector<HTMLElement>(
@@ -46,7 +52,7 @@ export function Modal({
   });
 
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+    <Dialog.Root open onOpenChange={(open) => !open && !unprompted && onClose()}>
       <Dialog.Portal>
         {/* Keep our backdrop so dismissal happens on click, and avoid injecting
             scroll-lock styles under the app's strict content security policy. */}
@@ -55,7 +61,7 @@ export function Modal({
         <div
           className={styles.backdrop}
           data-testid="modal-backdrop"
-          onClick={(event) => event.target === event.currentTarget && onClose()}
+          onClick={(event) => event.target === event.currentTarget && !unprompted && onClose()}
         >
           <Dialog.Content
             ref={content}
@@ -67,7 +73,13 @@ export function Modal({
                 lastControl.current = event.target;
               }
             }}
-            onOpenAutoFocus={onOpenAutoFocus}
+            onOpenAutoFocus={(event) => {
+              if (unprompted) {
+                event.preventDefault();
+                content.current?.focus();
+              }
+              onOpenAutoFocus?.(event);
+            }}
             onPointerDownOutside={(event) => event.preventDefault()}
           >
             <Dialog.Title className={styles.title}>{title}</Dialog.Title>

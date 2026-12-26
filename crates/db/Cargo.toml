@@ -44,5 +44,5 @@ zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-c
 querymoon-testdb = { path = "../testdb" }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util"] }
 tokio-postgres = "0.7.19"

@@ -5,8 +5,9 @@ use super::my_exec::MyExec;
 use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity};
 use super::watch::TransactionWatch;
 use super::{
-    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
-    RelationKind, Routine, RoutineKind, Sequence, TransactionState, Trigger, referential_action,
+    Asking, Column, ConnectError, Constraint, ConstraintKind, Credentials, DbError,
+    ForeignKeyTarget, Index, Relation, RelationKind, Routine, RoutineKind, Sequence,
+    TransactionState, Trigger, referential_action,
 };
 use crate::config::{MysqlConfig, SslMode};
 use mysql_async::prelude::Queryable;
@@ -24,6 +25,9 @@ const SYSTEM_DATABASES: &str = "'mysql', 'information_schema', 'performance_sche
 
 /// `ER_ACCESS_DENIED_ERROR`: wrong user or password, or a required one missing.
 const ACCESS_DENIED: u16 = 1045;
+/// `ER_ACCESS_DENIED_NO_PASSWORD_ERROR`: MariaDB for plugins that check no
+/// password of the database itself.
+const ACCESS_DENIED_NO_PASSWORD: u16 = 1698;
 /// `ER_PARSE_ERROR`: a syntax error.
 const PARSE_ERROR: u16 = 1064;
 /// `ER_UNSUPPORTED_PS`: the statement cannot be prepared (so not checked).
@@ -143,8 +147,15 @@ pub fn use_sql(database: &str) -> String {
 }
 
 /// Connection options; `tls` with TLS (certificates are not verified, like
-/// libpq's `prefer`/`require`).
-fn opts(config: &MysqlConfig, password: Option<&str>, database: Option<&str>, tls: bool) -> Opts {
+/// libpq's `prefer`/`require`). A `token` may be sent as cleartext over TLS:
+/// servers that check it elsewhere (cloud logins, PAM) ask for that.
+fn opts(
+    config: &MysqlConfig,
+    password: Option<&str>,
+    token: bool,
+    database: Option<&str>,
+    tls: bool,
+) -> Opts {
     let mut builder = OptsBuilder::default()
         .ip_or_hostname(config.host.clone())
         .tcp_port(config.port)
@@ -153,7 +164,8 @@ fn opts(config: &MysqlConfig, password: Option<&str>, database: Option<&str>, tl
         .db_name(database.map(str::to_owned))
         // Connecting to localhost would switch to the Unix socket otherwise.
         .prefer_socket(false)
-        .stmt_cache_size(0);
+        .stmt_cache_size(0)
+        .enable_cleartext_plugin(token && tls);
     if tls {
         builder = builder.ssl_opts(Some(
             SslOpts::default()
@@ -178,24 +190,47 @@ fn describe_connect(err: &mysql_async::Error) -> ConnectError {
     ConnectError {
         message: describe(err).0,
         auth_failed: matches!(err, mysql_async::Error::Server(s) if s.code == ACCESS_DENIED),
+        login_rejected: matches!(
+            err,
+            mysql_async::Error::Server(s)
+                if matches!(s.code, ACCESS_DENIED | ACCESS_DENIED_NO_PASSWORD)
+        ),
+    }
+}
+
+/// Logs in with `credentials` (see [`connect_once`]).
+async fn connect(
+    config: &MysqlConfig,
+    credentials: &Credentials,
+    asking: Asking,
+    database: Option<&str>,
+) -> Result<(Conn, Opts), ConnectError> {
+    let mut attempt = credentials.first(asking).await?;
+    loop {
+        let token = credentials.is_token();
+        match connect_once(config, attempt.password(), token, database).await {
+            Ok(connected) => return Ok(connected),
+            Err(err) => attempt = credentials.after(attempt, err, asking).await?,
+        }
     }
 }
 
 /// Connects as `ssl_mode` says: `prefer` falls back to a plain connection when
 /// the server offers no TLS. Returns the options that worked.
-async fn connect(
+async fn connect_once(
     config: &MysqlConfig,
     password: Option<&str>,
+    token: bool,
     database: Option<&str>,
 ) -> Result<(Conn, Opts), ConnectError> {
     let tls = config.ssl_mode != SslMode::Disable;
-    let first = opts(config, password, database, tls);
+    let first = opts(config, password, token, database, tls);
     match connect_with(first.clone()).await {
         Ok(conn) => Ok((conn, first)),
         Err(mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer))
             if config.ssl_mode == SslMode::Prefer =>
         {
-            let plain = opts(config, password, database, false);
+            let plain = opts(config, password, token, database, false);
             match connect_with(plain.clone()).await {
                 Ok(conn) => Ok((conn, plain)),
                 Err(err) => Err(describe_connect(&err)),
@@ -211,35 +246,74 @@ async fn connect(
 }
 
 /// Kills the query running on the execution connection, from a connection of
-/// its own (`KILL QUERY`). Holds the options and the connection id.
-#[derive(Clone, Default)]
-pub struct Killer(Arc<Mutex<Option<(Opts, u32)>>>);
+/// its own (`KILL QUERY`). Holds the options and the connection id; the login
+/// may need a newer token than the execution connection had.
+#[derive(Clone)]
+pub struct Killer {
+    target: Arc<Mutex<Option<(Opts, u32)>>>,
+    credentials: Credentials,
+}
 
 impl Killer {
+    fn new(credentials: Credentials) -> Self {
+        Self {
+            target: Arc::default(),
+            credentials,
+        }
+    }
+
     fn set(&self, target: Option<(Opts, u32)>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = target;
+        *self.target.lock().unwrap_or_else(PoisonError::into_inner) = target;
     }
 
     /// Asks the server to stop whatever runs on the execution connection. Does
     /// nothing before it opened; failures are logged (the caller then waits).
-    pub async fn kill(&self) {
+    /// `false` when it failed because the server rejected the token.
+    pub async fn kill(&self, asking: Asking) -> bool {
         let target = self
-            .0
+            .target
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let Some((opts, id)) = target else {
-            return;
+            return true;
         };
         let result = async {
-            let mut conn = connect_with(opts).await?;
-            conn.query_drop(format!("kill query {id}")).await?;
-            conn.disconnect().await
+            let mut conn = self.log_in(&opts, asking).await?;
+            conn.query_drop(format!("kill query {id}"))
+                .await
+                .map_err(|e| describe(&e))?;
+            conn.disconnect().await.map_err(|e| describe(&e))?;
+            Ok::<_, ConnectError>(())
         }
         .await;
-        if let Err(err) = result {
-            tracing::warn!("cancelling the query failed: {}", describe(&err));
+        match result {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::warn!("cancelling the query failed: {err}");
+                !(self.credentials.is_token() && err.login_rejected)
+            }
         }
+    }
+
+    async fn log_in(&self, opts: &Opts, asking: Asking) -> Result<Conn, ConnectError> {
+        let mut attempt = self.credentials.first(asking).await?;
+        loop {
+            let password = attempt.password().map(str::to_owned);
+            let opts = OptsBuilder::from_opts(opts.clone()).pass(password);
+            match connect_with(opts.into()).await {
+                Ok(conn) => return Ok(conn),
+                Err(err) => {
+                    let err = describe_connect(&err);
+                    attempt = self.credentials.after(attempt, err, asking).await?;
+                }
+            }
+        }
+    }
+
+    /// Obtains a new token after a kill was rejected.
+    pub async fn renew_token(&self) -> Result<(), DbError> {
+        self.credentials.renew().await
     }
 }
 
@@ -252,7 +326,7 @@ struct Meta {
 pub struct MySession {
     meta: tokio::sync::Mutex<Meta>,
     config: MysqlConfig,
-    password: Option<String>,
+    credentials: Credentials,
     /// MariaDB rather than MySQL (some catalog queries differ).
     mariadb: bool,
     /// The server's version for users, read once when connecting (it is asked
@@ -279,9 +353,11 @@ pub struct MySession {
 impl MySession {
     pub async fn connect(
         config: &MysqlConfig,
-        password: Option<&str>,
+        credentials: &Credentials,
+        asking: Asking,
     ) -> Result<Self, ConnectError> {
-        let (mut conn, _) = connect(config, password, config.database.as_deref()).await?;
+        let database = config.database.as_deref();
+        let (mut conn, _) = connect(config, credentials, asking, database).await?;
         let version: Option<String> = conn
             .query_first("select version()")
             .await
@@ -292,11 +368,11 @@ impl MySession {
                 used: Instant::now(),
             }),
             config: config.clone(),
-            password: password.map(str::to_owned),
+            credentials: credentials.clone(),
             mariadb: version.as_deref().is_some_and(|v| v.contains("MariaDB")),
             version: version_label(version.as_deref().unwrap_or_default()),
             exec: tokio::sync::Mutex::new(None),
-            killer: Killer::default(),
+            killer: Killer::new(credentials.clone()),
             default_database: Mutex::new(config.database.clone()),
             execution_database: Mutex::new(None),
             exec_db_stale: std::sync::atomic::AtomicBool::new(false),
@@ -329,13 +405,13 @@ impl MySession {
 
     /// The metadata connection; reconnected first when the server closed it
     /// (e.g. after `wait_timeout`).
-    async fn meta(&self) -> Result<tokio::sync::MutexGuard<'_, Meta>, DbError> {
+    async fn meta(&self, asking: Asking) -> Result<tokio::sync::MutexGuard<'_, Meta>, DbError> {
         let mut meta = self.meta.lock().await;
         let lost = meta.conn.is_disconnected()
             || (meta.used.elapsed() > IDLE_CHECK && meta.conn.ping().await.is_err());
         if lost {
             let database = self.database();
-            let (conn, _) = connect(&self.config, self.password.as_deref(), database.as_deref())
+            let (conn, _) = connect(&self.config, &self.credentials, asking, database.as_deref())
                 .await
                 .map_err(DbError::from)?;
             meta.conn = conn;
@@ -346,8 +422,16 @@ impl MySession {
 
     /// Rows of a metadata query, every value as text.
     pub(super) async fn rows(&self, sql: &str) -> Result<Vec<Vec<Option<String>>>, DbError> {
+        self.rows_as(sql, Asking::User).await
+    }
+
+    async fn rows_as(
+        &self,
+        sql: &str,
+        asking: Asking,
+    ) -> Result<Vec<Vec<Option<String>>>, DbError> {
         let rows: Vec<mysql_async::Row> = self
-            .meta()
+            .meta(asking)
             .await?
             .conn
             .query(sql)
@@ -365,14 +449,14 @@ impl MySession {
     /// the execution connection where it is until it reconnects.
     pub async fn set_default_schema(&self, database: Option<String>) -> Result<(), DbError> {
         {
-            let mut meta = self.meta().await?;
+            let mut meta = self.meta(Asking::User).await?;
             if let Some(database) = &database {
                 meta.conn
                     .query_drop(use_sql(database))
                     .await
                     .map_err(|e| describe(&e))?;
             } else {
-                let (conn, _) = connect(&self.config, self.password.as_deref(), None)
+                let (conn, _) = connect(&self.config, &self.credentials, Asking::User, None)
                     .await
                     .map_err(DbError::from)?;
                 meta.conn = conn;
@@ -438,10 +522,14 @@ impl MySession {
             self.exec_db_stale
                 .store(false, std::sync::atomic::Ordering::SeqCst);
             let database = self.database();
-            let (mut conn, opts) =
-                connect(&self.config, self.password.as_deref(), database.as_deref())
-                    .await
-                    .map_err(DbError::from)?;
+            let (mut conn, opts) = connect(
+                &self.config,
+                &self.credentials,
+                Asking::User,
+                database.as_deref(),
+            )
+            .await
+            .map_err(DbError::from)?;
             conn.query_drop(NET_WRITE_TIMEOUT)
                 .await
                 .map_err(|e| describe(&e))?;
@@ -617,9 +705,9 @@ impl MySession {
     }
 
     /// Checks a statement by preparing it on the metadata connection (nothing
-    /// runs). Statements MySQL cannot prepare are not checked.
+    /// runs). Statements MySQL cannot prepare are not checked. Background work.
     pub async fn check(&self, sql: &str) -> Result<Option<Problem>, DbError> {
-        let mut meta = self.meta().await?;
+        let mut meta = self.meta(Asking::Never).await?;
         match meta.conn.prep(sql).await {
             Ok(statement) => {
                 meta.conn.close(statement).await.map_err(|e| describe(&e))?;
@@ -633,12 +721,13 @@ impl MySession {
         self.version.clone()
     }
 
-    pub async fn schemas(&self) -> Result<Vec<String>, DbError> {
+    pub async fn schemas_as(&self, asking: Asking) -> Result<Vec<String>, DbError> {
+        let sql = format!(
+            "select schema_name from information_schema.schemata \
+             where schema_name not in ({SYSTEM_DATABASES}) order by schema_name"
+        );
         Ok(self
-            .rows(&format!(
-                "select schema_name from information_schema.schemata \
-                 where schema_name not in ({SYSTEM_DATABASES}) order by schema_name"
-            ))
+            .rows_as(&sql, asking)
             .await?
             .into_iter()
             .filter_map(|r| r.into_iter().next().flatten())
@@ -860,10 +949,11 @@ impl MySession {
         Ok(indexes)
     }
 
+    /// Background work.
     pub async fn catalog(&self) -> Result<super::catalog::Catalog, DbError> {
         use super::catalog::{Catalog, ColumnInfo, RelationInfo, SchemaCatalog};
         let mut schemas: Vec<SchemaCatalog> = self
-            .schemas()
+            .schemas_as(Asking::Never)
             .await?
             .into_iter()
             .map(|name| SchemaCatalog {
@@ -871,9 +961,8 @@ impl MySession {
                 relations: Vec::new(),
             })
             .collect();
-        let rows = self
-            .rows(&format!(
-                "select t.table_schema, t.table_name, t.table_type, t.table_comment, \
+        let sql = format!(
+            "select t.table_schema, t.table_name, t.table_type, t.table_comment, \
                  c.column_name, c.column_type, c.is_nullable = 'YES', c.column_key = 'PRI', \
                  c.column_default, c.column_comment \
                  from information_schema.tables t \
@@ -882,8 +971,8 @@ impl MySession {
                  where t.table_schema not in ({SYSTEM_DATABASES}) \
                    and t.table_type <> 'SEQUENCE' \
                  order by t.table_schema, t.table_name, c.ordinal_position"
-            ))
-            .await?;
+        );
+        let rows = self.rows_as(&sql, Asking::Never).await?;
         for row in rows {
             let mut r = row.into_iter();
             let mut next = || r.next().flatten();
@@ -931,7 +1020,7 @@ impl MySession {
     /// The database unqualified names refer to on the metadata connection.
     async fn current_database(&self) -> Result<Option<String>, DbError> {
         Ok(self
-            .rows("select database()")
+            .rows_as("select database()", Asking::Never)
             .await?
             .into_iter()
             .next()
@@ -941,9 +1030,8 @@ impl MySession {
     /// Stored functions of the user's databases, and built-in functions.
     async fn functions(&self) -> Result<Vec<super::catalog::FunctionInfo>, DbError> {
         use super::catalog::FunctionInfo;
-        let rows = self
-            .rows(&format!(
-                "select r.routine_schema, r.routine_name, \
+        let sql = format!(
+            "select r.routine_schema, r.routine_name, \
                  coalesce((select group_concat(concat(p.parameter_name, ' ', p.dtd_identifier) \
                                   order by p.ordinal_position separator ', ') \
                            from information_schema.parameters p \
@@ -955,8 +1043,8 @@ impl MySession {
                  where r.routine_type = 'FUNCTION' \
                    and r.routine_schema not in ({SYSTEM_DATABASES}) \
                  order by r.routine_name, r.routine_schema"
-            ))
-            .await?;
+        );
+        let rows = self.rows_as(&sql, Asking::Never).await?;
         let mut functions: Vec<FunctionInfo> = rows
             .into_iter()
             .map(|row| {
@@ -1517,7 +1605,7 @@ mod tests {
 
     #[test]
     fn options_carry_settings_and_password() {
-        let opts = opts(&config(), Some("pw"), Some("shop"), true);
+        let opts = opts(&config(), Some("pw"), false, Some("shop"), true);
         assert_eq!(opts.ip_or_hostname(), "db");
         assert_eq!(opts.tcp_port(), 3307);
         assert_eq!(opts.user(), Some("me"));
@@ -1525,7 +1613,11 @@ mod tests {
         assert_eq!(opts.db_name(), Some("shop"));
         assert!(opts.ssl_opts().is_some());
         assert!(!opts.prefer_socket());
-        let plain = super::opts(&config(), None, None, false);
+        // Only tokens go as cleartext, and only through TLS.
+        assert!(!opts.enable_cleartext_plugin());
+        assert!(super::opts(&config(), Some("t"), true, None, true).enable_cleartext_plugin());
+        assert!(!super::opts(&config(), Some("t"), true, None, false).enable_cleartext_plugin());
+        let plain = super::opts(&config(), None, false, None, false);
         assert_eq!(plain.pass(), None);
         assert_eq!(plain.db_name(), None);
         assert!(plain.ssl_opts().is_none());
@@ -1576,7 +1668,7 @@ mod tests {
             ssl_mode: SslMode::Disable,
             ..config()
         };
-        let Err(err) = MySession::connect(&config, None).await else {
+        let Err(err) = MySession::connect(&config, &None.into(), Asking::User).await else {
             panic!("connecting to port 1 should fail");
         };
         assert!(
@@ -1585,6 +1677,7 @@ mod tests {
             "{err}"
         );
         assert!(!err.auth_failed);
-        Killer::default().kill().await; // Nothing to kill: no-op.
+        // Nothing to kill: no-op.
+        assert!(Killer::new(None.into()).kill(Asking::User).await);
     }
 }

@@ -125,6 +125,35 @@ describe("ConnectionDialog", () => {
     });
   });
 
+  it("takes a password command and tests with it", async () => {
+    const config = structuredClone(pgDetails.config);
+    if (config.engine.engine !== "sqlite") {
+      config.engine.password = { kind: "command", var: ["your-cli", "a b"] };
+    }
+    const fake = fakeConnectionBackend({ ...pgDetails, hasStoredPassword: false, config });
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    await screen.findByLabelText("Command");
+    expect(input("Command").value).toBe("your-cli 'a b'");
+    type("Command", "your-cli 'open");
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(input("Command")).toHaveAccessibleDescription(/quote is not closed/);
+    expect(fake.test).not.toHaveBeenCalled();
+    type("Command", "your-cli token");
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await screen.findByText(/Connected/);
+    expect(fake.test.mock.calls[0]?.[1].engine).toMatchObject({
+      password: { kind: "command", var: ["your-cli", "token"] },
+    });
+    expect(fake.test.mock.calls[0]?.[2]).toBeNull();
+  });
+
   it("offers a password that is asked for and kept until restart", async () => {
     const fake = fakeConnectionBackend();
     const onSaved = vi.fn();

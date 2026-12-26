@@ -504,7 +504,7 @@ pub(super) mod tests {
                 password: PasswordSource::Keyring,
                 default_schema: None,
             },
-            password: Some(server.password.into()),
+            password: Some(server.password.to_owned()).into(),
         })
     }
 
@@ -522,7 +522,7 @@ pub(super) mod tests {
                     ssl_mode: SslMode::Prefer,
                     password: PasswordSource::Keyring,
                 },
-                password: Some(server.password.into()),
+                password: Some(server.password.to_owned()).into(),
             })
     }
 

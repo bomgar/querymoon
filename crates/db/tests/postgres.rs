@@ -4,13 +4,14 @@
 use querymoon_db::config::{PasswordSource, PostgresConfig, SslMode};
 use querymoon_db::driver::{
     COMMIT_OUTCOME_UNKNOWN, CellValues, Column, ColumnKind, ConnectTarget, Constraint,
-    ConstraintKind, DdlObject, FAILED_TRANSACTION, ForeignKeyTarget, Index, LOST_TRANSACTION,
-    MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn,
-    Routine, RoutineKind, Sequence, Session, TransactionState, Trigger, test_connection,
+    ConstraintKind, Credentials, DdlObject, FAILED_TRANSACTION, ForeignKeyTarget, Index,
+    LOST_TRANSACTION, MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind,
+    ResultColumn, Routine, RoutineKind, Sequence, Session, TransactionState, Trigger,
+    test_connection,
 };
 use std::time::Duration;
 
-fn target() -> Option<(PostgresConfig, Option<String>)> {
+fn target() -> Option<(PostgresConfig, Credentials)> {
     let server = querymoon_testdb::postgres()?;
     let config = PostgresConfig {
         host: server.host,
@@ -21,7 +22,7 @@ fn target() -> Option<(PostgresConfig, Option<String>)> {
         password: PasswordSource::Keyring,
         default_schema: None,
     };
-    Some((config, Some(server.password.into())))
+    Some((config, Some(server.password.to_owned()).into()))
 }
 
 macro_rules! require_postgres {
@@ -470,7 +471,7 @@ async fn wrong_password_is_explained() {
     let (config, _) = require_postgres!();
     let target = ConnectTarget::Postgres {
         config,
-        password: Some("definitely-wrong".into()),
+        password: Some("definitely-wrong".to_owned()).into(),
     };
     let err = test_connection(&target).await.unwrap_err();
     assert!(
@@ -485,7 +486,7 @@ async fn missing_password_is_an_auth_failure() {
     let (config, _) = require_postgres!();
     let err = test_connection(&ConnectTarget::Postgres {
         config,
-        password: None,
+        password: None.into(),
     })
     .await
     .unwrap_err();

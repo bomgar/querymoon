@@ -136,8 +136,8 @@ impl SecretStore for KeyringSecrets {
 }
 
 /// Resolves the password for a connection from its source. A
-/// [`PasswordSource::Prompt`] password is not stored anywhere: the app asks for
-/// it, so this resolves to `None`.
+/// [`PasswordSource::Prompt`] or [`PasswordSource::Command`] password is not
+/// stored anywhere: the app obtains it, so this resolves to `None`.
 ///
 /// # Errors
 ///
@@ -149,7 +149,7 @@ pub fn resolve_password(
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<String>, String> {
     match source {
-        PasswordSource::None | PasswordSource::Prompt => Ok(None),
+        PasswordSource::None | PasswordSource::Prompt | PasswordSource::Command(_) => Ok(None),
         PasswordSource::Keyring => secrets
             .get(account)
             .map_err(|e| format!("cannot read the password from the keychain: {e}")),

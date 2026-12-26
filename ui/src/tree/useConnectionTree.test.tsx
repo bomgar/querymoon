@@ -76,6 +76,47 @@ describe("useConnectionTree", () => {
     expect(result.current.rows.map((r) => r.key)).toContain("c:other");
   });
 
+  it("does not involve the user to connect when files changed", async () => {
+    const fake = fakeTreeBackend();
+    const { result } = renderHook(() => useConnectionTree(fake.backend));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    act(() => result.current.expand(row(result.current.rows, "c:local")));
+    await waitFor(() => expect(result.current.rows).toHaveLength(3));
+    expect([fake.calls.length, fake.reloaded]).toEqual([1, []]);
+    act(() => fake.fireChanged());
+    await waitFor(() => expect(result.current.rows).toHaveLength(3));
+    expect([fake.calls.length, fake.reloaded]).toEqual([1, ["local"]]);
+    // Collapsed meanwhile: expanding is the user's action again.
+    act(() => result.current.collapse(row(result.current.rows, "c:local")));
+    act(() => fake.fireChanged());
+    act(() => result.current.expand(row(result.current.rows, "c:local")));
+    await waitFor(() => expect(result.current.rows).toHaveLength(3));
+    expect([fake.calls.length, fake.reloaded]).toEqual([2, ["local"]]);
+  });
+
+  it("waits for a connection that is connecting before reloading changed files", async () => {
+    let connected: (nodes: TreeNode[]) => void = () => {};
+    const fake = fakeTreeBackend(
+      [summary("local")],
+      () =>
+        new Promise((resolve) => {
+          connected = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useConnectionTree(fake.backend));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    act(() => result.current.expand(row(result.current.rows, "c:local")));
+    act(() => fake.fireChanged());
+    expect(fake.reloaded).toEqual([]);
+    await act(async () => connected([]));
+    expect(fake.reloaded).toEqual(["local"]);
+    await act(async () =>
+      connected(defaultChildren({ kind: "connection", connectionId: "local" })),
+    );
+    expect(result.current.rows).toHaveLength(3);
+    expect([fake.calls.length, fake.reloaded.length]).toEqual([1, 1]);
+  });
+
   it("refreshes a connection's subtree", async () => {
     const fake = fakeTreeBackend();
     const { result } = renderHook(() => useConnectionTree(fake.backend));

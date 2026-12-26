@@ -98,7 +98,10 @@ impl Exports {
             r.canceller.clone()
         });
         if let Some(canceller) = canceller {
-            canceller.cancel().await;
+            // MySQL logs in to cancel, which may need a new token.
+            if !canceller.cancel().await && canceller.renew_token().await.is_ok() {
+                canceller.cancel().await;
+            }
         }
     }
 
