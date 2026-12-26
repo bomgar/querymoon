@@ -143,6 +143,9 @@ the engine, fill in the fields below, Test and Create. The Id stays fixed
 when editing. Use the connection menu to connect, disconnect, refresh, edit
 or delete. Deleting the connection keeps its SQL files.
 
+Editing any field clears the test result. The fields are locked while
+testing, saving or choosing a SQLite file.
+
 Alternatively create connections/{id}/sql/ and write one of these examples
 to connections/{id}/connection.toml. Changes are detected automatically.
 Use 1 to 64 ASCII letters, digits, dots, underscores or hyphens for the Id.

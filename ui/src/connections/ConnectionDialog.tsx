@@ -55,7 +55,11 @@ function Field({ label, error, children }: { label: string; error?: string; chil
     <label className="form-field">
       <span className="form-label">{label}</span>
       {children}
-      {error && <span className="form-error">{error}</span>}
+      {error && (
+        <span className="form-error" role="alert">
+          {error}
+        </span>
+      )}
     </label>
   );
 }
@@ -81,7 +85,8 @@ export function ConnectionDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ state: "idle" });
-  const testing = test.state === "running";
+  const [choosing, setChoosing] = useState(false);
+  const locked = saving || choosing || test.state === "running";
   useEffect(() => {
     if (editId === undefined) {
       return;
@@ -136,16 +141,18 @@ export function ConnectionDialog({
     onChange: (event: { target: { value: string } }) => update({ [key]: event.target.value }),
   });
 
-  const chooseFile = () => {
-    backend.pickFile().then(
-      (path) => {
-        if (path !== null) {
-          setForm((current) => (current ? { ...current, path } : current));
-          setTest({ state: "idle" });
-        }
-      },
-      (err: unknown) => setSaveError(describeError(err)),
-    );
+  const chooseFile = async () => {
+    setChoosing(true);
+    try {
+      const path = await backend.pickFile();
+      if (path !== null) {
+        update({ path });
+      }
+    } catch (err) {
+      setSaveError(describeError(err));
+    } finally {
+      setChoosing(false);
+    }
   };
 
   const runTest = () => {
@@ -184,8 +191,8 @@ export function ConnectionDialog({
   return (
     <Modal title={title} onClose={onClose}>
       <form className="form" onSubmit={submit} noValidate>
-        {/* Locked while a test runs; Cancel (outside) stays available. */}
-        <fieldset className="form-fields" disabled={testing}>
+        {/* Cancel stays available while the fields are locked. */}
+        <fieldset className="form-fields" disabled={locked}>
           <div className="form-row">
             <Field label="Id (directory name)" error={shown.id}>
               <input {...text("id")} disabled={!creating} spellCheck={false} />
@@ -326,14 +333,14 @@ export function ConnectionDialog({
           </p>
         )}
         <div className="modal-actions">
-          <button type="button" onClick={runTest} disabled={testing}>
+          <button type="button" onClick={runTest} disabled={locked}>
             Test connection
           </button>
           <span className="modal-actions-spacer" />
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={saving || testing}>
+          <button type="submit" className="primary" disabled={locked}>
             {creating ? "Create" : "Save"}
           </button>
         </div>

@@ -43,14 +43,17 @@ export function PasswordPrompt({
 }) {
   const [password, setPassword] = useState("");
   const [save, setSave] = useState(request.save);
-  const [busy, setBusy] = useState(false);
+  // Escape can cancel while an answer is in flight. A failure only releases
+  // its own request. On success the queue removes this prompt.
+  const [pending, setPending] = useState(0);
+  const busy = pending > 0;
   const [error, setError] = useState<string | null>(null);
   const answer = (value: PasswordAnswer | null) => {
-    setBusy(true);
+    setPending((count) => count + 1);
     setError(null);
     onAnswer(value).catch((err: unknown) => {
       setError(describeError(err));
-      setBusy(false);
+      setPending((count) => count - 1);
     });
   };
   const submit = (event: FormEvent) => {

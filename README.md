@@ -131,8 +131,11 @@ Connections live in the working directory, one folder per connection:
     └── sql/            # SQL files of this connection (shown in the tree)
 ```
 
-Create them with the **+** button in the Connections pane, or write the file by
-hand (changes are picked up immediately):
+Click **+** in the Connections pane to create a connection. **Test connection**
+checks the current settings. Editing any field clears the test result. The
+fields are locked while testing, saving or choosing a SQLite file.
+
+You can also write the file by hand (changes are picked up immediately):
 
 ```toml
 name = "Local Postgres"      # optional display name

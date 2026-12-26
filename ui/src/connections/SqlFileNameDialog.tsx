@@ -31,13 +31,14 @@ export function SqlFileNameDialog({
   onDone: (path: string) => void;
 }) {
   const [name, setName] = useState(initial);
+  const [attempted, setAttempted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    setAttempted(true);
     if (!name.trim()) {
-      setError("enter a file name");
       return;
     }
     setBusy(true);
@@ -67,6 +68,11 @@ export function SqlFileNameDialog({
             onChange={(e) => setName(e.target.value)}
             spellCheck={false}
           />
+          {attempted && !name.trim() && (
+            <span className="form-error" role="alert">
+              enter a file name
+            </span>
+          )}
         </label>
         <p className="form-hint">{hint}</p>
         {error && (
