@@ -1,8 +1,5 @@
-//! Integration tests against real MySQL and MariaDB servers. Each runs against
-//! every server whose URL is set (CI provides both), e.g.
-//! `QUERYMOON_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:33069` and
-//! `QUERYMOON_TEST_MARIADB_URL=mysql://root:secret@127.0.0.1:33070`; without
-//! either they are skipped.
+//! Integration tests against real MySQL and MariaDB servers, started in
+//! containers (`querymoon-testdb`). Each test runs against both.
 
 use querymoon_db::config::{MysqlConfig, PasswordSource, SslMode};
 use querymoon_db::driver::{
@@ -66,42 +63,28 @@ impl Server {
     }
 }
 
-fn server(var: &str, mariadb: bool) -> Option<Server> {
-    let url = std::env::var(var).ok()?;
-    let rest = url.strip_prefix("mysql://").expect("a mysql:// URL");
-    let (credentials, address) = rest.rsplit_once('@').expect("user:password@host:port");
-    let (user, password) = credentials
-        .split_once(':')
-        .map_or((credentials, None), |(u, p)| (u, Some(p.to_owned())));
-    let address = address.trim_end_matches('/');
-    let (host, port) = address.split_once(':').unwrap_or((address, "3306"));
-    Some(Server {
+fn server(server: querymoon_testdb::Server, mariadb: bool) -> Server {
+    Server {
         config: MysqlConfig {
-            host: host.to_owned(),
-            port: port.parse().expect("a port"),
+            host: server.host,
+            port: server.port,
             database: None,
-            user: user.to_owned(),
+            user: server.user.into(),
             ssl_mode: SslMode::Prefer,
             password: PasswordSource::Keyring,
         },
-        password,
+        password: Some(server.password.into()),
         mariadb,
-    })
+    }
 }
 
-/// The configured servers; tells when none is.
+/// Both servers; none when server tests are skipped.
 fn servers() -> Vec<Server> {
-    let servers: Vec<Server> = [
-        server("QUERYMOON_TEST_MYSQL_URL", false),
-        server("QUERYMOON_TEST_MARIADB_URL", true),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if servers.is_empty() {
-        eprintln!("skipped: QUERYMOON_TEST_MYSQL_URL and QUERYMOON_TEST_MARIADB_URL are not set");
-    }
-    servers
+    // Started at the same time.
+    let mariadb = std::thread::spawn(querymoon_testdb::mariadb);
+    let mysql = querymoon_testdb::mysql().map(|s| server(s, false));
+    let mariadb = mariadb.join().unwrap().map(|s| server(s, true));
+    mysql.into_iter().chain(mariadb).collect()
 }
 
 fn rows(outcome: Outcome) -> (Vec<ResultColumn>, Page) {

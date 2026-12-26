@@ -62,4 +62,5 @@ required-features = ["ts"]
 workspace = true
 
 [dev-dependencies]
+querymoon-testdb = { path = "../testdb" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }

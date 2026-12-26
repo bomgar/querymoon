@@ -58,3 +58,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0046 | [Local shortcuts and help in the tree and results](0046-panel-shortcuts.md) | Accepted |
 | 0047 | [Per-connection SQL history in SQLite](0047-query-history.md) | Accepted |
 | 0048 | [Tabler icons for the app UI](0048-tabler-icons.md) | Accepted |
+| 0049 | [Test databases started by the tests (Testcontainers)](0049-testcontainers.md) | Accepted |

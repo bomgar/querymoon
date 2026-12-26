@@ -1,8 +1,5 @@
-//! Integration tests against a real PostgreSQL server. They run only when
-//! `QUERYMOON_TEST_POSTGRES_URL` is set, e.g.
-//! `postgres://postgres:secret@localhost:5432/postgres` (CI provides one). The server
-//! must require passwords for TCP connections (e.g. start the official image with
-//! `POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256`).
+//! Integration tests against a real PostgreSQL server, started in a container
+//! (`querymoon-testdb`).
 
 use querymoon_db::config::{PasswordSource, PostgresConfig, SslMode};
 use querymoon_db::driver::{
@@ -11,39 +8,27 @@ use querymoon_db::driver::{
     MAX_CELL_CHARS, MAX_MODIFYING_ROWS, Outcome, Page, Relation, RelationKind, ResultColumn,
     Routine, RoutineKind, Sequence, Session, TransactionState, Trigger, test_connection,
 };
-use std::str::FromStr;
 use std::time::Duration;
 
 fn target() -> Option<(PostgresConfig, Option<String>)> {
-    let url = std::env::var("QUERYMOON_TEST_POSTGRES_URL").ok()?;
-    let pg = tokio_postgres::Config::from_str(&url).expect("valid QUERYMOON_TEST_POSTGRES_URL");
-    let host = match pg.get_hosts().first() {
-        Some(tokio_postgres::config::Host::Tcp(host)) => host.clone(),
-        _ => "localhost".into(),
-    };
-    let password = pg
-        .get_password()
-        .map(|p| String::from_utf8_lossy(p).into_owned());
+    let server = querymoon_testdb::postgres()?;
     let config = PostgresConfig {
-        host,
-        port: pg.get_ports().first().copied().unwrap_or(5432),
-        database: pg.get_dbname().unwrap_or("postgres").to_owned(),
-        user: pg.get_user().unwrap_or("postgres").to_owned(),
+        host: server.host,
+        port: server.port,
+        database: "postgres".into(),
+        user: server.user.into(),
         ssl_mode: SslMode::Prefer,
         password: PasswordSource::Keyring,
         default_schema: None,
     };
-    Some((config, password))
+    Some((config, Some(server.password.into())))
 }
 
 macro_rules! require_postgres {
     () => {
         match target() {
             Some(t) => t,
-            None => {
-                eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
-                return;
-            }
+            None => return,
         }
     };
 }
@@ -539,10 +524,7 @@ macro_rules! require_session {
     () => {
         match connect().await {
             Some(s) => s,
-            None => {
-                eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
-                return;
-            }
+            None => return,
         }
     };
 }
@@ -985,6 +967,125 @@ async fn wrapped_statements_sort_with_ctes_and_values() {
         let (_, page) = rows(session.execute(&sql, 10).await.unwrap());
         assert_eq!(cells(&page.rows[0]), [Some(first)], "{inner}");
     }
+}
+
+/// `PostgreSQL` has no arguments for a function dropped while the query runs.
+#[tokio::test]
+async fn loads_functions_while_others_are_dropped() {
+    let (config, password) = require_postgres!();
+    let target = ConnectTarget::Postgres { config, password };
+    let schema = format!("querymoon_drops_{}", std::process::id());
+    let session = Session::connect(&target).await.unwrap();
+    let other = Session::connect(&target).await.unwrap();
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+        format!("create function {schema}.kept(n int) returns int language sql as 'select n'"),
+    ] {
+        session.execute(&sql, 1).await.unwrap();
+    }
+    let each = |action: &str| {
+        format!("do $$ begin for i in 1..200 loop execute format('{action}', i); end loop; end $$")
+    };
+    let create = each(&format!(
+        "create function {schema}.f%s(n int) returns int language sql as ''select 1''"
+    ));
+    let drop = each(&format!("drop function {schema}.f%s(int)"));
+    let loaded = std::cell::Cell::new(false);
+    let load = async {
+        for _ in 0..100 {
+            let catalog = session.catalog().await.unwrap();
+            assert!(
+                catalog
+                    .functions
+                    .iter()
+                    .any(|f| f.schema == schema && f.name == "kept" && f.arguments == "n integer")
+            );
+            let routines = session.routines(&schema).await.unwrap();
+            assert!(routines.iter().any(|r| r.name == "kept"));
+        }
+        loaded.set(true);
+    };
+    // Not cancelled: the server would go on with the statement during cleanup.
+    let churn = async {
+        while !loaded.get() {
+            other.execute(&create, 1).await.unwrap();
+            other.execute(&drop, 1).await.unwrap();
+        }
+    };
+    tokio::join!(load, churn);
+    drop_schema(&target, &schema).await;
+}
+
+/// `PostgreSQL` has no definition for a constraint or index dropped while the
+/// query runs.
+#[tokio::test]
+async fn loads_constraints_and_indexes_while_others_are_dropped() {
+    let (config, password) = require_postgres!();
+    let target = ConnectTarget::Postgres { config, password };
+    let schema = format!("querymoon_detail_drops_{}", std::process::id());
+    let session = Session::connect(&target).await.unwrap();
+    let other = Session::connect(&target).await.unwrap();
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+        format!("create table {schema}.t (n int constraint kept check (n > 0))"),
+        format!("create index kept_index on {schema}.t (n)"),
+    ] {
+        session.execute(&sql, 1).await.unwrap();
+    }
+    // Every commit is a chance to race.
+    let each = |action: String| {
+        format!(
+            "do $$ begin for i in 1..200 loop \
+             execute format('{action}', i); commit; \
+             end loop; end $$"
+        )
+    };
+    // Apart, because slow index builds leave few chances for constraints.
+    for (create, drop) in [
+        (
+            format!("alter table {schema}.t add constraint c%s check (n > 0)"),
+            format!("alter table {schema}.t drop constraint c%s"),
+        ),
+        (
+            format!("create index i%s on {schema}.t (n)"),
+            format!("drop index {schema}.i%s"),
+        ),
+    ] {
+        let (create, drop) = (each(create), each(drop));
+        let loaded = std::cell::Cell::new(false);
+        let load = async {
+            for _ in 0..100 {
+                let constraints = session.constraints(&schema, "t").await.unwrap();
+                assert!(
+                    constraints
+                        .iter()
+                        .any(|c| c.name.as_deref() == Some("kept"))
+                );
+                let indexes = session.indexes(&schema, "t").await.unwrap();
+                assert!(indexes.iter().any(|i| i.name == "kept_index"));
+            }
+            loaded.set(true);
+        };
+        // Not cancelled: the server would go on with the statement during cleanup.
+        let churn = async {
+            while !loaded.get() {
+                other.execute(&create, 1).await.unwrap();
+                other.execute(&drop, 1).await.unwrap();
+            }
+        };
+        tokio::join!(load, churn);
+    }
+    drop_schema(&target, &schema).await;
+}
+
+async fn drop_schema(target: &ConnectTarget, schema: &str) {
+    let session = Session::connect(target).await.unwrap();
+    session
+        .execute(&format!("drop schema {schema} cascade"), 1)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

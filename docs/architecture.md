@@ -28,6 +28,7 @@ result panel").
 | `crates/nvim` (`querymoon-nvim`) | Find and version-check Neovim, spawn it, UI session (nvim-rs), redraw parsing and grid model; the embedded Lua plugin in `runtime/` |
 | `crates/lsp` (`querymoon-lsp`) | In-process language server (tower-lsp-server): documents, connection binding, `querymoon.run`/`querymoon.cancel`/commit/rollback/apply or abort edits, diagnostics, SQL analysis, completion/hover/definition, formatting; the app implements its `Executor` trait |
 | `crates/db` (`querymoon-db`) | `connection.toml` schema, working-directory store, keychain secrets, drivers (PostgreSQL, MySQL / MariaDB, SQLite), statement splitter, paged execution (result columns know their table column), checks, schema catalog, CSV/TSV/JSON Lines writers |
+| `crates/testdb` (`querymoon-testdb`) | Dev-dependency only: starts the database servers for the tests in containers (ADR 0049) |
 | `ui/` | React frontend: editor canvas, connection tree and dialogs, result panel, theme as CSS variables. `ui/src/backend.ts` is the only place that calls Tauri commands; the types it exchanges are generated from the Rust types (below) |
 
 [ADR 0035](decisions/0035-typescript-types-from-rust.md) explains the wire types.
@@ -410,9 +411,14 @@ XDG paths are used on Linux **and** macOS. The app never writes `config.toml`.
 
 `just check` runs the [local gates](../justfile), including `just contracts`
 for crate dependencies, production CSP, component styles, decision records and
-offline help. [CI](../.github/workflows/ci.yml) supplies the database services
-and test URLs. Without those URLs the server tests skip. SQLite runs in process
-and editor tests use real headless Neovim with isolated XDG directories.
+offline help. [CI](../.github/workflows/ci.yml) runs the same gates. The
+PostgreSQL, MySQL and MariaDB tests start their servers in containers through
+[testdb](../crates/testdb/src/lib.rs) (ADR 0049): one of each per test binary, on
+random ports on `127.0.0.1`. Ryuk also publishes its port on loopback and removes the
+servers when the process ends. The tests need Docker,
+or Podman with `DOCKER_HOST` set to its socket, and fail without it unless
+`QUERYMOON_SKIP_SERVER_TESTS=1` skips them (macOS CI). SQLite runs in process and
+editor tests use real headless Neovim with isolated XDG directories.
 
 ## Releases
 

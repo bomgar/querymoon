@@ -491,57 +491,39 @@ pub(super) mod tests {
         }
     }
 
-    /// `scheme://user:password@host:port/path` → (user, password, host, port, path).
-    fn parts(url: &str) -> (String, String, String, u16, String) {
-        let rest = url.split_once("://").unwrap().1;
-        let (credentials, location) = rest.rsplit_once('@').unwrap();
-        let (user, password) = credentials.split_once(':').unwrap();
-        let (address, path) = location.split_once('/').unwrap_or((location, ""));
-        let (host, port) = address.rsplit_once(':').unwrap();
-        (
-            user.into(),
-            password.into(),
-            host.into(),
-            port.parse().unwrap(),
-            path.into(),
-        )
-    }
-
+    /// `PostgreSQL`; none when server tests are skipped.
     pub(in crate::execution) fn postgres() -> Option<ConnectTarget> {
-        let url = std::env::var("QUERYMOON_TEST_POSTGRES_URL").ok()?;
-        let (user, password, host, port, path) = parts(&url);
+        let server = querymoon_testdb::postgres()?;
         Some(ConnectTarget::Postgres {
             config: PostgresConfig {
-                host,
-                port,
-                database: if path.is_empty() {
-                    "postgres".into()
-                } else {
-                    path
-                },
-                user,
+                host: server.host,
+                port: server.port,
+                database: "postgres".into(),
+                user: server.user.into(),
                 ssl_mode: SslMode::Prefer,
                 password: PasswordSource::Keyring,
                 default_schema: None,
             },
-            password: Some(password),
+            password: Some(server.password.into()),
         })
     }
 
-    pub(in crate::execution) fn mysql(var: &str) -> Option<ConnectTarget> {
-        let url = std::env::var(var).ok()?;
-        let (user, password, host, port, _) = parts(url.trim_end_matches('/'));
-        Some(ConnectTarget::Mysql {
-            config: MysqlConfig {
-                host,
-                port,
-                database: None,
-                user,
-                ssl_mode: SslMode::Prefer,
-                password: PasswordSource::Keyring,
-            },
-            password: Some(password),
-        })
+    /// MySQL and MariaDB; none when server tests are skipped.
+    pub(in crate::execution) fn mysql_and_mariadb() -> impl Iterator<Item = ConnectTarget> {
+        [querymoon_testdb::mysql, querymoon_testdb::mariadb]
+            .into_iter()
+            .filter_map(|start| start())
+            .map(|server| ConnectTarget::Mysql {
+                config: MysqlConfig {
+                    host: server.host,
+                    port: server.port,
+                    database: None,
+                    user: server.user.into(),
+                    ssl_mode: SslMode::Prefer,
+                    password: PasswordSource::Keyring,
+                },
+                password: Some(server.password.into()),
+            })
     }
 
     pub(in crate::execution) struct Fixture {
@@ -682,7 +664,6 @@ pub(super) mod tests {
     #[tokio::test]
     async fn postgres_values_round_trip() {
         let Some(target) = postgres() else {
-            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
         };
         let f = fixture(target);
@@ -740,11 +721,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn mysql_values_round_trip() {
-        for var in ["QUERYMOON_TEST_MYSQL_URL", "QUERYMOON_TEST_MARIADB_URL"] {
-            let Some(target) = mysql(var) else {
-                eprintln!("skipped: {var} is not set");
-                continue;
-            };
+        for target in mysql_and_mariadb() {
             let f = fixture(target);
             let database = format!("qm_edit_{}", std::process::id());
             for sql in [
@@ -811,7 +788,6 @@ pub(super) mod tests {
     #[tokio::test]
     async fn postgres_binary_keys() {
         let Some(target) = postgres() else {
-            eprintln!("skipped: QUERYMOON_TEST_POSTGRES_URL is not set");
             return;
         };
         let f = fixture(target);
@@ -830,11 +806,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn mysql_binary_keys() {
-        for var in ["QUERYMOON_TEST_MYSQL_URL", "QUERYMOON_TEST_MARIADB_URL"] {
-            let Some(target) = mysql(var) else {
-                eprintln!("skipped: {var} is not set");
-                continue;
-            };
+        for target in mysql_and_mariadb() {
             let f = fixture(target);
             let database = format!("qm_edit_bin_{}", std::process::id());
             for sql in [

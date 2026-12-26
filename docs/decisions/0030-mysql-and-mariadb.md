@@ -67,8 +67,8 @@ what PostgreSQL calls a schema: one connection can query across all of them.
   (MySQL has no catalog of them). Reserved words: MySQL 8.0's list plus
   MariaDB's `OFFSET`; names are quoted with backticks.
 - **Export** marks its session read-only with `SET SESSION TRANSACTION READ ONLY`.
-- Integration tests run against both servers (`QUERYMOON_TEST_MYSQL_URL`,
-  `QUERYMOON_TEST_MARIADB_URL`; CI services in the Linux job).
+- Integration tests run against both servers in containers they start
+  (ADR 0049).
 
 ## Consequences
 

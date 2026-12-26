@@ -75,12 +75,12 @@ bundle-macos: notices
 
 # Third-party license notices for the bundles (target/notices/THIRD-PARTY-NOTICES.txt);
 # fails when a Rust or frontend production dependency has a license not accepted
-# in about.toml
+# in about.toml. From the app crate: crates/testdb is not shipped.
 notices:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p target/notices
-    cargo about generate --workspace --locked --fail \
+    cargo about generate --manifest-path crates/app/Cargo.toml --locked --fail \
         packaging/licenses/rust.hbs -o target/notices/rust.txt
     pnpm licenses list --prod --json \
         | node packaging/licenses/frontend-notices.mjs about.toml > target/notices/frontend.txt
@@ -127,7 +127,7 @@ lint: contracts
     pnpm lint
     pnpm typecheck
 
-# Run all tests
+# Run all tests (database servers start in containers: needs Docker or Podman)
 test: test-rust test-ui
 
 test-rust:

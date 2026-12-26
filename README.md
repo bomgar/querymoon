@@ -19,12 +19,7 @@ including a first query and the command and shortcut reference.
 > **[Recommended plugins and settings](#recommended-plugins-and-settings)**.
 > `:checkhealth querymoon` shows whether the language server is attached.
 
-> **Status:** early development: editor, connections (PostgreSQL, MySQL / MariaDB,
-> SQLite), running
-> SQL with paged results, diagnostics, completion and theming work. See
-> [`docs/product.md`](docs/product.md), [`docs/architecture.md`](docs/architecture.md),
-> the [decision records](docs/decisions/README.md) and the
-> [issues](https://github.com/bomgar/querymoon/issues) for what is planned.
+> **Status:** Early development. Supports PostgreSQL, MySQL, MariaDB and SQLite.
 
 ## Requirements
 
@@ -46,23 +41,18 @@ updates come through your package manager.
   repackages the release `.deb` and needs `neovim` 0.13 or newer).
 - **macOS:** install Neovim (`brew install neovim`), download
   `querymoon_<version>_universal.app.zip` (Apple Silicon and Intel), unzip it
-  and move `querymoon.app` to `/Applications`. The app is not notarized (no
-  Apple developer account), so clear the quarantine flag once:
+  and move `querymoon.app` to `/Applications`. The app is not notarized,
+  so clear the quarantine flag once:
   `xattr -dr com.apple.quarantine /Applications/querymoon.app`.
-  (A Homebrew cask is prepared for later.)
 
 ## Running from source
 
 Needs rustup, Node 24, pnpm and [`just`](https://github.com/casey/just).
-Linux also needs WebKitGTK 4.1 development packages. See the
-[CI setup](.github/actions/setup/action.yml) for dependencies including the
-coverage and license tools used by `just check`.
+Linux also needs WebKitGTK 4.1 development packages.
 
 ```sh
-just install   # frontend dependencies
-just dev       # run the app
-just dev-isolated  # disposable workspace and settings, no OS keychain
-just demo-db   # demo SQLite database testdata/demo/demo.sqlite (needs sqlite3)
+just install
+just dev
 ```
 
 ## Configuration
@@ -240,9 +230,12 @@ keys do the same. Use `gg` and `G` for the first and last visible items,
 Ctrl+D and Ctrl+U for half a page, Enter or `o` to activate, and `y` to copy
 a SQL file or object name. Use the search box for names.
 
-In the tree and editable grids, `m`, Shift+F10 or the Menu key opens the
-right-click menu at the cursor. Use arrows to navigate, Enter to choose an
-action and Escape to return. Opening the menu keeps the grid selection.
+In the tree and editable grids, press `m`, Shift+F10 or the Menu key to open
+the context menu at the cursor. Opening it keeps the grid selection.
+Use **↑/↓** to cycle through actions, **Home/End** to jump to the first or
+last action, or type the start of a label. **→** opens a submenu and **←**
+returns to its parent. **Enter** or **Space** chooses an action. **Esc**
+closes the menu.
 
 The tree **remembers** what was expanded and selected across restarts, per
 working directory (in `.querymoon/tree.json` there, which git ignores). Starting
@@ -258,12 +251,6 @@ The context menu of a SQL file also has **Rename…**, **Duplicate…** and
 **Duplicate…** copies the saved file and opens the copy. **Delete…** asks first,
 says if the file has unsaved changes, and deletes it permanently (not to the
 trash); its buffer is closed.
-
-Press **Shift+F10** or the **Menu** key to open the active tree row’s context
-menu. In tree and result grid menus, use **↑/↓** to cycle through actions,
-**Home/End** to jump to the first or last action, or type the start of a label.
-**→** opens a submenu and **←** returns to its parent. **Enter** or **Space**
-chooses an action. **Esc** closes the menu.
 
 The tree knows the usual **shortcuts** (Ctrl on Linux, Cmd on macOS), also listed
 in its context menus:
