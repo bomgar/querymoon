@@ -252,7 +252,7 @@ revokes tokens and approvals for removed or replaced commands even after disconn
 Unsaved Test commands stay independent of file changes.
 The tree reloads a connection whose files changed with `connection_reload_children`,
 which never runs a command. A connect failure is kept with the configuration that failed
-and shown only while `connection.toml` still says the same. `password-command` events
+and forgotten once `connection.toml` says something else. `password-command` events
 show the run in the window, and `password_command_cancel` ends it. Exiting ends all runs.
 
 A session closes when the connection is disconnected, saved, deleted, or its

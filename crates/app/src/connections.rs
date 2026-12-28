@@ -524,24 +524,34 @@ impl Connections {
         *count = count.wrapping_add(1);
     }
 
-    /// Why the last connect failed, while `connection.toml` still says the same.
-    /// Compared here rather than in [`reconcile`](Self::reconcile), so a failure
-    /// recorded after the file changed is not shown either.
-    fn failure(&self, id: &ConnectionId) -> Option<String> {
+    fn failures(&self) -> std::sync::MutexGuard<'_, HashMap<ConnectionId, Failure>> {
         self.failures
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .filter(|failure| failure.saved == self.store.load(id).map(Box::new).map_err(store_err))
-            .map(|failure| failure.message.clone())
     }
 
+    /// Whether `connection.toml` still says what it did when connecting failed.
+    fn still_applies(&self, id: &ConnectionId, failure: &Failure) -> bool {
+        failure.saved == self.store.load(id).map(Box::new).map_err(store_err)
+    }
+
+    /// Why the last connect failed, while `connection.toml` still says the same.
+    /// Forgotten otherwise: undoing the change does not bring it back. This does
+    /// not wait for [`reconcile`](Self::reconcile), which runs a moment later.
+    fn failure(&self, id: &ConnectionId) -> Option<String> {
+        let mut failures = self.failures();
+        let failure = failures.get(id)?;
+        if self.still_applies(id, failure) {
+            return Some(failure.message.clone());
+        }
+        failures.remove(id);
+        None
+    }
+
+    /// Remembers why connecting failed, unless the file changed meanwhile.
     fn set_failure(&self, id: &ConnectionId, failure: Option<Failure>) {
-        let mut failures = self
-            .failures
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match failure {
+        let mut failures = self.failures();
+        match failure.filter(|failure| self.still_applies(id, failure)) {
             Some(failure) => failures.insert(id.clone(), failure),
             None => failures.remove(id),
         };
@@ -1071,10 +1081,12 @@ impl Connections {
     }
 
     /// Drops sessions whose config changed or disappeared on disk and tells
-    /// dependants; they go back to the configured database. Returns whether
-    /// any session was dropped.
+    /// dependants; they go back to the configured database. Failures of a changed
+    /// config are forgotten. Returns whether any session was dropped.
     pub async fn reconcile(&self) -> bool {
         self.tokens.reconcile(|key| self.saved_command(key));
+        self.failures()
+            .retain(|id, failure| self.still_applies(id, failure));
         let mut dropped = Vec::new();
         let mut open = self.open.lock().await;
         open.retain(|id, o| {
@@ -3858,6 +3870,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn undoing_a_change_does_not_bring_the_failure_back() {
+        let f = fixture();
+        let old = postgres(PasswordSource::None);
+        let mut new = old.clone();
+        set_user(&mut new, "somebody_else");
+        let id = create(&f, "pg", &old);
+        let status = async || f.connections.list().await.unwrap()[0].status.clone();
+        let save = |config| f.connections.store().update(&id, config).unwrap();
+
+        // Seen only by the watcher (a collapsed connection), or only by a reader.
+        for watched in [true, false] {
+            assert!(f.connections.session("pg").await.is_err());
+            assert!(matches!(status().await, ConnectionStatus::Failed(_)));
+            save(&new);
+            if watched {
+                f.connections.reconcile().await;
+            } else {
+                assert_eq!(status().await, ConnectionStatus::Disconnected);
+            }
+            save(&old);
+            assert_eq!(status().await, ConnectionStatus::Disconnected, "{watched}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_failure_recorded_after_the_file_changed_is_not_shown() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut config = postgres(PasswordSource::None);
@@ -3866,6 +3903,7 @@ mod tests {
         }
         let f = fixture();
         let id = create(&f, "pg", &config);
+        let old = config.clone();
         let connections = Arc::clone(&f.connections);
         let task = tokio::spawn(async move { connections.session("pg").await });
         let (stream, _) = listener.accept().await.unwrap();
@@ -3874,6 +3912,8 @@ mod tests {
         f.connections.reconcile().await;
         drop(stream);
         assert!(task.await.unwrap().is_err());
+        // Nor after undoing the change, although nobody asked in between.
+        f.connections.store().update(&id, &old).unwrap();
         assert_eq!(
             f.connections.list().await.unwrap()[0].status,
             ConnectionStatus::Disconnected
