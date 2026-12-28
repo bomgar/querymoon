@@ -857,18 +857,20 @@ impl Connections {
         let mut open = self.open.lock().await;
         // The watcher sees only cached sessions. Check the snapshot under
         // the same lock as reconcile before publishing a slow login.
-        let used = match &result {
-            Ok(Some((saved, _))) => Some(saved),
-            Ok(None) => None,
-            // The change itself may have cancelled the command: that failure
-            // says nothing about the new configuration.
-            Err(failure) => failure.saved.as_deref().ok(),
+        let changed = match &result {
+            Ok(Some((saved, _))) => self.config_changed(&id, saved),
+            Ok(None) => false,
+            // The change itself may have cancelled the command. Other failures
+            // are told to the user, but not kept (see `set_failure`).
+            Err(failure) => failure.saved.as_deref().is_ok_and(|saved| {
+                matches!(saved.engine.password(), Some(PasswordSource::Command(_)))
+                    && self.config_changed(&id, saved)
+            }),
         };
-        let changed = used.is_some_and(|saved| self.command_changed(&id, saved));
         if self.closed_count(&id) != closed || changed {
-            // Closed meanwhile (e.g. switched to another database): neither
-            // this session nor its failure may outlive that. Background work
-            // just skips this round.
+            // Closed meanwhile (e.g. switched to another database, or its file
+            // changed): neither this session nor its failure may outlive that.
+            // Background work just skips this round.
             return match asking {
                 Asking::Never => Ok(None),
                 Asking::User => Err(CLOSED_WHILE_CONNECTING.to_owned()),
@@ -898,23 +900,23 @@ impl Connections {
     ///
     /// # Errors
     ///
-    /// The config is invalid, the password cannot be resolved or was not given,
-    /// or connecting fails.
+    /// The config is invalid or changed meanwhile, the password cannot be
+    /// resolved or was not given, or connecting fails.
     pub async fn connect_separate(&self, id: &ConnectionId) -> Result<Session, String> {
         let (saved, session) = self
             .open_session(id, Asking::User)
             .await
             .map_err(|failure| failure.message)?
             .ok_or_else(|| NO_PASSWORD.to_owned())?;
-        if self.command_changed(id, &saved) {
+        if self.config_changed(id, &saved) {
             return Err(CLOSED_WHILE_CONNECTING.to_owned());
         }
         Ok(session)
     }
 
-    fn command_changed(&self, id: &ConnectionId, saved: &ConnectionConfig) -> bool {
-        matches!(saved.engine.password(), Some(PasswordSource::Command(_)))
-            && self.store.load(id).as_ref().ok() != Some(saved)
+    /// Whether `connection.toml` no longer says `saved`, or is gone.
+    fn config_changed(&self, id: &ConnectionId, saved: &ConnectionConfig) -> bool {
+        self.store.load(id).as_ref().ok() != Some(saved)
     }
 
     /// Connects with the configured password source. When the password must be
@@ -3631,6 +3633,100 @@ mod tests {
             Some(CLOSED_WHILE_CONNECTING)
         );
         assert!(!f.connections.is_connected(&id).await);
+    }
+
+    /// Puts a proxy before the server of `config` that holds back the first
+    /// connection: the receiver says when it arrived, the sender lets it go on.
+    async fn slow_server(
+        config: &mut ConnectionConfig,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let Engine::Postgres(pg) = &mut config.engine else {
+            panic!("a PostgreSQL connection expected");
+        };
+        let server = (pg.host.clone(), pg.port);
+        pg.host = "127.0.0.1".into();
+        pg.port = listener.local_addr().unwrap().port();
+        let (arrived, waiting) = tokio::sync::oneshot::channel();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let mut hold = Some((arrived, released));
+            loop {
+                let (mut client, _) = listener.accept().await.unwrap();
+                if let Some((arrived, released)) = hold.take() {
+                    arrived.send(()).unwrap();
+                    released.await.unwrap();
+                }
+                let mut server = tokio::net::TcpStream::connect(&server).await.unwrap();
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                });
+            }
+        });
+        (waiting, release)
+    }
+
+    #[tokio::test]
+    async fn a_slow_login_is_discarded_when_the_file_changed_meanwhile() {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum By {
+            User,
+            Background,
+            Export,
+        }
+        for by in [By::User, By::Background, By::Export] {
+            let Some((mut old, password)) = test_server(PasswordSource::Prompt) else {
+                return;
+            };
+            let (arrived, release) = slow_server(&mut old).await;
+            let f = fixture();
+            let id = create(&f, "pg", &old);
+            f.connections
+                .passwords
+                .keep(&id, &server_of(&old), password);
+            let connections = Arc::clone(&f.connections);
+            // The default schema of the session, `None` without a session.
+            let login = tokio::spawn(async move {
+                let session = match by {
+                    By::User => connections.session("pg").await.map(Some),
+                    By::Background => connections.background_session("pg").await,
+                    By::Export => connections
+                        .connect_separate(&id_pg())
+                        .await
+                        .map(|session| Some(Arc::new(session))),
+                }?;
+                Ok::<_, String>(match session {
+                    Some(session) => scalar(&session, "select current_schema()").await,
+                    None => None,
+                })
+            });
+            arrived.await.unwrap();
+            // Like an edit of the file; nothing else on the shared server sees it.
+            f.connections
+                .store()
+                .set_default_schema(&id, Some("information_schema"))
+                .unwrap();
+            // The watcher finds no session to drop yet.
+            assert!(!f.connections.reconcile().await);
+            release.send(()).unwrap();
+            let expected = match by {
+                By::Background => Ok(None),
+                By::User | By::Export => Err(CLOSED_WHILE_CONNECTING.to_owned()),
+            };
+            assert_eq!(login.await.unwrap(), expected, "{by:?}");
+            assert_eq!(
+                f.connections.list().await.unwrap()[0].status,
+                ConnectionStatus::Disconnected,
+                "{by:?}"
+            );
+            // The next one uses the new configuration.
+            let session = f.connections.session("pg").await.unwrap();
+            let schema = scalar(&session, "select current_schema()").await;
+            assert_eq!(schema.as_deref(), Some("information_schema"), "{by:?}");
+        }
     }
 
     #[tokio::test]
