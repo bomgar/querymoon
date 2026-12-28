@@ -165,7 +165,8 @@ impl History {
 }
 
 /// Entries recorded before #265 can have `\r\n` line endings. Changed only once:
-/// in later entries a `\r` before a `\n` belongs to the SQL.
+/// in later entries a `\r` before a `\n` belongs to the SQL, as it does in old
+/// ones with a bare `\n`, which cannot come from a `fileformat=dos` buffer.
 fn normalize_line_endings(db: &mut Connection) -> rusqlite::Result<()> {
     let done = |db: &Connection| {
         db.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
@@ -179,7 +180,8 @@ fn normalize_line_endings(db: &mut Connection) -> rusqlite::Result<()> {
     if !done(&tx)? {
         tx.execute_batch(
             "UPDATE history SET sql = replace(sql, char(13, 10), char(10))
-             WHERE instr(sql, char(13, 10));
+             WHERE instr(sql, char(13, 10))
+             AND NOT instr(replace(sql, char(13, 10), ''), char(10));
              PRAGMA user_version = 1;",
         )?;
     }
@@ -244,6 +246,8 @@ mod tests {
             let entries = entries.into_iter().map(|e| (e.sql, e.count));
             entries.collect::<Vec<_>>()
         };
+        let unix = "select 'a\r\nb'\n  as unix;";
+        record(unix).await;
         record("select 'a\r\r\nb\rc';\r\n-- end").await;
         // As an older version left it.
         let db = store.open().unwrap();
@@ -251,10 +255,10 @@ mod tests {
         drop(db);
 
         let sql = "select 'a\r\nb\rc';\n-- end";
-        assert_eq!(list().await, [(sql.to_owned(), 1)]);
+        assert_eq!(list().await, [(sql.to_owned(), 1), (unix.to_owned(), 1)]);
         // The same SQL recorded now is the same entry, and keeps its \r.
         record(sql).await;
-        assert_eq!(list().await, [(sql.to_owned(), 2)]);
+        assert_eq!(list().await, [(sql.to_owned(), 2), (unix.to_owned(), 1)]);
     }
 
     #[tokio::test]

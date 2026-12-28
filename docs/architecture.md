@@ -266,8 +266,8 @@ back a closed connection or the database switched away from.
 ## Query history
 
 The language server keeps the source slice for recall alongside the statement
-sent to the driver. The slice has `\n` line endings whatever the buffer's
-`fileformat`. The app records each attempted user statement in `history.rs`
+sent to the driver. The slice of a `fileformat=dos` buffer gets `\n` line
+endings. The app records each attempted user statement in `history.rs`
 on a blocking worker (ADR 0047). Opening an older history file normalizes
 its entries once, tracked in `user_version`. The `querymoon/history` LSP
 request resolves the document binding for list, all and clear operations.

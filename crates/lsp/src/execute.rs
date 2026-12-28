@@ -130,6 +130,8 @@ pub fn plan(
     args: &RunArgs,
     encoding: Encoding,
 ) -> Result<Vec<PlannedStatement>, PlanError> {
+    // Only a fileformat=dos buffer has no bare \n. Elsewhere a \r is part of the SQL.
+    let dos = text.matches('\n').count() == text.matches("\r\n").count();
     let located =
         |base: usize, source: &str, statements: &[querymoon_db::split::Statement], index: usize| {
             let s = &statements[index];
@@ -148,7 +150,11 @@ pub fn plan(
             PlannedStatement {
                 // Recall uses the target buffer's own line endings, so the same SQL
                 // is one history entry whatever the source's `fileformat`.
-                original: original.replace("\r\n", "\n"),
+                original: if dos {
+                    original.replace("\r\n", "\n")
+                } else {
+                    original.to_owned()
+                },
                 sql: s.text(source).to_owned(),
                 start: base + s.range.start,
             }
@@ -462,6 +468,12 @@ mod tests {
         assert_eq!(plans[1].original, "-- c\nselect 'a\rb\r\nc'\n as two;");
         assert_eq!(plans[1].sql, "select 'a\rb\r\r\nc'\r\n as two");
         assert_eq!(plans[1].start, text.find("select 'a").unwrap());
+
+        // In a unix buffer the \r is part of the string.
+        let text = "select 'a\r\nb';\n";
+        let args = args(RunMode::Buffer);
+        let plans = plan(text, Dialect::Postgres, &args, Encoding::Utf16).unwrap();
+        assert_eq!(plans[0].original, "select 'a\r\nb';");
     }
 
     #[test]
