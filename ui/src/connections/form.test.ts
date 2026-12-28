@@ -40,6 +40,9 @@ describe("connection form", () => {
     expect(validate(pg({ passwordKind: "command", command: " " })).command).toBe("required");
     expect(validate(pg({ passwordKind: "command", command: "'' x" })).command).toBe("required");
     expect(validate(pg({ passwordKind: "command", command: "cli 'x" })).command).toMatch(/quote/);
+    expect(validate(pg({ passwordKind: "command", command: "cli $'\\n'" })).command).toContain(
+      "$'\\r'",
+    );
     expect(validate(pg({ passwordKind: "command", command: "cli 'x'" }))).toEqual({});
     expect(validate({ ...emptyForm(), id: "f", engine: "sqlite", path: "" })).toEqual({
       path: "required",

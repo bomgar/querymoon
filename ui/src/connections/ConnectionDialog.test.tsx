@@ -168,9 +168,10 @@ describe("ConnectionDialog", () => {
   });
 
   it("keeps line breaks in the arguments of a password command", async () => {
+    const script = "cd /x\nget-token\r\nnext\r";
     const config = structuredClone(pgDetails.config);
     if (config.engine.engine !== "sqlite") {
-      config.engine.password = { kind: "command", var: ["sh", "-c", "cd /x\nget-token"] };
+      config.engine.password = { kind: "command", var: ["sh", "-c", script] };
     }
     const fake = fakeConnectionBackend({ ...pgDetails, hasStoredPassword: false, config });
     render(
@@ -185,9 +186,10 @@ describe("ConnectionDialog", () => {
     type("Command", `${input("Command").value} more`);
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
     await screen.findByText(/Connected/);
-    expect(fake.test.mock.calls[0]?.[1].engine).toMatchObject({
-      password: { kind: "command", var: ["sh", "-c", "cd /x\nget-token", "more"] },
-    });
+    const password = { kind: "command", var: ["sh", "-c", script, "more"] };
+    expect(fake.test.mock.calls[0]?.[1].engine).toMatchObject({ password });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.save.mock.calls[0]?.[2].engine).toMatchObject({ password }));
   });
 
   it("offers a password that is asked for and kept until restart", async () => {

@@ -192,7 +192,8 @@ For example, if your script is named `get-db-token` and lives in the connection
 directory, enter `./get-db-token` in **Command**. The equivalent TOML is
 `password = { command = ["./get-db-token"] }`. querymoon runs the command without
 a shell and keeps its output in memory as the password until the server rejects
-it. Then the command runs again.
+it. Then the command runs again. Put all arguments in the `command` list.
+A password table accepts exactly one key, `command` or `env`.
 
 Approve the program and arguments before the first run in each app session.
 Changing the server, `ssl_mode`, command or working directory requires fresh
