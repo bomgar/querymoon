@@ -8,14 +8,18 @@ describe("parseCommand", () => {
     [`--x="a \\"b\\" \\d" '\\'`, ['--x=a "b" \\d', "\\"]],
     ["echo $HOME | cat", ["echo", "$HOME", "|", "cat"]],
     ["cli a$'\\r'b", ["cli", "a\rb"]],
+    [`cli \\$'a' "$'b'"`, ["cli", "$a", "$'b'"]],
     ["  ", []],
   ])("splits %s", (line, words) => {
     expect(parseCommand(line)).toEqual(words);
   });
 
-  it.each(["cli 'open", 'cli "open', "cli \\"])("rejects %s", (line) => {
-    expect(parseCommand(line)).toBeNull();
-  });
+  it.each(["cli 'open", 'cli "open', "cli \\", "cli a$'\\r\\n'b", "cli $'\\n'", "cli $'a'"])(
+    "rejects %s",
+    (line) => {
+      expect(parseCommand(line)).toBeNull();
+    },
+  );
 });
 
 describe("formatCommand", () => {

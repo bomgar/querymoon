@@ -17,7 +17,11 @@ This extends ADR 0007 and ADR 0028.
 - **New source `password = { command = ["program", "argument"] }`** for PostgreSQL
   and MySQL/MariaDB. The program runs directly; its trimmed stdout is the password.
   Rejected: a shell command line, which adds quoting and expansion rules that differ
-  between shells. The dialog splits a line into words and expands nothing.
+  between shells. The dialog splits a line into words and expands nothing, except that
+  `$'\r'` outside quotes is a carriage return: a textarea turns CR and CRLF into LF, so
+  editing would otherwise change saved arguments. Other `$'…'` forms are rejected.
+- **One key per password table**, `command` or `env`. Other keys are an error, because
+  the next save would silently drop them.
 - **Environment.** `PATH` is extended like Neovim's, for desktop launchers. The command
   runs in the connection directory, which is also where relative program paths
   start, like SQLite paths (the home directory for an unsaved connection).

@@ -141,7 +141,8 @@ export function validate(form: ConnectionForm): FormErrors {
   if (form.passwordKind === "command") {
     const command = parseCommand(form.command);
     if (!command) {
-      errors.command = "a quote is not closed, or the last backslash escapes nothing";
+      errors.command =
+        "a quote is not closed, the last backslash escapes nothing, or $'…' is not $'\\r'";
     } else if (!command[0]?.trim()) {
       errors.command = "required";
     }

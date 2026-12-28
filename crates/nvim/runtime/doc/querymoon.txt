@@ -222,7 +222,8 @@ connection gets the new token too.
 
 The command runs without a shell, so pipes and variables do not work. Quotes
 group words in the dialog. Outside quotes, $'\r' represents a carriage
-return so editing the command preserves line endings.
+return so editing the command preserves line endings. Other $'...' forms are
+rejected.
 
 querymoon looks in PATH and common install directories. A program with a
 slash is relative to the connection directory, where the command also runs.
