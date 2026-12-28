@@ -152,11 +152,19 @@ const EXTRA_CHILD_HOME_DIRS: &[&str] = &[".cargo/bin"];
 /// plugins could not find tools like `rg`, language servers or compilers.
 #[must_use]
 pub fn child_path(ctx: &SearchContext, nvim: &Path) -> OsString {
+    extended_path(ctx, nvim.parent())
+}
+
+/// The `PATH` for other programs the app starts: like [`child_path`], without
+/// Neovim's directory.
+#[must_use]
+pub fn tool_path(ctx: &SearchContext) -> OsString {
+    extended_path(ctx, None)
+}
+
+fn extended_path(ctx: &SearchContext, nvim_dir: Option<&Path>) -> OsString {
     let inherited = ctx.path_var.iter().flat_map(std::env::split_paths);
-    let nvim_dir = nvim
-        .parent()
-        .filter(|d| d.is_absolute())
-        .map(Path::to_path_buf);
+    let nvim_dir = nvim_dir.filter(|d| d.is_absolute()).map(Path::to_path_buf);
     let home_dirs = ctx.home.iter().flat_map(|home| {
         WELL_KNOWN_HOME_DIRS
             .iter()

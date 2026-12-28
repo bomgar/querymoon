@@ -249,6 +249,7 @@ export function ConnectionDialog({
                   <option value="keyring">Stored in the keychain</option>
                   <option value="prompt">Ask (keep until restart)</option>
                   <option value="env">From an environment variable</option>
+                  <option value="command">From command output</option>
                   <option value="none">No password</option>
                 </FormSelect>
               </Field>
@@ -292,6 +293,26 @@ export function ConnectionDialog({
                     spellCheck={false}
                   />
                 </Field>
+              )}
+              {form.passwordKind === "command" && (
+                <>
+                  <Field label="Command" error={fieldError("command")}>
+                    {/* An argument may contain line breaks, which an input drops. */}
+                    <textarea
+                      rows={2}
+                      {...text("command")}
+                      placeholder="e.g. ./get-db-token"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </Field>
+                  <p className="form-hint">
+                    Enter a program or script that prints your database password or token. It runs
+                    without a shell. Use quotes to group words. querymoon keeps the password in
+                    memory until the server rejects it.
+                  </p>
+                </>
               )}
             </>
           ) : (

@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use toml_edit::{DocumentMut, InlineTable, Item, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, value};
 
 /// Default PostgreSQL port.
 pub const DEFAULT_PORT: u16 = 5432;
@@ -75,7 +75,7 @@ impl From<ConnectionId> for String {
 
 /// TLS usage for PostgreSQL and MySQL, with libpq's meaning (no certificate
 /// verification).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum SslMode {
@@ -109,6 +109,9 @@ pub enum PasswordSource {
     Env(String),
     /// Asked for in the app when needed and kept in memory until it quits.
     Prompt,
+    /// The output of a command (program and arguments, run without a shell),
+    /// kept in memory until the server rejects it.
+    Command(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +184,16 @@ impl Engine {
         }
     }
 
+    /// How the connection uses TLS; `None` for engines without a server (SQLite).
+    #[must_use]
+    pub fn ssl_mode(&self) -> Option<SslMode> {
+        match self {
+            Self::Postgres(pg) => Some(pg.ssl_mode),
+            Self::Mysql(my) => Some(my.ssl_mode),
+            Self::Sqlite(_) => None,
+        }
+    }
+
     /// Mutable [`password`](Self::password).
     pub fn password_mut(&mut self) -> Option<&mut PasswordSource> {
         match self {
@@ -206,6 +219,14 @@ pub struct ConnectionConfig {
 enum RawPassword {
     Keyword(String),
     Env { env: String },
+    Command { command: RawCommand },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawCommand {
+    List(Vec<String>),
+    Other(serde::de::IgnoredAny),
 }
 
 // One struct per engine, deserialized directly from the text (not through an
@@ -259,14 +280,25 @@ fn password(raw: Option<RawPassword>) -> Result<PasswordSource, String> {
         Some(RawPassword::Keyword(k)) if k == "none" => Ok(PasswordSource::None),
         Some(RawPassword::Keyword(k)) if k == "prompt" => Ok(PasswordSource::Prompt),
         Some(RawPassword::Keyword(_)) => Err(
-            "`password` must be \"keyring\", \"prompt\", \"none\" or { env = \"VAR\" }; \
+            "`password` must be \"keyring\", \"prompt\", \"none\", { env = \"VAR\" } or \
+             { command = [\"program\", \"argument\"] }; \
              passwords are never stored in connection.toml (use the keychain, an environment \
-             variable, or let the app ask)"
+             variable, a command, or let the app ask)"
                 .into(),
         ),
         Some(RawPassword::Env { env }) => non_empty(Some(env))
             .map(PasswordSource::Env)
             .ok_or_else(|| "`password = { env = ... }` needs a variable name".into()),
+        Some(RawPassword::Command {
+            command: RawCommand::List(command),
+        }) if command.first().is_some_and(|p| !p.trim().is_empty()) => {
+            Ok(PasswordSource::Command(command))
+        }
+        Some(RawPassword::Command { .. }) => Err(
+            "`password = { command = ... }` needs a list of the program and its arguments, \
+             e.g. [\"your-cli\", \"token\"] (it runs without a shell)"
+                .into(),
+        ),
     }
 }
 
@@ -365,6 +397,12 @@ fn password_item(source: &PasswordSource) -> Item {
         PasswordSource::Env(var) => {
             let mut table = InlineTable::new();
             table.insert("env", var.as_str().into());
+            value(table)
+        }
+        PasswordSource::Command(command) => {
+            let mut table = InlineTable::new();
+            let command: Array = command.iter().map(String::as_str).collect();
+            table.insert("command", command.into());
             value(table)
         }
     }
@@ -675,6 +713,30 @@ mod tests {
         assert!(literal.unwrap_err().contains("never stored"));
         let empty_env = parse("engine = \"postgres\"\nuser = \"u\"\npassword = { env = \" \" }");
         assert!(empty_env.unwrap_err().contains("variable name"));
+    }
+
+    #[test]
+    fn password_commands_are_lists() {
+        let parse = |p: &str| {
+            parse(&format!(
+                "engine = \"mysql\"\nuser = \"u\"\npassword = {{ command = {p} }}"
+            ))
+        };
+        let config = parse(r#"["your-cli", "a b", ""]"#).unwrap();
+        let command = ["your-cli", "a b", ""].map(str::to_owned).to_vec();
+        assert_eq!(
+            config.engine.password(),
+            Some(&PasswordSource::Command(command))
+        );
+        assert_eq!(super::parse(&to_toml(&config)).unwrap(), config);
+        assert_eq!(
+            serde_json::to_value(config.engine.password()).unwrap(),
+            serde_json::json!({"kind": "command", "var": ["your-cli", "a b", ""]})
+        );
+        for wrong in [r#""your-cli token""#, "[]", r#"[" "]"#, "[1]"] {
+            let err = parse(wrong).unwrap_err();
+            assert!(err.contains("needs a list"), "{wrong}: {err}");
+        }
     }
 
     #[test]

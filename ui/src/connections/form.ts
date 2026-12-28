@@ -1,6 +1,13 @@
-import type { ConnectionConfig, ConnectionDetails, PasswordChange, SslMode } from "../backend";
+import type {
+  ConnectionConfig,
+  ConnectionDetails,
+  PasswordChange,
+  PasswordSource,
+  SslMode,
+} from "../backend";
+import { formatCommand, parseCommand } from "./command";
 
-export type PasswordKind = "keyring" | "prompt" | "none" | "env";
+export type PasswordKind = "keyring" | "prompt" | "none" | "env" | "command";
 
 /** The engines the dialog offers. */
 export type Engine = "postgres" | "mysql" | "sqlite";
@@ -39,6 +46,8 @@ export type ConnectionForm = {
   sslMode: SslMode;
   passwordKind: PasswordKind;
   envVar: string;
+  /** A command line, see `parseCommand`. */
+  command: string;
   /** New password: stored in the keychain, or kept in memory for "prompt"; empty keeps the current one. */
   password: string;
   clearStoredPassword: boolean;
@@ -59,6 +68,7 @@ export function emptyForm(): ConnectionForm {
     sslMode: "prefer",
     passwordKind: "keyring",
     envVar: "",
+    command: "",
     password: "",
     clearStoredPassword: false,
     path: "",
@@ -81,6 +91,7 @@ export function formFromDetails(details: ConnectionDetails): ConnectionForm {
     sslMode: engine.sslMode,
     passwordKind: engine.password.kind,
     envVar: engine.password.kind === "env" ? engine.password.var : "",
+    command: engine.password.kind === "command" ? formatCommand(engine.password.var) : "",
   };
 }
 
@@ -127,7 +138,26 @@ export function validate(form: ConnectionForm): FormErrors {
   if (form.passwordKind === "env" && !form.envVar.trim()) {
     errors.envVar = "required";
   }
+  if (form.passwordKind === "command") {
+    const command = parseCommand(form.command);
+    if (!command) {
+      errors.command = "a quote is not closed, or the last backslash escapes nothing";
+    } else if (!command[0]?.trim()) {
+      errors.command = "required";
+    }
+  }
   return errors;
+}
+
+function passwordSource(form: ConnectionForm): PasswordSource {
+  switch (form.passwordKind) {
+    case "env":
+      return { kind: "env", var: form.envVar.trim() };
+    case "command":
+      return { kind: "command", var: parseCommand(form.command) ?? [] };
+    default:
+      return { kind: form.passwordKind };
+  }
 }
 
 /** The config to save or test. Assumes `validate(form)` passed. */
@@ -142,10 +172,7 @@ export function toConfig(form: ConnectionForm): ConnectionConfig {
     port: Number(form.port),
     user,
     sslMode: form.sslMode,
-    password:
-      form.passwordKind === "env"
-        ? { kind: "env" as const, var: form.envVar.trim() }
-        : { kind: form.passwordKind },
+    password: passwordSource(form),
   } as const;
   if (form.engine === "mysql") {
     // The default database is optional.

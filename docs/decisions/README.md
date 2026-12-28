@@ -60,3 +60,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0048 | [Tabler icons for the app UI](0048-tabler-icons.md) | Accepted |
 | 0049 | [Test databases started by the tests (Testcontainers)](0049-testcontainers.md) | Accepted |
 | 0050 | [Keyboard focus across application panes](0050-pane-navigation.md) | Accepted |
+| 0051 | [Passwords from a command, renewed when the server rejects them](0051-password-command.md) | Accepted |

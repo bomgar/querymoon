@@ -4,8 +4,9 @@ use super::pg_exec::PgExec;
 use super::result::{CellValues, ExecError, Outcome, Page, Problem, Severity, command_of};
 use super::watch::TransactionWatch;
 use super::{
-    Column, ConnectError, Constraint, ConstraintKind, DbError, ForeignKeyTarget, Index, Relation,
-    RelationKind, Routine, RoutineKind, Sequence, TransactionState, Trigger,
+    Asking, Column, ConnectError, Constraint, ConstraintKind, Credentials, DbError,
+    ForeignKeyTarget, Index, Relation, RelationKind, Routine, RoutineKind, Sequence,
+    TransactionState, Trigger,
 };
 use crate::config::{PostgresConfig, SslMode};
 use std::fmt::Write as _;
@@ -20,7 +21,7 @@ pub struct PgSession {
     client: Client,
     connection: JoinHandle<()>,
     config: PostgresConfig,
-    password: Option<String>,
+    credentials: Credentials,
     /// The execution connection, opened on first use and separate from the one
     /// used for metadata, so browsing works while a result is open or a query runs.
     exec: tokio::sync::Mutex<Option<PgExec>>,
@@ -84,11 +85,26 @@ fn auth_failed(err: &tokio_postgres::Error) -> bool {
     std::error::Error::source(err).is_some_and(|cause| cause.to_string() == "password missing")
 }
 
+/// Whether the server rejected the login itself. Besides passwords these are
+/// external methods such as PAM or LDAP, which PostgreSQL reports as `28000`.
+/// So it does for a missing `pg_hba.conf` entry or a role that may not log in,
+/// where no token helps: the source routine (never translated) tells them apart.
+/// Servers and proxies that name none get the benefit of the doubt.
+fn login_rejected(err: &tokio_postgres::Error) -> bool {
+    use tokio_postgres::error::SqlState;
+    auth_failed(err)
+        || err.as_db_error().is_some_and(|db| {
+            db.code() == &SqlState::INVALID_AUTHORIZATION_SPECIFICATION
+                && db.routine().is_none_or(|routine| routine == "auth_failed")
+        })
+}
+
 /// Phrases a failed connect, keeping whether it was about the password.
 fn describe_connect(err: &tokio_postgres::Error) -> ConnectError {
     ConnectError {
         message: describe(err).0,
         auth_failed: auth_failed(err),
+        login_rejected: login_rejected(err),
     }
 }
 
@@ -150,12 +166,20 @@ pub(super) fn tls() -> Result<postgres_native_tls::MakeTlsConnector, DbError> {
 impl PgSession {
     async fn open(
         config: &PostgresConfig,
-        password: Option<&str>,
+        credentials: &Credentials,
+        asking: Asking,
     ) -> Result<(Client, JoinHandle<()>), ConnectError> {
-        let (client, connection) = pg_config(config, password)
-            .connect(tls()?)
-            .await
-            .map_err(|e| describe_connect(&e))?;
+        let mut attempt = credentials.first(asking).await?;
+        let (client, connection) = loop {
+            let connected = pg_config(config, attempt.password()).connect(tls()?).await;
+            match connected {
+                Ok(connected) => break connected,
+                Err(err) => {
+                    let err = describe_connect(&err);
+                    attempt = credentials.after(attempt, err, asking).await?;
+                }
+            }
+        };
         let connection = tokio::spawn(async move {
             if let Err(err) = connection.await {
                 tracing::debug!("postgres connection ended: {err}");
@@ -166,9 +190,10 @@ impl PgSession {
 
     pub async fn connect(
         config: &PostgresConfig,
-        password: Option<&str>,
+        credentials: &Credentials,
+        asking: Asking,
     ) -> Result<Self, ConnectError> {
-        let (client, connection) = Self::open(config, password).await?;
+        let (client, connection) = Self::open(config, credentials, asking).await?;
         if let Some(schema) = &config.default_schema {
             client
                 .batch_execute(&search_path_sql(Some(schema)))
@@ -179,7 +204,7 @@ impl PgSession {
             client,
             connection,
             config: config.clone(),
-            password: password.map(str::to_owned),
+            credentials: credentials.clone(),
             exec: tokio::sync::Mutex::new(None),
             cancel: Arc::new(Mutex::new(None)),
             default_schema: Mutex::new(config.default_schema.clone()),
@@ -278,7 +303,7 @@ impl PgSession {
         if exec.as_ref().is_none_or(PgExec::is_closed) {
             self.drop_lost(exec);
             self.watch.refuse()?;
-            let (client, connection) = Self::open(&self.config, self.password.as_deref())
+            let (client, connection) = Self::open(&self.config, &self.credentials, Asking::User)
                 .await
                 .map_err(DbError::from)?;
             // A fresh connection gets the current default. Cleared before the
@@ -1114,7 +1139,7 @@ mod tests {
             password: PasswordSource::None,
             default_schema: None,
         };
-        let Err(err) = PgSession::connect(&config, None).await else {
+        let Err(err) = PgSession::connect(&config, &None.into(), Asking::User).await else {
             panic!("connecting to port 1 should fail");
         };
         assert!(
@@ -1123,5 +1148,61 @@ mod tests {
             "{err}"
         );
         assert!(!err.auth_failed);
+    }
+
+    /// A server that refuses every login with `code`, from `routine`.
+    async fn refusing(code: &'static str, routine: Option<&'static str>) -> ConnectError {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = PostgresConfig {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            database: "d".into(),
+            user: "u".into(),
+            ssl_mode: SslMode::Disable,
+            password: PasswordSource::None,
+            default_schema: None,
+        };
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let length = stream.read_u32().await.unwrap() as usize;
+            let mut startup = vec![0; length - 4];
+            stream.read_exact(&mut startup).await.unwrap();
+            let mut fields = format!("SFATAL\0C{code}\0Mrefused\0");
+            if let Some(routine) = routine {
+                let _ = write!(fields, "R{routine}\0");
+            }
+            fields.push('\0');
+            stream.write_u8(b'E').await.unwrap();
+            let length = u32::try_from(fields.len() + 4).unwrap();
+            stream.write_u32(length).await.unwrap();
+            stream.write_all(fields.as_bytes()).await.unwrap();
+        });
+        PgSession::connect(&config, &None.into(), Asking::User)
+            .await
+            .err()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn rejected_logins_are_told_from_other_refusals() {
+        for (code, routine, auth_failed, login_rejected) in [
+            ("28P01", Some("auth_failed"), true, true),
+            // PAM, LDAP and other external methods.
+            ("28000", Some("auth_failed"), false, true),
+            ("28000", None, false, true),
+            // No pg_hba.conf entry, a role that may not log in.
+            ("28000", Some("ClientAuthentication"), false, false),
+            ("28000", Some("InitializeSessionUserId"), false, false),
+            ("3D000", Some("InitPostgres"), false, false),
+        ] {
+            let err = refusing(code, routine).await;
+            assert_eq!(err.message, "refused");
+            assert_eq!(
+                (err.auth_failed, err.login_rejected),
+                (auth_failed, login_rejected),
+                "{code} {routine:?}"
+            );
+        }
     }
 }

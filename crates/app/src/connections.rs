@@ -1,11 +1,13 @@
 //! Connections of the working directory: the tree shown in the UI, lazily opened
 //! metadata sessions, and create/update/delete/test of connections.
 
+use crate::password_command::Launch;
 use crate::passwords::{NO_PASSWORD, PasswordRequest, Passwords, Purpose};
+use crate::tokens::{ConnectionTokens, Key, PasswordCommand, Tokens};
 use querymoon_db::config::{ConnectionConfig, ConnectionId, Engine, PasswordSource};
 use querymoon_db::driver::{
-    ConnectTarget, Constraint, Index, RelationKind, Routine, RoutineKind, Sequence, Session,
-    Trigger,
+    Asking, ConnectTarget, Constraint, Credentials, Index, RelationKind, Routine, RoutineKind,
+    Sequence, Session, Trigger,
 };
 use querymoon_db::secrets::{self, SecretStore};
 use querymoon_db::store::{Store, StoreError};
@@ -205,6 +207,11 @@ pub enum TreeNode {
     Message {
         text: String,
         error: bool,
+        /// Stands for children that could not be listed: the frontend keeps
+        /// what was expanded or selected there. Errors always do.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+        incomplete: bool,
     },
 }
 
@@ -314,15 +321,6 @@ pub struct PasswordAnswer {
     pub save: bool,
 }
 
-/// Whether connecting may ask the user for a password.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Asking {
-    /// Background work (live checks, completion): never asks.
-    Never,
-    /// An action the user started: asks, and keeps the answer.
-    User,
-}
-
 /// A password from the connection's source.
 enum Password {
     /// The password, `None` to connect without one.
@@ -343,7 +341,8 @@ fn server_of(config: &ConnectionConfig) -> String {
 
 /// Whether a rejected password is asked for again (decision record 0028):
 /// for passwords typed in the app or kept in the keychain, not for
-/// environment variables or connections without a password.
+/// environment variables, commands (they run again instead) or connections
+/// without a password.
 fn asks_again(config: &ConnectionConfig) -> bool {
     matches!(
         config.engine.password(),
@@ -366,6 +365,7 @@ pub struct Connections {
     closings: std::sync::Mutex<HashMap<ConnectionId, u64>>,
     failures: std::sync::Mutex<HashMap<ConnectionId, String>>,
     passwords: Passwords,
+    tokens: Arc<Tokens>,
     closed: std::sync::Mutex<Vec<ClosedListener>>,
     switched: std::sync::Mutex<HashMap<ConnectionId, SwitchedDatabase>>,
     /// Serialises [`Connections::set_default_schema`], so the server step and
@@ -385,6 +385,7 @@ impl Connections {
             closings: std::sync::Mutex::default(),
             failures: std::sync::Mutex::default(),
             passwords: Passwords::default(),
+            tokens: Arc::default(),
             closed: std::sync::Mutex::default(),
             switched: std::sync::Mutex::default(),
             setting_default: tokio::sync::Mutex::default(),
@@ -576,8 +577,9 @@ impl Connections {
         &self,
         id: &ConnectionId,
         config: &ConnectionConfig,
-        password: Option<String>,
+        password: impl Into<Credentials>,
     ) -> ConnectTarget {
+        let password = password.into();
         match &config.engine {
             Engine::Postgres(pg) => ConnectTarget::Postgres {
                 config: pg.clone(),
@@ -591,6 +593,66 @@ impl Connections {
                 path: self.store.sqlite_path(id, &sqlite.path, &self.home),
             },
         }
+    }
+
+    /// What the password command of a connection logs in with; `None` for
+    /// other sources.
+    fn token_source(
+        &self,
+        id: &ConnectionId,
+        config: &ConnectionConfig,
+    ) -> Option<ConnectionTokens> {
+        let Some(PasswordSource::Command(command)) = config.engine.password() else {
+            return None;
+        };
+        let path = (self.env)("PATH").map(Into::into);
+        let launch = Launch::new(path, &self.home, self.store.dir(id));
+        Some(ConnectionTokens {
+            tokens: Arc::clone(&self.tokens),
+            key: Key {
+                connection: id.clone(),
+                server: server_of(config),
+                ssl_mode: config.engine.ssl_mode().unwrap_or_default(),
+                directory: launch.dir.clone(),
+                command: command.clone(),
+            },
+            label: config.name.clone().unwrap_or_else(|| id.to_string()),
+            launch,
+        })
+    }
+
+    fn saved_command(&self, key: &Key) -> bool {
+        self.store
+            .load(&key.connection)
+            .ok()
+            .and_then(|config| self.token_source(&key.connection, &config))
+            .is_some_and(|source| source.key == *key)
+    }
+
+    /// Password commands that are running.
+    #[must_use]
+    pub fn password_commands(&self) -> Vec<PasswordCommand> {
+        self.tokens.running()
+    }
+
+    /// Allows the displayed command for this app session.
+    pub fn approve_password_command(&self, run_id: u64) {
+        self.tokens.approve(run_id);
+    }
+
+    /// Ends a password command; the actions waiting for it fail.
+    pub fn cancel_password_command(&self, run_id: u64) {
+        self.tokens.cancel(run_id);
+    }
+
+    /// Where starting and finished password commands are shown.
+    pub fn on_password_command(&self, sink: crate::tokens::EventSink) {
+        self.tokens.set_sink(sink);
+    }
+
+    /// Ends all password commands (the app exits).
+    pub async fn end_password_commands(&self) {
+        self.tokens.shut_down().await;
     }
 
     /// The password a connection's source gives, or [`Password::Ask`] when it
@@ -764,11 +826,22 @@ impl Connections {
             }
             self.closed_count(&id)
         };
+        let before = self.store.load(&id).ok();
         // Connecting may take long (slow server, password dialog); the lock is
         // not held meanwhile.
         let result = self.open_session(&id, asking).await;
         let mut open = self.open.lock().await;
-        if self.closed_count(&id) != closed {
+        // The watcher sees only cached sessions. Check the snapshot under
+        // the same lock as reconcile before publishing a slow login.
+        let used = match &result {
+            Ok(Some((saved, _))) => Some(saved),
+            Ok(None) => None,
+            // The change itself may have cancelled the command: that failure
+            // says nothing about the new configuration.
+            Err(_) => before.as_ref(),
+        };
+        let changed = used.is_some_and(|saved| self.command_changed(&id, saved));
+        if self.closed_count(&id) != closed || changed {
             // Closed meanwhile (e.g. switched to another database): neither
             // this session nor its failure may outlive that. Background work
             // just skips this round.
@@ -803,16 +876,28 @@ impl Connections {
     /// The config is invalid, the password cannot be resolved or was not given,
     /// or connecting fails.
     pub async fn connect_separate(&self, id: &ConnectionId) -> Result<Session, String> {
-        self.open_session(id, Asking::User)
+        let (saved, session) = self
+            .open_session(id, Asking::User)
             .await?
-            .map(|(_, session)| session)
-            .ok_or_else(|| NO_PASSWORD.to_owned())
+            .ok_or_else(|| NO_PASSWORD.to_owned())?;
+        if self.command_changed(id, &saved) {
+            return Err(CLOSED_WHILE_CONNECTING.to_owned());
+        }
+        Ok(session)
+    }
+
+    fn command_changed(&self, id: &ConnectionId, saved: &ConnectionConfig) -> bool {
+        matches!(saved.engine.password(), Some(PasswordSource::Command(_)))
+            && self.store.load(id).as_ref().ok() != Some(saved)
     }
 
     /// Connects with the configured password source. When the password must be
     /// typed (source `prompt`) or the server rejected it (`prompt`, `keyring`),
     /// asks for one — unless `asking` is [`Asking::Never`]: then `None` while no
     /// password is known, and a rejected one is an error.
+    ///
+    /// A password command's tokens are the session's own business (it needs
+    /// them as long as it lives); background work gets `None` without a usable one.
     async fn open_session(
         &self,
         id: &ConnectionId,
@@ -823,6 +908,15 @@ impl Connections {
             // Loaded again each time: saving in the keychain changes the source.
             let saved = self.store.load(id).map_err(store_err)?;
             let config = self.active_config(id, saved.clone());
+            if let Some(source) = self.token_source(id, &config) {
+                self.tokens.track(&source.key);
+                let target = self.target(id, &config, Credentials::Tokens(Arc::new(source)));
+                return match Session::connect_as(&target, asking).await {
+                    Ok(session) => Ok(Some((saved, session))),
+                    Err(err) if err.login_rejected && asking == Asking::Never => Ok(None),
+                    Err(err) => Err(err.message),
+                };
+            }
             let password = match typed.take() {
                 Some(password) => Some(password),
                 None => match self.password_for(id, &config).await? {
@@ -954,6 +1048,7 @@ impl Connections {
     /// dependants; they go back to the configured database. Returns whether
     /// any session was dropped.
     pub async fn reconcile(&self) -> bool {
+        self.tokens.reconcile(|key| self.saved_command(key));
         let mut dropped = Vec::new();
         let mut open = self.open.lock().await;
         open.retain(|id, o| {
@@ -983,7 +1078,8 @@ impl Connections {
     pub async fn children(&self, node: &NodeRef) -> Result<Vec<TreeNode>, String> {
         match node {
             NodeRef::Connection { connection_id } => {
-                self.connection_children(&parse_id(connection_id)?).await
+                self.connection_children(&parse_id(connection_id)?, Asking::User)
+                    .await
             }
             NodeRef::Database {
                 connection_id,
@@ -994,7 +1090,7 @@ impl Connections {
                     return Ok(vec![message("switch to this database to browse it")]);
                 }
                 let session = self.session(connection_id).await?;
-                self.schema_nodes(&id, &session).await
+                self.schema_nodes(&id, &session, Asking::User).await
             }
             NodeRef::SqlFolder { connection_id } => {
                 let id = parse_id(connection_id)?;
@@ -1060,15 +1156,39 @@ impl Connections {
         }
     }
 
+    /// Children of a connection shown again because files changed: not an
+    /// action of the user, so it asks for no password and runs no command.
+    /// While one is needed, a message node says why there is no session.
+    ///
+    /// # Errors
+    ///
+    /// As [`children`](Self::children).
+    pub async fn reload_children(&self, raw_id: &str) -> Result<Vec<TreeNode>, String> {
+        self.connection_children(&parse_id(raw_id)?, Asking::Never)
+            .await
+    }
+
     /// The SQL folder, then the databases (PostgreSQL) or schemas (SQLite).
-    async fn connection_children(&self, id: &ConnectionId) -> Result<Vec<TreeNode>, String> {
+    async fn connection_children(
+        &self,
+        id: &ConnectionId,
+        asking: Asking,
+    ) -> Result<Vec<TreeNode>, String> {
         let count = self.store.sql_files(id).map_err(store_err)?.len();
         let mut nodes = vec![TreeNode::SqlFolder {
             connection_id: id.to_string(),
             count,
         }];
-        match self.session(id.as_str()).await {
-            Ok(session) => match session.databases().await.map_err(|e| e.0)? {
+        match self.session_with(id.as_str(), asking).await {
+            Ok(None) => nodes.push(match self.failure(id) {
+                Some(text) => error_message(text),
+                None => TreeNode::Message {
+                    text: "not connected; refresh the connection to connect".to_owned(),
+                    error: false,
+                    incomplete: true,
+                },
+            }),
+            Ok(Some(session)) => match session.databases().await.map_err(|e| e.0)? {
                 Some(databases) => {
                     let active = self.active_database(id);
                     nodes.extend(databases.into_iter().map(|name| TreeNode::Database {
@@ -1077,9 +1197,16 @@ impl Connections {
                         name,
                     }));
                 }
-                None => nodes.extend(self.schema_nodes(id, &session).await?),
+                None => match self.schema_nodes(id, &session, asking).await {
+                    Ok(schemas) => nodes.extend(schemas),
+                    // Its connection was lost, and only the user may log in again.
+                    Err(text) if asking == Asking::Never => {
+                        nodes.push(error_message(text));
+                    }
+                    Err(text) => return Err(text),
+                },
             },
-            Err(text) => nodes.push(TreeNode::Message { text, error: true }),
+            Err(text) => nodes.push(error_message(text)),
         }
         Ok(nodes)
     }
@@ -1089,8 +1216,9 @@ impl Connections {
         &self,
         id: &ConnectionId,
         session: &Session,
+        asking: Asking,
     ) -> Result<Vec<TreeNode>, String> {
-        let schemas = session.schemas().await.map_err(|e| e.0)?;
+        let schemas = session.schemas_as(asking).await.map_err(|e| e.0)?;
         let default = self.default_schema(id);
         Ok(schemas
             .into_iter()
@@ -1169,6 +1297,8 @@ impl Connections {
             _ if prompt => {}
             _ => self.passwords.forget(&id),
         }
+        let source = self.token_source(&id, config);
+        self.tokens.retain(&id, source.as_ref().map(|s| &s.key));
         // Saving goes back to the configured database (decision record 0029).
         self.switched().remove(&id);
         self.disconnect(raw_id).await
@@ -1187,6 +1317,7 @@ impl Connections {
         self.switched().remove(&id);
         self.passwords.forget(&id);
         self.passwords.cancel(&id);
+        self.tokens.retain(&id, None);
 
         let account = secrets::account_for(&self.store.dir(&id));
         self.store.delete(&id).map_err(store_err)?;
@@ -1242,7 +1373,8 @@ impl Connections {
     /// or, for source `prompt`, the password typed for that server, asking for
     /// one (again, if it is rejected) when needed. A password typed for a test
     /// cannot be saved in the keychain from the password dialog (the connection
-    /// dialog saves the source), but it is kept in memory like any other.
+    /// dialog saves the source), but it is kept in memory like any other. A
+    /// password command runs, and its password is kept, as for a session.
     ///
     /// # Errors
     ///
@@ -1254,6 +1386,15 @@ impl Connections {
         password: Option<String>,
     ) -> Result<String, String> {
         let id = parse_id(raw_id)?;
+        if let Some(source) = self.token_source(&id, config) {
+            if self.saved_command(&source.key) {
+                self.tokens.track(&source.key);
+            }
+            let target = self.target(&id, config, Credentials::Tokens(Arc::new(source)));
+            return querymoon_db::driver::test_connection(&target)
+                .await
+                .map_err(|e| e.message);
+        }
         let explicit = password.is_some();
         let mut password = match self.test_password(&id, config, password).await? {
             Password::Known(password) => password,
@@ -1488,6 +1629,15 @@ fn message(text: &str) -> TreeNode {
     TreeNode::Message {
         text: text.to_owned(),
         error: false,
+        incomplete: false,
+    }
+}
+
+fn error_message(text: String) -> TreeNode {
+    TreeNode::Message {
+        text,
+        error: true,
+        incomplete: true,
     }
 }
 
@@ -1584,9 +1734,9 @@ mod tests {
         let request = Connections::password_request(&id, &elsewhere, false, true);
         assert_eq!(request.target, "u@127.0.0.1:1");
         assert!(matches!(
-            f.connections.target(&id, &config, Some("pw".into())),
+            f.connections.target(&id, &config, Some("pw".to_owned())),
             ConnectTarget::Mysql {
-                password: Some(_),
+                password: Credentials::Password(Some(_)),
                 ..
             }
         ));
@@ -2056,7 +2206,7 @@ mod tests {
         let top = f.connections.children(&conn("missing")).await.unwrap();
         assert!(matches!(top[0], TreeNode::SqlFolder { .. }));
         assert!(
-            matches!(&top[1], TreeNode::Message { error: true, text } if text.contains("not found"))
+            matches!(&top[1], TreeNode::Message { error: true, text, .. } if text.contains("not found"))
         );
         let status = f.connections.list().await.unwrap()[0].status.clone();
         assert!(matches!(status, ConnectionStatus::Failed(m) if m.contains("not found")));
@@ -3403,5 +3553,299 @@ mod tests {
             .execute(&format!("drop database {other} with (force)"), 10)
             .await
             .unwrap();
+    }
+
+    fn approve_commands(connections: &Arc<Connections>) {
+        let weak = Arc::downgrade(connections);
+        connections.on_password_command(Arc::new(move |event| {
+            if let crate::tokens::PasswordCommandEvent::Started(run) = event
+                && run.needs_approval
+            {
+                weak.upgrade().unwrap().approve_password_command(run.run_id);
+            }
+        }));
+    }
+
+    #[tokio::test]
+    async fn changing_the_file_during_approval_discards_the_login() {
+        let f = fixture();
+        let Some((config, password)) = test_server(token_command()) else {
+            return;
+        };
+        let id = create(&f, "pg", &config);
+        std::fs::write(f.connections.store().dir(&id).join("token"), password).unwrap();
+        let connections = Arc::clone(&f.connections);
+        let login = tokio::spawn(async move { connections.session("pg").await });
+        while f.connections.password_commands().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        f.connections
+            .store()
+            .update(&id, &postgres(PasswordSource::None))
+            .unwrap();
+        f.connections.approve_password_command(1);
+        assert_eq!(
+            login.await.unwrap().err().as_deref(),
+            Some(CLOSED_WHILE_CONNECTING)
+        );
+        assert!(!f.connections.is_connected(&id).await);
+    }
+
+    #[tokio::test]
+    async fn a_command_cancelled_by_a_changed_file_is_no_failure() {
+        let f = fixture();
+        let command =
+            |arg: &str| postgres(PasswordSource::Command(vec!["echo".into(), arg.into()]));
+        let id = create(&f, "pg", &command("old"));
+        let connections = Arc::clone(&f.connections);
+        let login = tokio::spawn(async move { connections.session("pg").await });
+        while f.connections.password_commands().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        f.connections.store().update(&id, &command("new")).unwrap();
+        f.connections.reconcile().await;
+        assert_eq!(
+            login.await.unwrap().err().as_deref(),
+            Some(CLOSED_WHILE_CONNECTING)
+        );
+        let status = f.connections.list().await.unwrap()[0].status.clone();
+        assert_eq!(status, ConnectionStatus::Disconnected);
+    }
+
+    /// A command that counts its runs and prints the file `token`, both in the
+    /// connection's directory.
+    fn token_command() -> PasswordSource {
+        let command = ["sh", "-c", "echo >> runs; cat token"];
+        PasswordSource::Command(command.map(str::to_owned).to_vec())
+    }
+
+    fn set_user(config: &mut ConnectionConfig, name: &str) {
+        if let Engine::Postgres(pg) = &mut config.engine {
+            name.clone_into(&mut pg.user);
+        }
+    }
+
+    #[tokio::test]
+    async fn password_commands_give_tokens_until_the_server_rejects_them() {
+        let Some((mut config, right)) = test_server(token_command()) else {
+            return;
+        };
+        let f = fixture();
+        approve_commands(&f.connections);
+        let seen = answering(&f.connections, vec![]);
+        let (admin, _) = test_server(PasswordSource::Prompt).unwrap();
+        let admin = Session::connect(&f.connections.target(
+            &ConnectionId::new("admin").unwrap(),
+            &admin,
+            Some(right),
+        ))
+        .await
+        .unwrap();
+        let role = format!("querymoon_token_{}", std::process::id());
+        set_user(&mut config, &role);
+        let id = create(&f, "pg", &config);
+        let dir = f.connections.store().dir(&id);
+        let server = async |sql: &str, token: &str| {
+            let sql = format!("{sql} role {role} login password '{token}'");
+            admin.execute(&sql, 1).await.unwrap();
+        };
+        let prints = |token: &str| std::fs::write(dir.join("token"), token).unwrap();
+        let runs = || std::fs::read_to_string(dir.join("runs")).map_or(0, |s| s.lines().count());
+        server("create", "t1").await;
+        prints("t1\n");
+
+        // Background work waits, without a failure to show.
+        let background = f.connections.background_session("pg").await;
+        assert!(matches!(background, Ok(None)));
+        let status = f.connections.list().await.unwrap()[0].status.clone();
+        assert_eq!((runs(), status), (0, ConnectionStatus::Disconnected));
+
+        // Actions at the same time share one run.
+        let (a, b) = tokio::join!(
+            f.connections.session("pg"),
+            f.connections.connect_separate(&id)
+        );
+        let session = a.unwrap();
+        b.unwrap();
+        assert_eq!(runs(), 1);
+
+        // The open session gets a new token when its first one expired.
+        server("alter", "t2").await;
+        prints("t2");
+        session.prepare_execution().await.unwrap();
+        assert_eq!(runs(), 2);
+
+        // Kept after disconnecting, also for background work and tests.
+        f.connections.disconnect("pg").await.unwrap();
+        let background = f.connections.background_session("pg").await;
+        assert!(matches!(background, Ok(Some(_))));
+        f.connections.test("pg", &config, None).await.unwrap();
+        assert_eq!(runs(), 2);
+
+        // Expired for background work: it waits again.
+        f.connections.disconnect("pg").await.unwrap();
+        server("alter", "t3").await;
+        let background = f.connections.background_session("pg").await;
+        assert!(matches!(background, Ok(None)));
+        assert_eq!(runs(), 2);
+
+        // Rejected twice: the server's error, no password dialog.
+        let err = f.connections.session("pg").await.err().unwrap();
+        assert!(err.contains("password authentication failed"), "{err}");
+        assert_eq!(runs(), 4);
+        assert_eq!(seen.lock().unwrap().len(), 0);
+        admin
+            .execute(&format!("drop role {role}"), 1)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn password_commands_can_be_cancelled_and_end_with_the_connection() {
+        let f = fixture();
+        let slow = ["sh", "-c", "sleep 60"].map(str::to_owned).to_vec();
+        let config = postgres(PasswordSource::Command(slow));
+        let id = create(&f, "pg", &config);
+        let events = Arc::new(std::sync::Mutex::new(0));
+        let count = Arc::clone(&events);
+        f.connections
+            .on_password_command(Arc::new(move |_| *count.lock().unwrap() += 1));
+        for delete in [false, true] {
+            let connections = Arc::clone(&f.connections);
+            let waiting = tokio::spawn(async move { connections.connect_separate(&id_pg()).await });
+            let running = loop {
+                if let Some(running) = f.connections.password_commands().pop() {
+                    break running;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            };
+            assert_eq!(running.label, "PG");
+            if delete {
+                f.connections.delete(id.as_str()).await.unwrap();
+            } else {
+                f.connections.cancel_password_command(running.run_id);
+            }
+            let err = waiting.await.unwrap().err();
+            assert_eq!(err.as_deref(), Some(crate::tokens::CANCELLED));
+        }
+        assert_eq!(*events.lock().unwrap(), 4);
+        f.connections.end_password_commands().await;
+    }
+
+    #[tokio::test]
+    async fn reloading_changed_files_runs_no_password_command() {
+        let f = fixture();
+        approve_commands(&f.connections);
+        let command = ["sh", "-c", "echo >> runs; echo expired >&2; exit 1"];
+        let config = postgres(PasswordSource::Command(command.map(str::to_owned).to_vec()));
+        let id = create(&f, "pg", &config);
+        let runs = || std::fs::read_to_string(f.connections.store().dir(&id).join("runs"));
+        let shown = async || match f.connections.reload_children("pg").await.unwrap().pop() {
+            Some(TreeNode::Message {
+                text,
+                error,
+                incomplete,
+            }) => {
+                assert!(incomplete);
+                (text, error)
+            }
+            other => panic!("a message expected: {other:?}"),
+        };
+        let (text, error) = shown().await;
+        assert!(text.contains("not connected") && !error, "{text}");
+        assert!(runs().is_err());
+        // Expanding runs it; its failure stays without running it again.
+        f.connections.children(&conn("pg")).await.unwrap();
+        let (text, error) = shown().await;
+        assert!(text.ends_with(": expired") && error, "{text}");
+        assert_eq!(runs().unwrap(), "\n");
+        // Other sources connect as before.
+        add_sqlite(&f, "local");
+        assert!(f.connections.reload_children("local").await.unwrap().len() > 1);
+        assert!(
+            f.connections
+                .is_connected(&ConnectionId::new("local").unwrap())
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn disk_deletion_revokes_disconnected_commands_but_keeps_drafts() {
+        use querymoon_db::driver::TokenSource as _;
+        let f = fixture();
+        let connections = &f.connections;
+        approve_commands(connections);
+        let config = postgres(PasswordSource::Command(vec!["echo".into(), "test".into()]));
+        let id = create(&f, "pg", &config);
+        let source = connections.token_source(&id, &config).unwrap();
+        assert!(connections.test("pg", &config, None).await.is_err());
+        assert_eq!(source.known().as_deref(), Some("test"));
+        connections.disconnect("pg").await.unwrap();
+        connections.store().delete(&id).unwrap();
+        connections.reconcile().await;
+        assert_eq!(source.known(), None);
+        connections.store().create(&id, &config).unwrap();
+        let weak = Arc::downgrade(connections);
+        connections.on_password_command(Arc::new(move |event| {
+            if let crate::tokens::PasswordCommandEvent::Started(run) = event {
+                assert!(run.needs_approval);
+                weak.upgrade().unwrap().cancel_password_command(run.run_id);
+            }
+        }));
+        assert_eq!(
+            source.fetch(None).await,
+            Err(crate::tokens::CANCELLED.into())
+        );
+
+        approve_commands(connections);
+        assert!(connections.test("draft", &config, None).await.is_err());
+        connections.reconcile().await;
+        let draft = connections
+            .token_source(&ConnectionId::new("draft").unwrap(), &config)
+            .unwrap();
+        assert_eq!(draft.known().as_deref(), Some("test"));
+    }
+
+    #[tokio::test]
+    async fn saving_another_command_drops_the_token() {
+        let f = fixture();
+        approve_commands(&f.connections);
+        let command = |token: &str| {
+            let command = ["echo", token].map(str::to_owned).to_vec();
+            postgres(PasswordSource::Command(command))
+        };
+        let (old, new) = (command("old"), command("new"));
+        let known = |config| {
+            use querymoon_db::driver::TokenSource as _;
+            f.connections
+                .token_source(&id_pg(), config)
+                .unwrap()
+                .known()
+        };
+        let save = |config: &ConnectionConfig, create| {
+            let config = config.clone();
+            let connections = Arc::clone(&f.connections);
+            async move {
+                connections
+                    .save("pg", create, &config, PasswordChange::Keep)
+                    .await
+                    .unwrap();
+            }
+        };
+        save(&old, true).await;
+        // Nothing listens on port 1; the token is kept, it was not rejected.
+        assert!(f.connections.session("pg").await.is_err());
+        assert_eq!(known(&old).as_deref(), Some("old"));
+        // A test before saving gives the token of the new command.
+        assert!(f.connections.test("pg", &new, None).await.is_err());
+        save(&new, false).await;
+        assert_eq!(known(&old), None);
+        assert_eq!(known(&new).as_deref(), Some("new"));
+        save(&postgres(PasswordSource::None), false).await;
+        assert_eq!(known(&new), None);
+    }
+
+    fn id_pg() -> ConnectionId {
+        ConnectionId::new("pg").unwrap()
     }
 }

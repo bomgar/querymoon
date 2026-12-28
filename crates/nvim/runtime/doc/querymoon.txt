@@ -197,12 +197,50 @@ password in connection.toml.
     "prompt"          Ask (keep until restart). Held in memory until exit.
     "none"            Connect without a password.
     { env = "VAR" }   Read VAR from the environment of the app process.
+    { command = [] }  Run a program. See |querymoon-password-command|.
 
 Enter a password in the dialog to test or let the app ask on first use,
 including a run from Neovim. Background checks wait for a known password.
 If the server rejects a keychain or prompted password, enter a replacement
 when asked. Check Save in keychain to store it. Test reuses a saved password
 only for the same host, port, user and (PostgreSQL) database.
+
+Password from a command                          *querymoon-password-command*
+
+Choose "From command output" and enter a program that prints your password
+or token. For example, if your script is named get-db-token and lives in the
+connection directory, enter ./get-db-token in the Command field. In TOML:
+>toml
+    password = { command = ["./get-db-token"] }
+<
+The trimmed output is the password. It is kept in memory until the server
+rejects it. Then the command runs again and querymoon retries once. An open
+connection gets the new token too.
+
+The command runs without a shell, so pipes and variables do not work. Quotes
+group words in the dialog. querymoon looks in PATH and common install
+directories. A program with a slash is relative to the connection directory,
+where the command also runs. ~/… works too. Variables set only in your shell
+are missing when the app starts from a desktop launcher.
+
+Only your own actions run it, such as expanding the tree, a run or Test.
+Background checks wait for a token. After a failure, refresh the connection to
+try again. A dialog shows a command that takes a
+while, for example for a login in the browser. Cancel ends the command and
+the programs it started. It is also ended after five minutes. Errors show the
+exit status and stderr, never the output.
+
+MySQL and MariaDB may ask for the token in cleartext. It is sent only over
+TLS, so set ssl_mode to "require" for such servers.
+
+Before the first run, review the server, SSL mode, working directory, program
+and arguments.
+"Allow until quit" permits renewals for this connection until querymoon exits.
+Changing the server, SSL mode, command or working directory requires fresh
+approval. Testing a changed command does not revoke the saved one's.
+Test uses your home directory until the connection directory exists.
+Only approve programs and directories you trust. The program runs with your
+permissions and files it uses can change even if the arguments stay the same.
 
 ==============================================================================
 Databases and schemas                *querymoon-databases* *querymoon-schema*

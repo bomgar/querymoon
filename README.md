@@ -154,7 +154,7 @@ port = 5432
 database = "app"             # defaults to the user name
 user = "app"
 ssl_mode = "prefer"          # disable | prefer | require
-password = "keyring"         # "keyring" | "prompt" | "none" | { env = "PGPASSWORD" }
+password = "keyring"         # "keyring" | "prompt" | "none" | { env = "PGPASSWORD" } | { command = [...] }
 ```
 
 ```toml
@@ -165,7 +165,7 @@ port = 3306
 database = "shop"            # optional: the default database
 user = "app"
 ssl_mode = "prefer"          # disable | prefer | require
-password = "prompt"          # "keyring" | "prompt" | "none" | { env = "MYSQL_PWD" }
+password = "prompt"          # "keyring" | "prompt" | "none" | { env = "MYSQL_PWD" } | { command = [...] }
 ```
 
 ```toml
@@ -186,6 +186,18 @@ the keychain, updates the stored one). **Test** in the
 connection dialog uses the stored password only while host, port, database and
 user still match the saved connection (MySQL: host, port and user); after changing
 one of them, type the password to test.
+
+If you have a program that prints a short-lived token, choose **From command output**.
+For example, if your script is named `get-db-token` and lives in the connection
+directory, enter `./get-db-token` in **Command**. The equivalent TOML is
+`password = { command = ["./get-db-token"] }`. querymoon runs the command without
+a shell and keeps its output in memory as the password until the server rejects
+it. Then the command runs again.
+
+Approve the program and arguments before the first run in each app session.
+Changing the server, `ssl_mode`, command or working directory requires fresh
+approval. Only approve commands and directories you trust. You can cancel a slow login.
+`:help querymoon-password-command` has the details.
 
 Hover over a truncated error in the connection tree to read the full message.
 

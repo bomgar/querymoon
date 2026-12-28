@@ -238,6 +238,22 @@ keychain. Saving a `prompt` connection with a password from the connection dialo
 keeps it the same way (`PasswordChange::Remember`). Background work uses `Sessions::background_session`, which never
 asks and yields `None` while no password is known.
 
+**Password commands** ([ADR 0051](decisions/0051-password-command.md)): a session of a
+`command` source holds `Credentials::Tokens` instead of a password, so every connection
+it opens later (execution, reconnect, MySQL's `KILL QUERY`) uses the current token. The
+driver asks for another one once when the server rejects the login
+(`ConnectError::login_rejected`); `Asking::Never` only uses a token in memory.
+`tokens::Tokens` keeps tokens per connection, server, TLS mode and command and lets concurrent
+actions share a run. A pending run waits for `password_command_approve` with its
+run ID before `password_command::run` executes the program. Approval is in memory
+for that connection, server, TLS mode, command and working directory. The backend checks the
+saved configuration again after login before handing out the session. The watcher
+revokes tokens and approvals for removed or replaced commands even after disconnect.
+Unsaved Test commands stay independent of file changes.
+The tree reloads a connection whose files changed with `connection_reload_children`,
+which never runs a command. `password-command` events show the run in the window, and
+`password_command_cancel` ends it. Exiting ends all runs.
+
 A session closes when the connection is disconnected, saved, deleted, or its
 `connection.toml` changes on disk. The connection manager then notifies its
 dependants in one place (`Connections::on_closed`): the execution layer drops the
@@ -413,7 +429,7 @@ and `styles.css` first for fonts, theme defaults, base rules and shared controls
 | Remembered UI settings (copy format, header) | `$XDG_STATE_HOME/querymoon/state.toml` |
 | Remembered tree (expanded and selected nodes), per working directory | `<working-dir>/.querymoon/tree.json` (folder ignored by git) |
 | Runtime (LSP socket, Lua runtime) | `$XDG_RUNTIME_DIR/querymoon-<random>/` |
-| Secrets | OS keychain (service `querymoon`, account = connection directory), an env var, or memory only (`prompt`). `QUERYMOON_SECRETS=memory` requires a new workspace and state directory under the private runtime directory and bypasses the keychain. |
+| Secrets | OS keychain (service `querymoon`, account = connection directory), an env var, or memory only (`prompt`, tokens of a `command`). `QUERYMOON_SECRETS=memory` requires a new workspace and state directory under the private runtime directory and bypasses the keychain. |
 | Webview data | `$XDG_DATA_HOME/dev.querymoon.app` |
 
 XDG paths are used on Linux **and** macOS. The app never writes `config.toml`.

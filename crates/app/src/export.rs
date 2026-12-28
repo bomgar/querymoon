@@ -40,6 +40,10 @@ pub struct ExportSummary {
 struct Running {
     cancelled: Arc<AtomicBool>,
     canceller: Option<Canceller>,
+    /// Held while the export is being cancelled, which may include a login for
+    /// a new token. The session stays open meanwhile: its query can still be
+    /// stopped, and its connection ID cannot belong to another one.
+    stopping: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Runs exports; each can be cancelled by its id.
@@ -95,11 +99,26 @@ impl Exports {
     pub async fn cancel(&self, id: u64) {
         let canceller = lock(&self.running).get(&id).and_then(|r| {
             r.cancelled.store(true, Ordering::SeqCst);
-            r.canceller.clone()
+            let canceller = r.canceller.clone()?;
+            // Taken under the same lock as the canceller, so the export cannot
+            // close its session in between. Taken already: being cancelled.
+            let stopping = Arc::clone(&r.stopping).try_lock_owned().ok()?;
+            Some((canceller, Arc::clone(&r.cancelled), stopping))
         });
-        if let Some(canceller) = canceller {
+        if let Some((canceller, flag, _stopping)) = canceller
+            && !canceller.cancel().await
+            && canceller.renew_token().await.is_ok()
+            && self.still_running(id, &flag)
+        {
             canceller.cancel().await;
         }
+    }
+
+    // Browser login may outlast the export, even allowing its ID to be reused.
+    fn still_running(&self, id: u64, flag: &Arc<AtomicBool>) -> bool {
+        lock(&self.running)
+            .get(&id)
+            .is_some_and(|run| run.canceller.is_some() && Arc::ptr_eq(&run.cancelled, flag))
     }
 
     /// Exports `request`; `progress` gets the number of rows written so far.
@@ -120,6 +139,7 @@ impl Exports {
             Running {
                 cancelled: Arc::clone(&cancelled),
                 canceller: None,
+                stopping: Arc::default(),
             },
         );
         let started = Instant::now();
@@ -198,6 +218,19 @@ impl Exports {
             Ok((file, rows))
         }
         .await;
+        let stopping = lock(&self.running).get_mut(&id).map(|running| {
+            if outcome.is_ok() {
+                // All rows were read: no query is left to stop.
+                running.canceller = None;
+            }
+            Arc::clone(&running.stopping)
+        });
+        if let Some(stopping) = stopping {
+            let _stopped = stopping.lock().await;
+            if let Some(running) = lock(&self.running).get_mut(&id) {
+                running.canceller = None;
+            }
+        }
         session.close().await;
         outcome
     }
@@ -396,6 +429,8 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), started.notified())
             .await
             .expect("the export did not start writing");
+        let original = Arc::clone(&lock(&exports.running)[&7].cancelled);
+        assert!(exports.still_running(7, &original));
         exports.cancel(7).await;
         let err = tokio::time::timeout(Duration::from_secs(10), running)
             .await
@@ -405,7 +440,52 @@ mod tests {
         assert_eq!(err, "Export cancelled");
         assert_eq!(std::fs::read_to_string(&req.path).unwrap(), "previous");
         assert_no_side_effects(dir.path());
+        // A delayed token renewal must skip both completed and replaced exports.
+        assert!(!exports.still_running(7, &original));
+        lock(&exports.running).insert(
+            7,
+            Running {
+                cancelled: Arc::default(),
+                canceller: Some(Canceller::Sqlite(Arc::default())),
+                stopping: Arc::default(),
+            },
+        );
+        assert!(!exports.still_running(7, &original));
         exports.cancel(99).await; // Unknown ids are ignored.
+    }
+
+    #[tokio::test]
+    async fn the_session_stays_open_while_a_cancel_waits_for_a_token() {
+        let (dir, exports) = setup();
+        let endless =
+            "with recursive s(v) as (select 1 union all select v + 1 from s) select v from s";
+        let req = request(dir.path(), "db", endless, Format::Csv);
+        let started = Arc::new(Notify::new());
+        let running = {
+            let exports = Arc::clone(&exports);
+            let started = Arc::clone(&started);
+            tokio::spawn(async move { exports.export(7, &req, |_| started.notify_one()).await })
+        };
+        tokio::time::timeout(Duration::from_secs(10), started.notified())
+            .await
+            .unwrap();
+        // What cancel() does while the login for a new token takes its time.
+        let (flag, login) = {
+            let running = lock(&exports.running);
+            let run = &running[&7];
+            run.cancelled.store(true, Ordering::SeqCst);
+            let login = Arc::clone(&run.stopping).try_lock_owned().unwrap();
+            (Arc::clone(&run.cancelled), login)
+        };
+        exports.cancel(7).await; // Cancelling again does not wait.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!running.is_finished());
+        // The kill can be sent again now.
+        assert!(exports.still_running(7, &flag));
+        drop(login);
+        let result = tokio::time::timeout(Duration::from_secs(10), running).await;
+        assert_eq!(result.unwrap().unwrap().unwrap_err(), "Export cancelled");
+        assert!(!exports.still_running(7, &flag));
     }
 
     #[tokio::test]

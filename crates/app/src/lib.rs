@@ -18,6 +18,7 @@ pub mod files;
 pub mod fonts;
 mod history;
 pub mod logging;
+pub mod password_command;
 pub mod passwords;
 pub mod paths;
 pub mod result_settings;
@@ -26,6 +27,7 @@ pub mod search;
 pub mod secret_store;
 pub mod sql_files;
 pub mod theme;
+pub mod tokens;
 pub mod tree_state;
 pub mod watcher;
 pub mod workspace;
@@ -129,6 +131,7 @@ pub fn run() {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle.clone());
             ask_passwords_in_window(&handle, &connections);
+            show_password_commands(&handle, &connections);
             if let Some(dir) = runtime {
                 serve_language_server(&handle, dir, language);
             }
@@ -184,6 +187,9 @@ fn on_run_event(
         RunEvent::Exit => {
             let (guard, editor, _) = closer;
             tauri::async_runtime::block_on(guard.last_save(editor.save_and_quit()));
+            if let Some(connections) = handle.try_state::<Arc<connections::Connections>>() {
+                tauri::async_runtime::block_on(connections.end_password_commands());
+            }
             if let Some(path) = runtime_path {
                 // The process exits without dropping managed state.
                 let _ = std::fs::remove_dir_all(path);
@@ -312,6 +318,7 @@ register_commands! {
     ddl_append,
     connections_list,
     connection_children,
+    connection_reload_children,
     connection_connect,
     connection_disconnect,
     connection_details,
@@ -320,6 +327,9 @@ register_commands! {
     connection_test,
     password_requests,
     password_answer,
+    password_commands,
+    password_command_approve,
+    password_command_cancel,
     result_fetch,
     query_cancel,
     catalog_refresh,
@@ -394,6 +404,17 @@ fn ask_passwords_in_window(handle: &AppHandle, connections: &connections::Connec
         }
         if let Err(err) = handle.emit(passwords::PASSWORD_REQUEST_EVENT, request) {
             tracing::error!("cannot ask for a password: {err}");
+        }
+    }));
+}
+
+/// Shows running password commands in the window. It is not focused: the
+/// command may have opened a browser for a login.
+fn show_password_commands(handle: &AppHandle, connections: &connections::Connections) {
+    let handle = handle.clone();
+    connections.on_password_command(Arc::new(move |event| {
+        if let Err(err) = handle.emit(tokens::PASSWORD_COMMAND_EVENT, event) {
+            tracing::error!("cannot show a password command: {err}");
         }
     }));
 }

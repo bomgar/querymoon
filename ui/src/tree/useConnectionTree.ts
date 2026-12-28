@@ -12,6 +12,7 @@ import {
   onTreeReveal,
   type RevealTarget,
   refreshCatalog,
+  reloadConnectionChildren,
   saveTreeState,
   switchDatabase,
   type TreeNode,
@@ -34,6 +35,8 @@ import {
 export type TreeBackend = {
   list: () => Promise<ConnectionSummary[]>;
   children: (node: NodeRef) => Promise<TreeNode[]>;
+  /** A connection's children after files changed: does not involve the user to connect. */
+  reloadChildren: (id: string) => Promise<TreeNode[]>;
   disconnect: (id: string) => Promise<void>;
   onChanged: (handler: () => void) => Promise<() => void>;
   /** Drops cached schema metadata of a connection. */
@@ -52,6 +55,7 @@ export type TreeBackend = {
 export const defaultTreeBackend: TreeBackend = {
   list: listConnections,
   children: connectionChildren,
+  reloadChildren: reloadConnectionChildren,
   disconnect: disconnectConnection,
   onChanged: onConnectionsChanged,
   refresh: refreshCatalog,
@@ -101,6 +105,11 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
   // Bumped whenever a key's cache entry is dropped, so late results are ignored.
   const generations = useRef(new Map<string, number>());
   const active = useRef(true);
+  // Connections to load again because files changed, not for the user.
+  const quiet = useRef(new Set<string>());
+  // Connections whose files changed while they were loading: loaded again after
+  // that, so connecting (a password command may take minutes) is not lost.
+  const outdated = useRef(new Set<string>());
 
   const reloadList = useCallback(() => {
     backend.list().then(
@@ -133,6 +142,22 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
     [connections, expanded, children],
   );
 
+  const latestTree = useRef({ expanded, children });
+  useEffect(() => {
+    latestTree.current = { expanded, children };
+  });
+
+  /** Drops a connection's children because its files changed. */
+  const reloadQuietly = useCallback(
+    (root: string) => {
+      if (latestTree.current.expanded.has(root)) {
+        quiet.current.add(root);
+      }
+      invalidate((key) => key === root);
+    },
+    [invalidate],
+  );
+
   // Load children of expanded rows that have none cached.
   useEffect(() => {
     for (const row of rows) {
@@ -153,18 +178,25 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
               current === null || stillThere(current, key, state.nodes) ? current : null,
             );
           }
+          if (outdated.current.delete(key)) {
+            reloadQuietly(key);
+          }
         }
         if (isConnection) {
           // Expanding a connection connects: show its new status.
           reloadList();
         }
       };
-      backend.children(row.ref).then(
+      const reload = quiet.current.delete(key) && row.ref.kind === "connection";
+      const load = reload
+        ? backend.reloadChildren(row.ref.connectionId)
+        : backend.children(row.ref);
+      load.then(
         (nodes) => settle({ status: "loaded", nodes }),
         (err: unknown) => settle({ status: "error", message: describeError(err) }),
       );
     }
-  }, [rows, children, backend, reloadList]);
+  }, [rows, children, backend, reloadList, reloadQuietly]);
 
   useEffect(() => {
     active.current = true;
@@ -174,7 +206,17 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
       .onChanged(() => {
         reloadList();
         // Files may have changed: refresh connection roots and SQL folders.
-        invalidate((key) => /^c:[^/]+$/.test(key) || key.endsWith("/sql"));
+        invalidate((key) => key.endsWith("/sql"));
+        for (const [key, state] of latestTree.current.children) {
+          if (!/^c:[^/]+$/.test(key)) {
+            continue;
+          }
+          if (state.status === "loading") {
+            outdated.current.add(key);
+          } else {
+            reloadQuietly(key);
+          }
+        }
       })
       .then((u) => {
         if (active.current) {
@@ -188,7 +230,7 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
       active.current = false;
       unlisten?.();
     };
-  }, [backend, reloadList, invalidate]);
+  }, [backend, reloadList, invalidate, reloadQuietly]);
 
   useEffect(() => {
     let alive = true;
@@ -324,6 +366,7 @@ export function useConnectionTree(backend: TreeBackend = defaultTreeBackend) {
     if (!row.ref) {
       return;
     }
+    quiet.current.delete(row.key);
     setExpanded((current) => {
       const next = new Set(current);
       if (open) {

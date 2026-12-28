@@ -18,7 +18,7 @@ use super::result::{
     Cell, CellValues, ColumnKind, ColumnOrigin, ExecError, MAX_MODIFYING_ROWS, Outcome, Page,
     ResultColumn, command_of, counts_rows,
 };
-use super::{DbError, TransactionState};
+use super::{Asking, DbError, TransactionState};
 use crate::split::{Dialect, modifies_data};
 use mysql_async::consts::{ColumnFlags, ColumnType, StatusFlags};
 use mysql_async::prelude::Queryable;
@@ -567,7 +567,12 @@ impl Worker {
                 }
                 other => {
                     // Anything else needs the connection: stop the query first.
-                    killer.kill().await;
+                    // Closing a result may be background work (an idle one).
+                    let asking = match other {
+                        None | Some(Command::CloseResult { .. }) => Asking::Never,
+                        Some(_) => Asking::User,
+                    };
+                    killer.kill(asking).await;
                     if let Err(err) = result.drop_result().await
                         && is_lost(&err)
                     {

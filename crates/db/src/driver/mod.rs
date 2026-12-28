@@ -3,6 +3,8 @@
 //! points at everything that needs handling.
 
 pub mod catalog;
+mod credentials;
+pub use credentials::{Asking, Credentials, TokenSource};
 mod ddl;
 pub use ddl::{DdlObject, ddl_text};
 mod my_ddl;
@@ -39,12 +41,15 @@ pub struct DbError(pub String);
 
 /// Why opening a session failed, phrased for users. `auth_failed` tells a
 /// rejected (or missing but required) password apart from other failures, so
-/// the app can ask for another one.
+/// the app can ask for another one. `login_rejected` is wider: also failures of
+/// authentication outside the database (PAM, LDAP), where another token may
+/// help but the server does not say that it was about the password.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct ConnectError {
     pub message: String,
     pub auth_failed: bool,
+    pub login_rejected: bool,
 }
 
 impl From<DbError> for ConnectError {
@@ -52,6 +57,7 @@ impl From<DbError> for ConnectError {
         Self {
             message: err.0,
             auth_failed: false,
+            login_rejected: false,
         }
     }
 }
@@ -62,38 +68,20 @@ impl From<ConnectError> for DbError {
     }
 }
 
-/// Everything needed to open a session (password already resolved).
-#[derive(Clone)]
+/// Everything needed to open a session.
+#[derive(Debug, Clone)]
 pub enum ConnectTarget {
     Postgres {
         config: PostgresConfig,
-        password: Option<String>,
+        password: Credentials,
     },
     Mysql {
         config: MysqlConfig,
-        password: Option<String>,
+        password: Credentials,
     },
     Sqlite {
         path: PathBuf,
     },
-}
-
-impl std::fmt::Debug for ConnectTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Postgres { config, password } => f
-                .debug_struct("Postgres")
-                .field("config", config)
-                .field("password", &password.as_ref().map(|_| "<redacted>"))
-                .finish(),
-            Self::Mysql { config, password } => f
-                .debug_struct("Mysql")
-                .field("config", config)
-                .field("password", &password.as_ref().map(|_| "<redacted>"))
-                .finish(),
-            Self::Sqlite { path } => f.debug_struct("Sqlite").field("path", path).finish(),
-        }
-    }
 }
 
 /// Kind of a table-like object.
@@ -320,14 +308,24 @@ impl Session {
     ///
     /// Connection or authentication failures, phrased for users.
     pub async fn connect(target: &ConnectTarget) -> Result<Self, ConnectError> {
+        Self::connect_as(target, Asking::User).await
+    }
+
+    /// Opens a session, for background work without obtaining a token
+    /// ([`TokenSource`]): no usable one is a rejected login.
+    ///
+    /// # Errors
+    ///
+    /// As [`connect`](Self::connect).
+    pub async fn connect_as(target: &ConnectTarget, asking: Asking) -> Result<Self, ConnectError> {
         match target {
             ConnectTarget::Postgres { config, password } => {
-                postgres::PgSession::connect(config, password.as_deref())
+                postgres::PgSession::connect(config, password, asking)
                     .await
                     .map(|s| Self::Postgres(Box::new(s)))
             }
             ConnectTarget::Mysql { config, password } => {
-                mysql::MySession::connect(config, password.as_deref())
+                mysql::MySession::connect(config, password, asking)
                     .await
                     .map(|s| Self::Mysql(Box::new(s)))
             }
@@ -371,9 +369,19 @@ impl Session {
     ///
     /// The query failed.
     pub async fn schemas(&self) -> Result<Vec<String>, DbError> {
+        self.schemas_as(Asking::User).await
+    }
+
+    /// As [`schemas`](Self::schemas); `asking` says whether a lost connection may
+    /// be opened again with a new token (MySQL).
+    ///
+    /// # Errors
+    ///
+    /// The query failed.
+    pub async fn schemas_as(&self, asking: Asking) -> Result<Vec<String>, DbError> {
         match self {
             Self::Postgres(s) => s.schemas().await,
-            Self::Mysql(s) => s.schemas().await,
+            Self::Mysql(s) => s.schemas_as(asking).await,
             Self::Sqlite(s) => s.schemas().await,
         }
     }
@@ -805,8 +813,10 @@ pub enum Canceller {
 
 impl Canceller {
     /// Asks the database to stop the running statement. Does nothing when nothing
-    /// was executed yet; an open result is closed.
-    pub async fn cancel(&self) {
+    /// was executed yet; an open result is closed. MySQL needs to log in for
+    /// that: `false` when the server rejected the token (or none is known). Then
+    /// [`renew_token`](Self::renew_token), and cancel again if it still runs.
+    pub async fn cancel(&self) -> bool {
         match self {
             Self::Postgres(slot) => {
                 let token = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -814,12 +824,25 @@ impl Canceller {
                     pg_exec::cancel(&token).await;
                 }
             }
-            Self::Mysql(killer) => killer.kill().await,
+            Self::Mysql(killer) => return killer.kill(Asking::Never).await,
             Self::Sqlite(slot) => {
                 if let Some(handle) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
                     handle.interrupt();
                 }
             }
+        }
+        true
+    }
+
+    /// Obtains a new token after a cancel was rejected.
+    ///
+    /// # Errors
+    ///
+    /// There is no token, phrased for users.
+    pub async fn renew_token(&self) -> Result<(), DbError> {
+        match self {
+            Self::Mysql(killer) => killer.renew_token().await,
+            Self::Postgres(_) | Self::Sqlite(_) => Ok(()),
         }
     }
 }
@@ -853,7 +876,7 @@ mod tests {
                 password: PasswordSource::Keyring,
                 default_schema: None,
             },
-            password: Some("s3cret".into()),
+            password: Some("s3cret".to_owned()).into(),
         };
         let debug = format!("{target:?}");
         assert!(!debug.contains("s3cret"), "{debug}");
