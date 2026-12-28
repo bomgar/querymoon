@@ -246,8 +246,7 @@ driver asks for another one once when the server rejects the login
 `tokens::Tokens` keeps tokens per connection, server, TLS mode and command and lets concurrent
 actions share a run. A pending run waits for `password_command_approve` with its
 run ID before `password_command::run` executes the program. Approval is in memory
-for that connection, server, TLS mode, command and working directory. The backend checks the
-saved configuration again after login before handing out the session. The watcher
+for that connection, server, TLS mode, command and working directory. The watcher
 revokes tokens and approvals for removed or replaced commands even after disconnect.
 Unsaved Test commands stay independent of file changes.
 The tree reloads a connection whose files changed with `connection_reload_children`,
@@ -262,7 +261,9 @@ connection's catalog, its open result and a remembered check failure. Closing al
 covers a connect still in flight (slow server, password dialog): when it finishes,
 its session or error is discarded (`CLOSED_WHILE_CONNECTING`; background work just
 gets no session), so it cannot bring
-back a closed connection or the database switched away from.
+back a closed connection or the database switched away from. The watcher only finds
+open sessions, so `connection.toml` is compared again after every login, also for the
+separate session of an export.
 
 ## Query history
 
