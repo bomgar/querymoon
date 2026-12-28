@@ -1667,11 +1667,11 @@ mod tests {
             querymoon_lsp::Context::new(querymoon_lsp::Documents::new(work), f.execution.clone());
         let _socket =
             querymoon_lsp::socket::LspSocket::bind(&work.join("lsp.sock"), context).unwrap();
-        // Entries recorded before line endings were normalized (#265).
-        let mut stored = request("db", &["select 'a\rb' as old"]);
+        // A \r at the end of a line in a string is not part of a line ending (#265).
+        let mut stored = request("db", &["select 'a\r\nb' as old"]);
         stored
             .originals
-            .push("-- stored\r\nselect 'a\rb'\r\n  as old;".into());
+            .push("-- stored\nselect 'a\r\nb' as old;".into());
         assert_eq!(
             f.execution.run(stored, sink().0).await,
             RunOutcome::Completed

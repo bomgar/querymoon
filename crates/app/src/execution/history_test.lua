@@ -19,8 +19,8 @@ for _, format in ipairs({'unix', 'dos'}) do
   vim.cmd.QuerymoonRunFile()
   assert(vim.wait(5000, function() return done > before end))
 end
--- The oldest entry was stored with \r\n. Only its line endings lose the \r.
-local stored = "-- stored\nselect 'a\rb'\n  as old;"
+-- The oldest entry has a \r at the end of a line in a string.
+local stored = "-- stored\nselect 'a\r\nb' as old;"
 local picked = 0
 vim.ui.select = function(items, opts, choose)
   assert(opts.kind == 'querymoon_history')
@@ -31,7 +31,7 @@ vim.ui.select = function(items, opts, choose)
   assert(vim.bo[buf].syntax == 'sql' and text:find('Rows: 1') and text:find('q.sql'))
   assert(text:sub(-#items[1].sql) == items[1].sql)
   vim.api.nvim_buf_delete(buf, {force=true})
-  assert(items[#items].sql == stored:gsub('\n', '\r\n'))
+  assert(items[#items].sql == stored)
   buf = opts.preview_item(items[#items]).buf
   local old = table.concat(vim.api.nvim_buf_get_lines(buf,0,-1,false),'\n')
   assert(old:sub(-#stored - 1) == '\n' .. stored, vim.inspect(old))

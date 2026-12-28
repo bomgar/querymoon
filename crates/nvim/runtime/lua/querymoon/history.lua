@@ -5,11 +5,6 @@ local function label(item)
   return os.date("%Y-%m-%d %H:%M:%S", item.timestamp) .. "  " .. item.outcome
 end
 
--- Older entries can have the \r\n line endings of a fileformat=dos buffer (#265).
-local function sql_lines(sql)
-  return vim.split(sql:gsub("\r\n", "\n"), "\n", { plain = true })
-end
-
 local function preview_lines(item)
   local lines = {
     ("-- %s  %d ms  Executions: %d"):format(label(item), item.duration, item.count),
@@ -23,7 +18,7 @@ local function preview_lines(item)
     end
   end
   table.insert(lines, "")
-  vim.list_extend(lines, sql_lines(item.sql))
+  vim.list_extend(lines, vim.split(item.sql, "\n", { plain = true }))
   return lines
 end
 
@@ -90,7 +85,7 @@ return function(client, buf, action)
         api.nvim_buf_call(buf, function()
           -- Close any pending undo block, including edits made by a picker (see :help undo-break).
           vim.go.undolevels = vim.go.undolevels
-          api.nvim_buf_set_text(buf, row, col, row, col, sql_lines(choice.sql))
+          api.nvim_buf_set_text(buf, row, col, row, col, vim.split(choice.sql, "\n", { plain = true }))
         end)
       end)
     end

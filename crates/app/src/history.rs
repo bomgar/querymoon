@@ -50,7 +50,7 @@ impl History {
                 Err(e) => return Err(e.into()),
             }
         }
-        let db =
+        let mut db =
             Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(Duration::from_millis(100))?;
         db.execute_batch(
@@ -61,6 +61,7 @@ impl History {
         );
         CREATE INDEX IF NOT EXISTS recent ON history(workspace, connection, id);",
         )?;
+        normalize_line_endings(&mut db)?;
         Ok(db)
     }
 
@@ -163,6 +164,28 @@ impl History {
     }
 }
 
+/// Entries recorded before #265 can have `\r\n` line endings. Changed only once:
+/// in later entries a `\r` before a `\n` belongs to the SQL.
+fn normalize_line_endings(db: &mut Connection) -> rusqlite::Result<()> {
+    let done = |db: &Connection| {
+        db.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+            .map(|version| version >= 1)
+    };
+    if done(db)? {
+        return Ok(());
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    // Another process may have done it while this one waited for the lock.
+    if !done(&tx)? {
+        tx.execute_batch(
+            "UPDATE history SET sql = replace(sql, char(13, 10), char(10))
+             WHERE instr(sql, char(13, 10));
+             PRAGMA user_version = 1;",
+        )?;
+    }
+    tx.commit()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +219,42 @@ mod tests {
             .unwrap();
         assert!(status.success());
         writer.execute_batch("COMMIT").unwrap();
+    }
+
+    #[tokio::test]
+    async fn old_line_endings_are_normalized_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = History::new(dir.path(), dir.path(), &HistoryConfig::default()).unwrap();
+        let id = ConnectionId::new("db").unwrap();
+        let record = |sql: &str| {
+            let entry = HistoryEntry {
+                sql: sql.into(),
+                timestamp: 1,
+                duration: 1,
+                outcome: "ok".into(),
+                rows: None,
+                source: None,
+                database: None,
+                count: 1,
+            };
+            store.record(id.clone(), entry)
+        };
+        let list = async || {
+            let entries = store.query(id.clone(), HistoryAction::List).await.unwrap();
+            let entries = entries.into_iter().map(|e| (e.sql, e.count));
+            entries.collect::<Vec<_>>()
+        };
+        record("select 'a\r\r\nb\rc';\r\n-- end").await;
+        // As an older version left it.
+        let db = store.open().unwrap();
+        db.pragma_update(None, "user_version", 0).unwrap();
+        drop(db);
+
+        let sql = "select 'a\r\nb\rc';\n-- end";
+        assert_eq!(list().await, [(sql.to_owned(), 1)]);
+        // The same SQL recorded now is the same entry, and keeps its \r.
+        record(sql).await;
+        assert_eq!(list().await, [(sql.to_owned(), 2)]);
     }
 
     #[tokio::test]

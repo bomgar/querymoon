@@ -450,7 +450,8 @@ mod tests {
 
     #[test]
     fn history_normalizes_line_endings_but_execution_does_not() {
-        let text = "select 1;\r\n-- c\r\nselect 'a\rb'\r\n as two;\r\n";
+        // Each line loses one \r; the others are part of the string.
+        let text = "select 1;\r\n-- c\r\nselect 'a\rb\r\r\nc'\r\n as two;\r\n";
         let plans = plan(
             text,
             Dialect::Postgres,
@@ -458,8 +459,8 @@ mod tests {
             Encoding::Utf16,
         )
         .unwrap();
-        assert_eq!(plans[1].original, "-- c\nselect 'a\rb'\n as two;");
-        assert_eq!(plans[1].sql, "select 'a\rb'\r\n as two");
+        assert_eq!(plans[1].original, "-- c\nselect 'a\rb\r\nc'\n as two;");
+        assert_eq!(plans[1].sql, "select 'a\rb\r\r\nc'\r\n as two");
         assert_eq!(plans[1].start, text.find("select 'a").unwrap());
     }
 
