@@ -178,6 +178,23 @@ local function selection_range(buf, client)
   }
 end
 
+--- Sends a run command. The length of the first line tells the server whether a
+--- \r before a \n in its text is a line ending or part of the SQL (#265).
+--- 'fileformat' does not: after changing only that the server has the old text.
+local function request_run(client, buf, command, args)
+  local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
+  args = vim.tbl_extend("force", args, { firstLineBytes = #first })
+  client:request("workspace/executeCommand", { command = command, arguments = { args } }, nil, buf)
+end
+
+--- The client command `querymoon.run` of the "Run ..." code actions.
+function M.run_command(command, ctx)
+  local client = vim.lsp.get_client_by_id(ctx.client_id)
+  if client and vim.api.nvim_buf_is_valid(ctx.bufnr) then
+    request_run(client, ctx.bufnr, command.command, command.arguments[1])
+  end
+end
+
 --- Runs SQL in the current buffer: mode is "statement" (under the cursor),
 --- "selection" (the last visual selection, or the whole lines `lines` =
 --- { first, last } (1-based, inclusive) when given) or "file".
@@ -207,7 +224,7 @@ function M.run(mode, lines, command)
   else
     error("querymoon.run: unknown mode " .. tostring(mode))
   end
-  client:request("workspace/executeCommand", { command = command or "querymoon.run", arguments = { args } }, nil, buf)
+  request_run(client, buf, command or "querymoon.run", args)
 end
 
 --- The client command `querymoon.format` of the "Format statement" / "Format
@@ -560,7 +577,7 @@ local function start_client(buf)
     cmd = vim.lsp.rpc.connect(state.socket),
     root_dir = state.working_dir,
     handlers = { ["querymoon/runState"] = signs.handler },
-    commands = { ["querymoon.format"] = M.format_command },
+    commands = { ["querymoon.format"] = M.format_command, ["querymoon.run"] = M.run_command },
     on_attach = function(client, bufnr)
       request_buffer_info(client, bufnr)
       map_keys(bufnr)

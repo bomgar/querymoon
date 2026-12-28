@@ -82,6 +82,22 @@ pub struct RunArgs {
     pub position: Option<Position>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Range>,
+    /// Length of the buffer's first line in UTF-8, without its line ending. It
+    /// shows which line endings the document text has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_line_bytes: Option<usize>,
+}
+
+/// Whether the lines of `text` end with `\r\n` (a `fileformat=dos` buffer).
+/// Otherwise a `\r` before a `\n` is part of the SQL.
+fn has_dos_line_endings(text: &str, first_line_bytes: Option<usize>) -> bool {
+    let ending = first_line_bytes.and_then(|len| text.find('\n')?.checked_sub(len));
+    match ending {
+        Some(0) => false,
+        Some(1) => true,
+        // Not said, or not about this text. Only a dos buffer has no bare \n.
+        _ => text.matches('\n').count() == text.matches("\r\n").count(),
+    }
 }
 
 /// Arguments of commands about a document's connection ([`CANCEL_COMMAND`],
@@ -98,7 +114,8 @@ pub type CancelArgs = DocumentArgs;
 /// One statement to run, located in the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedStatement {
-    /// Source including comments and the delimiter, for recall only.
+    /// Source including comments and the delimiter, with `\n` line endings, for
+    /// recall only.
     pub original: String,
     pub sql: String,
     /// Byte offset of the statement in the document.
@@ -129,6 +146,7 @@ pub fn plan(
     args: &RunArgs,
     encoding: Encoding,
 ) -> Result<Vec<PlannedStatement>, PlanError> {
+    let dos = has_dos_line_endings(text, args.first_line_bytes);
     let located =
         |base: usize, source: &str, statements: &[querymoon_db::split::Statement], index: usize| {
             let s = &statements[index];
@@ -145,7 +163,13 @@ pub fn plan(
             let start = index.checked_sub(1).map_or(0, boundary);
             let original = source[start..boundary(index)].trim_matches(['\r', '\n']);
             PlannedStatement {
-                original: original.to_owned(),
+                // Recall uses the target buffer's own line endings, so the same SQL
+                // is one history entry whatever the source's `fileformat`.
+                original: if dos {
+                    original.replace("\r\n", "\n")
+                } else {
+                    original.to_owned()
+                },
                 sql: s.text(source).to_owned(),
                 start: base + s.range.start,
             }
@@ -403,6 +427,7 @@ mod tests {
             mode,
             position: None,
             range: None,
+            first_line_bytes: None,
         }
     }
 
@@ -443,6 +468,58 @@ mod tests {
         assert_eq!(one[0], all[1]);
         assert_eq!(one[0].original, "-- comment\n  select  2\n as two;");
         assert_eq!(one[0].sql, "select  2\n as two");
+    }
+
+    #[test]
+    fn history_normalizes_line_endings_but_execution_does_not() {
+        // Each line loses one \r; the others are part of the string.
+        let text = "select 1;\r\n-- c\r\nselect 'a\rb\r\r\nc'\r\n as two;\r\n";
+        let plans = plan(
+            text,
+            Dialect::Postgres,
+            &args(RunMode::Buffer),
+            Encoding::Utf16,
+        )
+        .unwrap();
+        assert_eq!(plans[1].original, "-- c\nselect 'a\rb\r\nc'\n as two;");
+        assert_eq!(plans[1].sql, "select 'a\rb\r\r\nc'\r\n as two");
+        assert_eq!(plans[1].start, text.find("select 'a").unwrap());
+
+        // In a unix buffer the \r is part of the string.
+        let text = "select 'a\r\nb';\n";
+        let mut args = args(RunMode::Buffer);
+        let plans = plan(text, Dialect::Postgres, &args, Encoding::Utf16).unwrap();
+        assert_eq!(plans[0].original, "select 'a\r\nb';");
+        // Without a final newline only the client can tell.
+        args.first_line_bytes = Some("select 'a\r".len());
+        let text = text.trim_end();
+        let plans = plan(text, Dialect::Postgres, &args, Encoding::Utf16).unwrap();
+        assert_eq!(plans[0].original, text);
+    }
+
+    #[test]
+    fn the_first_line_shows_the_line_endings() {
+        for (text, first_line, dos) in [
+            ("a\r\nb", Some("a"), true),
+            ("a\r\nb", Some("a\r"), false),
+            ("a\r\r\nb\r\n", Some("a\r"), true),
+            ("ä\r\nb", Some("ä"), true),
+            ("\r\nb", Some(""), true),
+            ("a\nb\r\n", Some("a"), false),
+            // No line ending, or another text: guessed.
+            ("a", Some("a"), true),
+            ("a\r\nb", Some("another"), true),
+            ("abc\nb\r\n", Some("a"), false),
+            ("a\r\nb", None, true),
+            ("a\r\nb\n", None, false),
+        ] {
+            let len = first_line.map(str::len);
+            assert_eq!(
+                has_dos_line_endings(text, len),
+                dos,
+                "{text:?} {first_line:?}"
+            );
+        }
     }
 
     #[test]

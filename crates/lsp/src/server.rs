@@ -907,6 +907,7 @@ impl LanguageServer for Backend {
                 },
                 position: cursor.then_some(range.start),
                 range: (!cursor).then_some(range),
+                first_line_bytes: None,
             };
             actions.push(run_action(
                 RUN_COMMAND,
@@ -925,6 +926,7 @@ impl LanguageServer for Backend {
                     mode: RunMode::Buffer,
                     position: None,
                     range: None,
+                    first_line_bytes: None,
                 },
             ));
             if let Some(dialect) = self.shared.dialect_of(&document)

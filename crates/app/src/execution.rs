@@ -1667,6 +1667,15 @@ mod tests {
             querymoon_lsp::Context::new(querymoon_lsp::Documents::new(work), f.execution.clone());
         let _socket =
             querymoon_lsp::socket::LspSocket::bind(&work.join("lsp.sock"), context).unwrap();
+        // A \r at the end of a line in a string is not part of a line ending (#265).
+        let mut stored = request("db", &["select 'a\r\nb' as old"]);
+        stored
+            .originals
+            .push("-- stored\nselect 'a\r\nb' as old;".into());
+        assert_eq!(
+            f.execution.run(stored, sink().0).await,
+            RunOutcome::Completed
+        );
         std::fs::write(
             work.join("history.lua"),
             include_str!("execution/history_test.lua"),
