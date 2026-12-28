@@ -111,12 +111,16 @@ vim.bo.fileformat, vim.bo.fixendofline, vim.bo.endofline = 'unix', false, false
 assert(recorded({"select 'a\r", "b' as key;"}, vim.cmd.QuerymoonRunFile) == "select 'a\r\nb' as key;")
 assert(recorded({"select 'a\r", "b' as action;"}, run_action) == "select 'a\r\nb' as action;")
 -- Changing only 'fileformat' does not send the text again.
-vim.bo.fileformat = 'dos'
-assert(recorded({'select 1', 'as switched;'}, function()
-  vim.wait(500) -- The edit is sent with the old line endings.
-  vim.bo.fileformat = 'unix'
-  vim.cmd.QuerymoonRunFile()
-end) == 'select 1\nas switched;')
+for i, formats in ipairs({{'dos', 'unix'}, {'unix', 'dos'}}) do
+  vim.bo.fileformat = formats[1]
+  local name = 'as switched' .. i .. ';'
+  local sql = recorded({"select 'a\r", "b'", name}, function()
+    vim.wait(500) -- The edit is sent with the old line endings.
+    vim.bo.fileformat = formats[2]
+    vim.cmd.QuerymoonRunFile()
+  end)
+  assert(sql == "select 'a\r\nb'\n" .. name, vim.inspect(sql))
+end
 cleared = false
 vim.cmd.QuerymoonHistoryClear()
 assert(vim.wait(5000, function() return cleared end))

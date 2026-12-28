@@ -82,10 +82,22 @@ pub struct RunArgs {
     pub position: Option<Position>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Range>,
-    /// A `\r` at the end of a line is part of the SQL (a `fileformat=unix`
-    /// buffer has one), so `\r\n` is no line ending. Otherwise the text decides.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cr_in_text: bool,
+    /// Length of the buffer's first line in UTF-8, without its line ending. It
+    /// shows which line endings the document text has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_line_bytes: Option<usize>,
+}
+
+/// Whether the lines of `text` end with `\r\n` (a `fileformat=dos` buffer).
+/// Otherwise a `\r` before a `\n` is part of the SQL.
+fn has_dos_line_endings(text: &str, first_line_bytes: Option<usize>) -> bool {
+    let ending = first_line_bytes.and_then(|len| text.find('\n')?.checked_sub(len));
+    match ending {
+        Some(0) => false,
+        Some(1) => true,
+        // Not said, or not about this text. Only a dos buffer has no bare \n.
+        _ => text.matches('\n').count() == text.matches("\r\n").count(),
+    }
 }
 
 /// Arguments of commands about a document's connection ([`CANCEL_COMMAND`],
@@ -134,8 +146,7 @@ pub fn plan(
     args: &RunArgs,
     encoding: Encoding,
 ) -> Result<Vec<PlannedStatement>, PlanError> {
-    // Only a fileformat=dos buffer has no bare \n. Elsewhere a \r is part of the SQL.
-    let dos = !args.cr_in_text && text.matches('\n').count() == text.matches("\r\n").count();
+    let dos = has_dos_line_endings(text, args.first_line_bytes);
     let located =
         |base: usize, source: &str, statements: &[querymoon_db::split::Statement], index: usize| {
             let s = &statements[index];
@@ -416,7 +427,7 @@ mod tests {
             mode,
             position: None,
             range: None,
-            cr_in_text: false,
+            first_line_bytes: None,
         }
     }
 
@@ -480,10 +491,35 @@ mod tests {
         let plans = plan(text, Dialect::Postgres, &args, Encoding::Utf16).unwrap();
         assert_eq!(plans[0].original, "select 'a\r\nb';");
         // Without a final newline only the client can tell.
-        args.cr_in_text = true;
+        args.first_line_bytes = Some("select 'a\r".len());
         let text = text.trim_end();
         let plans = plan(text, Dialect::Postgres, &args, Encoding::Utf16).unwrap();
         assert_eq!(plans[0].original, text);
+    }
+
+    #[test]
+    fn the_first_line_shows_the_line_endings() {
+        for (text, first_line, dos) in [
+            ("a\r\nb", Some("a"), true),
+            ("a\r\nb", Some("a\r"), false),
+            ("a\r\r\nb\r\n", Some("a\r"), true),
+            ("ä\r\nb", Some("ä"), true),
+            ("\r\nb", Some(""), true),
+            ("a\nb\r\n", Some("a"), false),
+            // No line ending, or another text: guessed.
+            ("a", Some("a"), true),
+            ("a\r\nb", Some("another"), true),
+            ("abc\nb\r\n", Some("a"), false),
+            ("a\r\nb", None, true),
+            ("a\r\nb\n", None, false),
+        ] {
+            let len = first_line.map(str::len);
+            assert_eq!(
+                has_dos_line_endings(text, len),
+                dos,
+                "{text:?} {first_line:?}"
+            );
+        }
     }
 
     #[test]

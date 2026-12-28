@@ -178,15 +178,12 @@ local function selection_range(buf, client)
   }
 end
 
---- Sends a run command. In a fileformat=unix buffer a \r at the end of a line is
---- part of the SQL, which its text alone does not always show (#265). Without one
---- nothing is said: after only changing 'fileformat' the server has the old text.
+--- Sends a run command. The length of the first line tells the server whether a
+--- \r before a \n in its text is a line ending or part of the SQL (#265).
+--- 'fileformat' does not: after changing only that the server has the old text.
 local function request_run(client, buf, command, args)
-  local cr = vim.bo[buf].fileformat == "unix"
-    and vim.api.nvim_buf_call(buf, function()
-      return vim.fn.search("\r$", "cnw") > 0
-    end)
-  args = vim.tbl_extend("force", args, { crInText = cr or nil })
+  local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
+  args = vim.tbl_extend("force", args, { firstLineBytes = #first })
   client:request("workspace/executeCommand", { command = command, arguments = { args } }, nil, buf)
 end
 
