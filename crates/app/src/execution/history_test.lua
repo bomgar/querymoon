@@ -10,11 +10,17 @@ local client = vim.lsp.get_clients({name='querymoon'})[1]
 client.handlers['querymoon/runState'] = function(_, params)
   if params.statements[1].state == 'ok' then done = params.run end
 end
-for _ = 1, 2 do
+-- The same SQL counts as one entry whatever the line endings of the buffer.
+for _, format in ipairs({'unix', 'dos'}) do
+  vim.bo.fileformat = format
+  vim.cmd.write()
+  vim.cmd.edit({bang=true}) -- Send the whole text again with these line endings.
   local before = done
   vim.cmd.QuerymoonRunFile()
   assert(vim.wait(5000, function() return done > before end))
 end
+-- The oldest entry was stored with \r\n. Only its line endings lose the \r.
+local stored = "-- stored\nselect 'a\rb'\n  as old;"
 local picked = 0
 vim.ui.select = function(items, opts, choose)
   assert(opts.kind == 'querymoon_history')
@@ -25,7 +31,12 @@ vim.ui.select = function(items, opts, choose)
   assert(vim.bo[buf].syntax == 'sql' and text:find('Rows: 1') and text:find('q.sql'))
   assert(text:sub(-#items[1].sql) == items[1].sql)
   vim.api.nvim_buf_delete(buf, {force=true})
-  if #items == 1 then
+  assert(items[#items].sql == stored:gsub('\n', '\r\n'))
+  buf = opts.preview_item(items[#items]).buf
+  local old = table.concat(vim.api.nvim_buf_get_lines(buf,0,-1,false),'\n')
+  assert(old:sub(-#stored - 1) == '\n' .. stored, vim.inspect(old))
+  vim.api.nvim_buf_delete(buf, {force=true})
+  if #items == 2 then
     assert(items[1].count == 2 and text:find('Executions: 2'))
     choose(nil)
   else
@@ -36,10 +47,10 @@ end
 vim.api.nvim_buf_set_lines(0,0,-1,false,{'αβ'})
 vim.api.nvim_win_set_cursor(0,{1,2})
 vim.cmd.QuerymoonHistory()
-assert(vim.wait(5000, function() return picked == 1 end))
+assert(vim.wait(5000, function() return picked == 2 end))
 assert(vim.api.nvim_get_current_line() == 'αβ' and vim.api.nvim_win_get_cursor(0)[2] == 2)
 vim.cmd('QuerymoonHistory!')
-assert(vim.wait(5000, function() return picked == 2 end))
+assert(vim.wait(5000, function() return picked == 3 end))
 assert(table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false),'|') == 'α-- comment|select  1|  as needle;β')
 vim.cmd.undo()
 assert(vim.api.nvim_get_current_line() == 'αβ')
@@ -57,11 +68,16 @@ snacks.picker.select = function(items, opts, choose)
   local text = table.concat(preview.lines, '\n')
   assert(preview.ft == 'sql' and text:find('Executions: 2'))
   assert(text:sub(-#items[1].sql) == items[1].sql)
-  choose(items[1])
+  opts.snacks.preview({preview=preview, item={item=items[#items]}})
+  text = table.concat(preview.lines, '\n')
+  assert(text:sub(-#stored - 1) == '\n' .. stored, vim.inspect(text))
+  choose(items[#items])
 end
 vim.api.nvim_win_set_cursor(0,{1,2})
 vim.cmd.QuerymoonHistory()
-assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(0,0,1,false)[1] == 'α-- comment' end))
+assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(0,0,1,false)[1] == 'α-- stored' end))
+local inserted = table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false),'\n')
+assert(inserted == 'α' .. stored .. 'β', vim.inspect(inserted))
 vim.cmd.undo()
 assert(vim.api.nvim_get_current_line() == 'αβ')
 snacks.config.picker.enabled = false
@@ -69,7 +85,7 @@ vim.fn.confirm = function() return 2 end
 vim.cmd.QuerymoonHistoryClear()
 picked = 0
 vim.cmd.QuerymoonHistory()
-assert(vim.wait(5000, function() return picked == 1 end))
+assert(vim.wait(5000, function() return picked == 2 end))
 vim.fn.confirm = function() return 1 end
 local cleared = false
 vim.notify = function(msg) cleared = msg:find('history cleared') end

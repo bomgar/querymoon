@@ -98,7 +98,8 @@ pub type CancelArgs = DocumentArgs;
 /// One statement to run, located in the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedStatement {
-    /// Source including comments and the delimiter, for recall only.
+    /// Source including comments and the delimiter, with `\n` line endings, for
+    /// recall only.
     pub original: String,
     pub sql: String,
     /// Byte offset of the statement in the document.
@@ -145,7 +146,9 @@ pub fn plan(
             let start = index.checked_sub(1).map_or(0, boundary);
             let original = source[start..boundary(index)].trim_matches(['\r', '\n']);
             PlannedStatement {
-                original: original.to_owned(),
+                // Recall uses the target buffer's own line endings, so the same SQL
+                // is one history entry whatever the source's `fileformat`.
+                original: original.replace("\r\n", "\n"),
                 sql: s.text(source).to_owned(),
                 start: base + s.range.start,
             }
@@ -443,6 +446,21 @@ mod tests {
         assert_eq!(one[0], all[1]);
         assert_eq!(one[0].original, "-- comment\n  select  2\n as two;");
         assert_eq!(one[0].sql, "select  2\n as two");
+    }
+
+    #[test]
+    fn history_normalizes_line_endings_but_execution_does_not() {
+        let text = "select 1;\r\n-- c\r\nselect 'a\rb'\r\n as two;\r\n";
+        let plans = plan(
+            text,
+            Dialect::Postgres,
+            &args(RunMode::Buffer),
+            Encoding::Utf16,
+        )
+        .unwrap();
+        assert_eq!(plans[1].original, "-- c\nselect 'a\rb'\n as two;");
+        assert_eq!(plans[1].sql, "select 'a\rb'\r\n as two");
+        assert_eq!(plans[1].start, text.find("select 'a").unwrap());
     }
 
     #[test]
