@@ -82,6 +82,10 @@ pub struct RunArgs {
     pub position: Option<Position>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Range>,
+    /// A `\r` at the end of a line is part of the SQL (a `fileformat=unix`
+    /// buffer has one), so `\r\n` is no line ending. Otherwise the text decides.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cr_in_text: bool,
 }
 
 /// Arguments of commands about a document's connection ([`CANCEL_COMMAND`],
@@ -131,7 +135,7 @@ pub fn plan(
     encoding: Encoding,
 ) -> Result<Vec<PlannedStatement>, PlanError> {
     // Only a fileformat=dos buffer has no bare \n. Elsewhere a \r is part of the SQL.
-    let dos = text.matches('\n').count() == text.matches("\r\n").count();
+    let dos = !args.cr_in_text && text.matches('\n').count() == text.matches("\r\n").count();
     let located =
         |base: usize, source: &str, statements: &[querymoon_db::split::Statement], index: usize| {
             let s = &statements[index];
@@ -412,6 +416,7 @@ mod tests {
             mode,
             position: None,
             range: None,
+            cr_in_text: false,
         }
     }
 
@@ -471,9 +476,14 @@ mod tests {
 
         // In a unix buffer the \r is part of the string.
         let text = "select 'a\r\nb';\n";
-        let args = args(RunMode::Buffer);
+        let mut args = args(RunMode::Buffer);
         let plans = plan(text, Dialect::Postgres, &args, Encoding::Utf16).unwrap();
         assert_eq!(plans[0].original, "select 'a\r\nb';");
+        // Without a final newline only the client can tell.
+        args.cr_in_text = true;
+        let text = text.trim_end();
+        let plans = plan(text, Dialect::Postgres, &args, Encoding::Utf16).unwrap();
+        assert_eq!(plans[0].original, text);
     }
 
     #[test]

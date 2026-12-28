@@ -91,3 +91,32 @@ local cleared = false
 vim.notify = function(msg) cleared = msg:find('history cleared') end
 vim.cmd.QuerymoonHistoryClear()
 assert(vim.wait(5000, function() return cleared end))
+
+-- What history keeps after running these lines.
+local function recorded(lines, run)
+  vim.api.nvim_buf_set_lines(0,0,-1,false,lines)
+  local before, sql = done, nil
+  run()
+  assert(vim.wait(5000, function() return done > before end))
+  vim.ui.select = function(items) sql = items[1].sql end
+  vim.cmd.QuerymoonHistory()
+  assert(vim.wait(5000, function() return sql end))
+  return sql
+end
+local function run_action()
+  vim.lsp.buf.code_action({apply=true, filter=function(action) return action.title == 'Run file' end})
+end
+-- Without a final newline the text looks the same as from a dos buffer.
+vim.bo.fileformat, vim.bo.fixendofline, vim.bo.endofline = 'unix', false, false
+assert(recorded({"select 'a\r", "b' as key;"}, vim.cmd.QuerymoonRunFile) == "select 'a\r\nb' as key;")
+assert(recorded({"select 'a\r", "b' as action;"}, run_action) == "select 'a\r\nb' as action;")
+-- Changing only 'fileformat' does not send the text again.
+vim.bo.fileformat = 'dos'
+assert(recorded({'select 1', 'as switched;'}, function()
+  vim.wait(500) -- The edit is sent with the old line endings.
+  vim.bo.fileformat = 'unix'
+  vim.cmd.QuerymoonRunFile()
+end) == 'select 1\nas switched;')
+cleared = false
+vim.cmd.QuerymoonHistoryClear()
+assert(vim.wait(5000, function() return cleared end))

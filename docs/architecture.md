@@ -267,8 +267,9 @@ back a closed connection or the database switched away from.
 
 The language server keeps the source slice for recall alongside the statement
 sent to the driver. The slice of a `fileformat=dos` buffer gets `\n` line
-endings. The app records each attempted user statement in `history.rs`
-on a blocking worker (ADR 0047). Opening an older history file normalizes
+endings; the client says when a `unix` buffer has a `\r` at the end of a line.
+The app records each attempted user statement in `history.rs` on a blocking
+worker (ADR 0047). Opening an older history file normalizes
 its entries once, tracked in `user_version`. The `querymoon/history` LSP
 request resolves the document binding for list, all and clear operations.
 The Lua picker inserts the chosen SQL with one Neovim buffer edit.

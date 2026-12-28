@@ -178,6 +178,26 @@ local function selection_range(buf, client)
   }
 end
 
+--- Sends a run command. In a fileformat=unix buffer a \r at the end of a line is
+--- part of the SQL, which its text alone does not always show (#265). Without one
+--- nothing is said: after only changing 'fileformat' the server has the old text.
+local function request_run(client, buf, command, args)
+  local cr = vim.bo[buf].fileformat == "unix"
+    and vim.api.nvim_buf_call(buf, function()
+      return vim.fn.search("\r$", "cnw") > 0
+    end)
+  args = vim.tbl_extend("force", args, { crInText = cr or nil })
+  client:request("workspace/executeCommand", { command = command, arguments = { args } }, nil, buf)
+end
+
+--- The client command `querymoon.run` of the "Run ..." code actions.
+function M.run_command(command, ctx)
+  local client = vim.lsp.get_client_by_id(ctx.client_id)
+  if client and vim.api.nvim_buf_is_valid(ctx.bufnr) then
+    request_run(client, ctx.bufnr, command.command, command.arguments[1])
+  end
+end
+
 --- Runs SQL in the current buffer: mode is "statement" (under the cursor),
 --- "selection" (the last visual selection, or the whole lines `lines` =
 --- { first, last } (1-based, inclusive) when given) or "file".
@@ -207,7 +227,7 @@ function M.run(mode, lines, command)
   else
     error("querymoon.run: unknown mode " .. tostring(mode))
   end
-  client:request("workspace/executeCommand", { command = command or "querymoon.run", arguments = { args } }, nil, buf)
+  request_run(client, buf, command or "querymoon.run", args)
 end
 
 --- The client command `querymoon.format` of the "Format statement" / "Format
@@ -560,7 +580,7 @@ local function start_client(buf)
     cmd = vim.lsp.rpc.connect(state.socket),
     root_dir = state.working_dir,
     handlers = { ["querymoon/runState"] = signs.handler },
-    commands = { ["querymoon.format"] = M.format_command },
+    commands = { ["querymoon.format"] = M.format_command, ["querymoon.run"] = M.run_command },
     on_attach = function(client, bufnr)
       request_buffer_info(client, bufnr)
       map_keys(bufnr)
