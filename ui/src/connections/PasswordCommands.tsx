@@ -63,7 +63,7 @@ function Waiting({ run, onCancel }: { run: PasswordCommand; onCancel: () => void
 
 /**
  * Shows password commands that take a while, one at a time (decision record
- * 0050). Any action may have started them, also a run in Neovim.
+ * 0051). Any action may have started them, also a run in Neovim.
  */
 export function PasswordCommands({ source = backendSource }: { source?: CommandSource }) {
   const [runs, setRuns] = useState<PasswordCommand[]>([]);

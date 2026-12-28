@@ -66,4 +66,4 @@ password dialog of a `prompt` connection no longer offers "Save in keychain" (it
 used to switch the source to `keyring`): asking means kept until restart.
 
 2026-12-26 (#258): the rules for who may ask also decide when a password command
-runs; its passwords are replaced without a dialog (ADR 0050).
+runs; its passwords are replaced without a dialog (ADR 0051).

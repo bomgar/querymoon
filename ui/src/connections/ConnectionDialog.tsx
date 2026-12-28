@@ -9,7 +9,7 @@ import {
   testConnection,
 } from "../backend";
 import { describeError } from "../errorForwarding";
-import { errorProps, Field, type FieldError } from "./Field";
+import { errorProps, Field, type FieldError, FormSelect } from "./Field";
 import {
   type ConnectionForm,
   type Engine,
@@ -195,7 +195,7 @@ export function ConnectionDialog({
             </Field>
           </div>
           <Field label="Engine">
-            <select
+            <FormSelect
               value={form.engine}
               onChange={(e) => {
                 setForm(withEngine(form, e.target.value as Engine));
@@ -205,7 +205,7 @@ export function ConnectionDialog({
               <option value="postgres">PostgreSQL</option>
               <option value="mysql">MySQL / MariaDB</option>
               <option value="sqlite">SQLite</option>
-            </select>
+            </FormSelect>
           </Field>
           {server ? (
             <>
@@ -230,17 +230,17 @@ export function ConnectionDialog({
                 </Field>
               </div>
               <Field label="TLS">
-                <select
+                <FormSelect
                   value={form.sslMode}
                   onChange={(e) => update({ sslMode: e.target.value as ConnectionForm["sslMode"] })}
                 >
                   <option value="prefer">prefer</option>
                   <option value="require">require</option>
                   <option value="disable">disable</option>
-                </select>
+                </FormSelect>
               </Field>
               <Field label="Password source">
-                <select
+                <FormSelect
                   value={form.passwordKind}
                   onChange={(e) =>
                     update({ passwordKind: e.target.value as ConnectionForm["passwordKind"] })
@@ -251,7 +251,7 @@ export function ConnectionDialog({
                   <option value="env">From an environment variable</option>
                   <option value="command">From command output</option>
                   <option value="none">No password</option>
-                </select>
+                </FormSelect>
               </Field>
               {form.passwordKind === "keyring" && (
                 <>

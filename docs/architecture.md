@@ -192,6 +192,14 @@ append: the plugin's `append_to_file` changes a loaded buffer and reports
 whether it did; otherwise the app appends to the file. The submenu of SQL
 files loads them when it opens (`ContextMenu` submenus).
 
+**Pane focus** is handled by `ui/src/layout/PaneNavigation.tsx` during key
+capture on the window, before the editor input and local shortcuts, so it also
+works when nothing has focus. `Pane` keeps focus when its focused content is
+replaced. Rust resolves `[panes]`
+and sends the bindings in `WorkspaceInfo`. Focus events track the previous pane
+and last right-hand pane. Each pane marks its primary focus target with
+`data-pane-target`. See [ADR 0050](decisions/0050-pane-navigation.md).
+
 **Panel shortcuts** stay on the focused view. `ui/src/panelKeys.ts` maps Vim
 keys to navigation keys and shares labels with `ShortcutHelp.tsx`. Each view
 tracks its own pending sequence and clears it on blur. The header button and
@@ -230,7 +238,7 @@ keychain. Saving a `prompt` connection with a password from the connection dialo
 keeps it the same way (`PasswordChange::Remember`). Background work uses `Sessions::background_session`, which never
 asks and yields `None` while no password is known.
 
-**Password commands** ([ADR 0050](decisions/0050-password-command.md)): a session of a
+**Password commands** ([ADR 0051](decisions/0051-password-command.md)): a session of a
 `command` source holds `Credentials::Tokens` instead of a password, so every connection
 it opens later (execution, reconnect, MySQL's `KILL QUERY`) uses the current token. The
 driver asks for another one once when the server rejects the login

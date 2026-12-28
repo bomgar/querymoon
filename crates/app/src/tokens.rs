@@ -1,5 +1,5 @@
 //! Passwords printed by a command (`password = { command = [...] }`, decision
-//! record 0050): kept in memory per connection, server, TLS mode and command
+//! record 0051): kept in memory per connection, server, TLS mode and command
 //! until the server rejects them. Actions that need one at the same time share a run,
 //! so one browser login opens; the frontend shows it and can cancel it.
 

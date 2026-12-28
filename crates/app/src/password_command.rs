@@ -1,5 +1,5 @@
 //! Runs the command of a `password = { command = [...] }` source (decision
-//! record 0050) and returns what it prints. What it printed never appears in
+//! record 0051) and returns what it prints. What it printed never appears in
 //! errors or logs.
 
 use querymoon_nvim::discovery::{SearchContext, is_executable_file, tool_path};

@@ -76,6 +76,7 @@ export function EditorPane({
 }) {
   return (
     <Pane
+      pane="editor"
       title="Editor"
       detail={
         status.state === "ready"

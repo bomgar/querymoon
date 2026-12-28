@@ -31,4 +31,4 @@ passwords.
   settings and failing startup if isolation fails. `just dev-isolated` uses
   this mode and also isolates the XDG directories.
 - 2026-12-26 (#258). `password = { command = [...] }` is a fifth source: the output of
-  a program, kept in memory only (ADR 0050).
+  a program, kept in memory only (ADR 0051).

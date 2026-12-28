@@ -1,4 +1,4 @@
-//! What a session logs in with (decision record 0050): a fixed password, or
+//! What a session logs in with (decision record 0051): a fixed password, or
 //! short-lived tokens that a session replaces when the server rejects them. A
 //! session opens connections as long as it lives (execution, reconnects,
 //! `KILL QUERY`), so it keeps the [`Credentials`], not a password.

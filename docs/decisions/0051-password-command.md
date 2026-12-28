@@ -1,4 +1,4 @@
-# 0050. Passwords from a command, renewed when the server rejects them
+# 0051. Passwords from a command, renewed when the server rejects them
 
 - Status: Accepted
 - Date: 2026-12-26

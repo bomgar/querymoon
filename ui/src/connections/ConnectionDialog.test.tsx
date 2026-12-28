@@ -12,6 +12,16 @@ function type(label: string | RegExp, value: string) {
 }
 
 describe("ConnectionDialog", () => {
+  it("keeps the themed dropdowns labelled and their arrows decorative", () => {
+    const { backend } = fakeConnectionBackend();
+    render(<ConnectionDialog backend={backend} onClose={vi.fn()} onSaved={vi.fn()} />);
+    for (const name of ["Engine", "TLS", "Password source"]) {
+      const select = screen.getByRole("combobox", { name });
+      expect(select).toBeInstanceOf(HTMLSelectElement);
+      expect(select.nextElementSibling).toHaveAttribute("aria-hidden", "true");
+    }
+  });
+
   it("creates a postgres connection with a keychain password", async () => {
     const fake = fakeConnectionBackend();
     const onSaved = vi.fn();
