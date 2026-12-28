@@ -154,7 +154,9 @@ describe("ResultsPane", () => {
     await screen.findByText("400 rows · 3 ms");
     expect(grid.scrollTop).toBe(0);
     fireEvent.scroll(grid);
-    expect(screen.getByText("1", { selector: 'th[scope="row"]' })).toBeInTheDocument();
+    // The virtualizer's timer for the end of scrolling may have read the new offset
+    // just before. It then ignores this event, and its own render is still to come.
+    expect(await screen.findByText("1", { selector: 'th[scope="row"]' })).toBeInTheDocument();
   });
 
   it("loads more rows near the end", async () => {
