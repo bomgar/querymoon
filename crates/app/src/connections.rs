@@ -353,6 +353,13 @@ fn asks_again(config: &ConnectionConfig) -> bool {
 /// Told when a connection's session closed (see [`Connections::on_closed`]).
 pub type ClosedListener = Box<dyn Fn(&ConnectionId) + Send + Sync>;
 
+/// Why connecting failed, and what `connection.toml` said when it did (or why
+/// it could not be loaded).
+struct Failure {
+    message: String,
+    saved: Result<Box<ConnectionConfig>, String>,
+}
+
 /// The connections of one working directory.
 pub struct Connections {
     store: Store,
@@ -363,7 +370,7 @@ pub struct Connections {
     /// Counts how often each connection was closed. Only changed while `open`
     /// is locked: a connect started before a close must not land after it.
     closings: std::sync::Mutex<HashMap<ConnectionId, u64>>,
-    failures: std::sync::Mutex<HashMap<ConnectionId, String>>,
+    failures: std::sync::Mutex<HashMap<ConnectionId, Failure>>,
     passwords: Passwords,
     tokens: Arc<Tokens>,
     closed: std::sync::Mutex<Vec<ClosedListener>>,
@@ -517,23 +524,41 @@ impl Connections {
         *count = count.wrapping_add(1);
     }
 
-    fn failure(&self, id: &ConnectionId) -> Option<String> {
+    fn failures(&self) -> std::sync::MutexGuard<'_, HashMap<ConnectionId, Failure>> {
         self.failures
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .cloned()
     }
 
-    fn set_failure(&self, id: &ConnectionId, message: Option<String>) {
-        let mut failures = self
-            .failures
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match message {
-            Some(m) => failures.insert(id.clone(), m),
-            None => failures.remove(id),
-        };
+    /// Whether `connection.toml` still says what it did when connecting failed.
+    fn still_applies(&self, id: &ConnectionId, failure: &Failure) -> bool {
+        failure.saved == self.store.load(id).map(Box::new).map_err(store_err)
+    }
+
+    /// Why the last connect failed, while `connection.toml` still says the same.
+    /// Forgotten otherwise: undoing the change does not bring it back. This does
+    /// not wait for [`reconcile`](Self::reconcile), which runs a moment later.
+    fn failure(&self, id: &ConnectionId) -> Option<String> {
+        let mut failures = self.failures();
+        let failure = failures.get(id)?;
+        if self.still_applies(id, failure) {
+            return Some(failure.message.clone());
+        }
+        failures.remove(id);
+        None
+    }
+
+    /// Remembers why connecting failed. Ignored if the file changed meanwhile:
+    /// the new configuration may already have a failure of its own.
+    fn set_failure(&self, id: &ConnectionId, failure: Failure) {
+        let mut failures = self.failures();
+        if self.still_applies(id, &failure) {
+            failures.insert(id.clone(), failure);
+        }
+    }
+
+    fn clear_failure(&self, id: &ConnectionId) {
+        self.failures().remove(id);
     }
 
     /// All connections with their status, sorted by id.
@@ -826,7 +851,6 @@ impl Connections {
             }
             self.closed_count(&id)
         };
-        let before = self.store.load(&id).ok();
         // Connecting may take long (slow server, password dialog); the lock is
         // not held meanwhile.
         let result = self.open_session(&id, asking).await;
@@ -838,7 +862,7 @@ impl Connections {
             Ok(None) => None,
             // The change itself may have cancelled the command: that failure
             // says nothing about the new configuration.
-            Err(_) => before.as_ref(),
+            Err(failure) => failure.saved.as_deref().ok(),
         };
         let changed = used.is_some_and(|saved| self.command_changed(&id, saved));
         if self.closed_count(&id) != closed || changed {
@@ -852,7 +876,7 @@ impl Connections {
         }
         match result {
             Ok(Some((config, session))) => {
-                self.set_failure(&id, None);
+                self.clear_failure(&id);
                 // Another request may have connected meanwhile; keep the first session.
                 let entry = open.entry(id).or_insert(Open {
                     config,
@@ -861,8 +885,9 @@ impl Connections {
                 Ok(Some(Arc::clone(&entry.session)))
             }
             Ok(None) => Ok(None),
-            Err(message) => {
-                self.set_failure(&id, Some(message.clone()));
+            Err(failure) => {
+                let message = failure.message.clone();
+                self.set_failure(&id, failure);
                 Err(message)
             }
         }
@@ -878,7 +903,8 @@ impl Connections {
     pub async fn connect_separate(&self, id: &ConnectionId) -> Result<Session, String> {
         let (saved, session) = self
             .open_session(id, Asking::User)
-            .await?
+            .await
+            .map_err(|failure| failure.message)?
             .ok_or_else(|| NO_PASSWORD.to_owned())?;
         if self.command_changed(id, &saved) {
             return Err(CLOSED_WHILE_CONNECTING.to_owned());
@@ -898,15 +924,28 @@ impl Connections {
     ///
     /// A password command's tokens are the session's own business (it needs
     /// them as long as it lives); background work gets `None` without a usable one.
+    ///
+    /// A failure comes with the configuration of the last attempt: the file may
+    /// change while a password dialog is open.
     async fn open_session(
         &self,
         id: &ConnectionId,
         asking: Asking,
-    ) -> Result<Option<(ConnectionConfig, Session)>, String> {
+    ) -> Result<Option<(ConnectionConfig, Session)>, Failure> {
         let mut typed: Option<String> = None;
         loop {
             // Loaded again each time: saving in the keychain changes the source.
-            let saved = self.store.load(id).map_err(store_err)?;
+            let saved = self.store.load(id).map_err(|err| {
+                let message = store_err(err);
+                Failure {
+                    saved: Err(message.clone()),
+                    message,
+                }
+            })?;
+            let failed = |message| Failure {
+                message,
+                saved: Ok(Box::new(saved.clone())),
+            };
             let config = self.active_config(id, saved.clone());
             if let Some(source) = self.token_source(id, &config) {
                 self.tokens.track(&source.key);
@@ -914,17 +953,17 @@ impl Connections {
                 return match Session::connect_as(&target, asking).await {
                     Ok(session) => Ok(Some((saved, session))),
                     Err(err) if err.login_rejected && asking == Asking::Never => Ok(None),
-                    Err(err) => Err(err.message),
+                    Err(err) => Err(failed(err.message)),
                 };
             }
             let password = match typed.take() {
                 Some(password) => Some(password),
-                None => match self.password_for(id, &config).await? {
+                None => match self.password_for(id, &config).await.map_err(failed)? {
                     Password::Known(password) => password,
                     Password::Ask if asking == Asking::Never => return Ok(None),
                     Password::Ask => {
                         let request = Self::password_request(id, &config, false, true);
-                        typed = Some(self.passwords.ask(id, request).await?);
+                        typed = Some(self.passwords.ask(id, request).await.map_err(failed)?);
                         continue;
                     }
                 },
@@ -934,17 +973,18 @@ impl Connections {
                 Err(err) => err,
             };
             if !(err.auth_failed && asking == Asking::User && asks_again(&config)) {
-                return Err(err.message);
+                return Err(failed(err.message));
             }
             // Another action may have got a new password meanwhile: try that.
-            if let Password::Known(now @ Some(_)) = self.password_for(id, &config).await?
+            if let Password::Known(now @ Some(_)) =
+                self.password_for(id, &config).await.map_err(failed)?
                 && now != password
             {
                 continue;
             }
             self.passwords.forget(id);
             let request = Self::password_request(id, &config, password.is_some(), true);
-            typed = Some(self.passwords.ask(id, request).await?);
+            typed = Some(self.passwords.ask(id, request).await.map_err(failed)?);
         }
     }
 
@@ -1039,16 +1079,18 @@ impl Connections {
             let mut open = self.open.lock().await;
             open.remove(id);
             self.mark_closed(id);
-            self.set_failure(id, None);
+            self.clear_failure(id);
         }
         self.notify_closed(id);
     }
 
     /// Drops sessions whose config changed or disappeared on disk and tells
-    /// dependants; they go back to the configured database. Returns whether
-    /// any session was dropped.
+    /// dependants; they go back to the configured database. Failures of a changed
+    /// config are forgotten. Returns whether any session was dropped.
     pub async fn reconcile(&self) -> bool {
         self.tokens.reconcile(|key| self.saved_command(key));
+        self.failures()
+            .retain(|id, failure| self.still_applies(id, failure));
         let mut dropped = Vec::new();
         let mut open = self.open.lock().await;
         open.retain(|id, o| {
@@ -3767,6 +3809,181 @@ mod tests {
                 .is_connected(&ConnectionId::new("local").unwrap())
                 .await
         );
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_only_shown_for_the_configuration_that_failed() {
+        let f = fixture();
+        approve_commands(&f.connections);
+        let command = |text: &str| {
+            let script = format!("echo >> runs; echo {text} >&2; exit 1");
+            let command = ["sh", "-c", &script].map(str::to_owned);
+            postgres(PasswordSource::Command(command.to_vec()))
+        };
+        let id = create(&f, "pg", &command("expired"));
+        let dir = f.connections.store().dir(&id);
+        let runs = || std::fs::read_to_string(dir.join("runs")).unwrap().len();
+        // What the watcher and then the frontend do: the tree's note and the status.
+        let reload = async || {
+            f.connections.reconcile().await;
+            let note = match f.connections.reload_children("pg").await.unwrap().pop() {
+                Some(TreeNode::Message { text, error, .. }) => (text, error),
+                other => panic!("a message expected: {other:?}"),
+            };
+            let status = f.connections.list().await.unwrap()[0].status.clone();
+            match &status {
+                ConnectionStatus::Failed(message) => assert_eq!(note, (message.clone(), true)),
+                _ => assert!(note.0.contains("not connected") && !note.1, "{note:?}"),
+            }
+            status
+        };
+        let failed = |status: ConnectionStatus, text: &str| match status {
+            ConnectionStatus::Failed(message) => assert!(message.contains(text), "{message}"),
+            other => panic!("a failure expected: {other:?}"),
+        };
+
+        f.connections.children(&conn("pg")).await.unwrap();
+        // Other files, or the same configuration written again, change nothing.
+        std::fs::write(dir.join("token"), "x").unwrap();
+        f.connections
+            .store()
+            .update(&id, &command("expired"))
+            .unwrap();
+        failed(reload().await, ": expired");
+        // Another command has not failed, and is not run to find out.
+        f.connections
+            .store()
+            .update(&id, &command("other"))
+            .unwrap();
+        assert_eq!(reload().await, ConnectionStatus::Disconnected);
+        assert_eq!(runs(), 1);
+        f.connections.children(&conn("pg")).await.unwrap();
+        failed(reload().await, ": other");
+        assert_eq!(runs(), 2);
+
+        // A file that cannot be read replaces the failure until it is fixed.
+        let config = dir.join("connection.toml");
+        std::fs::write(&config, "engine = [").unwrap();
+        failed(reload().await, "connection.toml");
+        f.connections
+            .store()
+            .update(&id, &command("fixed"))
+            .unwrap();
+        assert_eq!(reload().await, ConnectionStatus::Disconnected);
+        assert_eq!(runs(), 2);
+    }
+
+    #[tokio::test]
+    async fn undoing_a_change_does_not_bring_the_failure_back() {
+        let f = fixture();
+        let old = postgres(PasswordSource::None);
+        let mut new = old.clone();
+        set_user(&mut new, "somebody_else");
+        let id = create(&f, "pg", &old);
+        let status = async || f.connections.list().await.unwrap()[0].status.clone();
+        let save = |config| f.connections.store().update(&id, config).unwrap();
+
+        // Seen only by the watcher (a collapsed connection), or only by a reader.
+        for watched in [true, false] {
+            assert!(f.connections.session("pg").await.is_err());
+            assert!(matches!(status().await, ConnectionStatus::Failed(_)));
+            save(&new);
+            if watched {
+                f.connections.reconcile().await;
+            } else {
+                assert_eq!(status().await, ConnectionStatus::Disconnected);
+            }
+            save(&old);
+            assert_eq!(status().await, ConnectionStatus::Disconnected, "{watched}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_recorded_after_the_file_changed_is_not_shown() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = postgres(PasswordSource::None);
+        if let Engine::Postgres(pg) = &mut config.engine {
+            pg.port = listener.local_addr().unwrap().port();
+        }
+        let f = fixture();
+        let id = create(&f, "pg", &config);
+        let old = config.clone();
+        let connections = Arc::clone(&f.connections);
+        let task = tokio::spawn(async move { connections.session("pg").await });
+        let (stream, _) = listener.accept().await.unwrap();
+        set_user(&mut config, "somebody_else");
+        f.connections.store().update(&id, &config).unwrap();
+        f.connections.reconcile().await;
+        drop(stream);
+        assert!(task.await.unwrap().is_err());
+        // Nor after undoing the change, although nobody asked in between.
+        f.connections.store().update(&id, &old).unwrap();
+        assert_eq!(
+            f.connections.list().await.unwrap()[0].status,
+            ConnectionStatus::Disconnected
+        );
+    }
+
+    #[tokio::test]
+    async fn a_late_failure_keeps_the_one_of_the_new_configuration() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut old = postgres(PasswordSource::None);
+        if let Engine::Postgres(pg) = &mut old.engine {
+            pg.port = listener.local_addr().unwrap().port();
+        }
+        let f = fixture();
+        approve_commands(&f.connections);
+        let id = create(&f, "pg", &old);
+        let connections = Arc::clone(&f.connections);
+        let task = tokio::spawn(async move { connections.session("pg").await });
+        let (stream, _) = listener.accept().await.unwrap();
+        let command = ["sh", "-c", "echo expired >&2; exit 1"].map(str::to_owned);
+        let new = postgres(PasswordSource::Command(command.to_vec()));
+        f.connections.store().update(&id, &new).unwrap();
+        f.connections.reconcile().await;
+        f.connections.children(&conn("pg")).await.unwrap();
+        let status = async || f.connections.list().await.unwrap()[0].status.clone();
+        let failed = status().await;
+        assert!(
+            matches!(&failed, ConnectionStatus::Failed(message) if message.contains("expired")),
+            "{failed:?}"
+        );
+
+        drop(stream);
+        assert!(task.await.unwrap().is_err());
+        assert_eq!(status().await, failed);
+    }
+
+    #[tokio::test]
+    async fn a_failure_belongs_to_the_configuration_loaded_after_the_dialog() {
+        let f = fixture();
+        let old = postgres(PasswordSource::Prompt);
+        let mut new = old.clone();
+        set_user(&mut new, "somebody_else");
+        let id = create(&f, "pg", &old);
+        let status = async || f.connections.list().await.unwrap()[0].status.clone();
+        let seen = holding(&f.connections);
+        let (task, request) = connecting(&f, &seen, "pg").await;
+        f.connections.store().update(&id, &new).unwrap();
+        f.connections.reconcile().await;
+        // Connects with the new configuration; nothing listens on port 1.
+        answer(&f, &request, "typed").await;
+        let message = task.await.unwrap().err().unwrap();
+        assert_eq!(status().await, ConnectionStatus::Failed(message));
+        f.connections.store().update(&id, &old).unwrap();
+        assert_eq!(status().await, ConnectionStatus::Disconnected);
+
+        // The same when the file cannot be loaded any more after the answer
+        // (the connect only goes on once this test waits for it).
+        let (task, request) = connecting(&f, &seen, "pg").await;
+        answer(&f, &request, "typed").await;
+        let file = f.connections.store().dir(&id).join("connection.toml");
+        std::fs::write(file, "engine = [").unwrap();
+        let message = task.await.unwrap().err().unwrap();
+        assert!(message.contains("connection.toml"), "{message}");
+        assert_eq!(status().await, ConnectionStatus::Failed(message));
+        f.connections.store().update(&id, &old).unwrap();
+        assert_eq!(status().await, ConnectionStatus::Disconnected);
     }
 
     #[tokio::test]

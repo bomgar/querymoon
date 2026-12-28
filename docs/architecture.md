@@ -251,8 +251,9 @@ saved configuration again after login before handing out the session. The watche
 revokes tokens and approvals for removed or replaced commands even after disconnect.
 Unsaved Test commands stay independent of file changes.
 The tree reloads a connection whose files changed with `connection_reload_children`,
-which never runs a command. `password-command` events show the run in the window, and
-`password_command_cancel` ends it. Exiting ends all runs.
+which never runs a command. A connect failure is kept with the configuration that failed
+and forgotten once `connection.toml` says something else. `password-command` events
+show the run in the window, and `password_command_cancel` ends it. Exiting ends all runs.
 
 A session closes when the connection is disconnected, saved, deleted, or its
 `connection.toml` changes on disk. The connection manager then notifies its

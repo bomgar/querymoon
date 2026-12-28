@@ -52,8 +52,9 @@ This extends ADR 0007 and ADR 0028.
   work uses a token in memory. If that is rejected, it is dropped and background work
   waits, instead of failing to log in again and again. Reloading the tree because
   files changed is background work too (also for `prompt`): a command that writes
-  files would otherwise start itself again. Actions waiting for the same
-  connection share one run.
+  files would otherwise start itself again. The last failure stays visible until
+  `connection.toml` says something else; then it is forgotten and the tree shows
+  "not connected" (#266). Actions waiting for the same connection share one run.
 - **Cancelling a MySQL query** logs in for `KILL QUERY`. With an expired token the
   command runs first, and the kill is sent only if the run still goes on. A cancelled
   export keeps its session open until then, so the kill still finds its query.
