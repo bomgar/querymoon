@@ -218,6 +218,7 @@ export function ConnectionsPane({
   };
   return (
     <Pane
+      pane="tree"
       title="Connections"
       detail={
         <>

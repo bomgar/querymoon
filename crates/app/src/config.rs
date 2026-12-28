@@ -17,6 +17,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub keymaps: Keymaps,
     #[serde(default)]
+    pub panes: PaneShortcuts,
+    #[serde(default)]
     pub history: HistoryConfig,
     /// How results are fetched.
     #[serde(default)]
@@ -43,6 +45,118 @@ impl Default for HistoryConfig {
             max_entries: std::num::NonZeroU32::new(10_000).unwrap(),
         }
     }
+}
+
+/// Application shortcuts, independent of Neovim mappings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PaneShortcuts {
+    pub left: String,
+    pub down: String,
+    pub up: String,
+    pub right: String,
+    pub previous: String,
+}
+
+impl Default for PaneShortcuts {
+    fn default() -> Self {
+        Self::for_platform(cfg!(target_os = "macos"))
+    }
+}
+
+impl PaneShortcuts {
+    fn for_platform(mac: bool) -> Self {
+        let prefix = if mac { "Ctrl+Cmd" } else { "Alt" };
+        Self {
+            left: format!("{prefix}+H"),
+            down: format!("{prefix}+J"),
+            up: format!("{prefix}+K"),
+            right: format!("{prefix}+L"),
+            previous: format!("{prefix}+P"),
+        }
+    }
+
+    /// Applies the user's shortcuts to the platform defaults. A default whose
+    /// keys the user gave to another action is disabled: defaults differ per
+    /// platform, so a shared config cannot be expected to avoid all of them.
+    fn resolve(overrides: PaneOverrides, mac: bool) -> Result<Self, String> {
+        let mut shortcuts = Self::for_platform(mac);
+        let mut used = std::collections::HashSet::new();
+        let mut defaults = Vec::new();
+        for (binding, custom) in [
+            (&mut shortcuts.left, overrides.left),
+            (&mut shortcuts.down, overrides.down),
+            (&mut shortcuts.up, overrides.up),
+            (&mut shortcuts.right, overrides.right),
+            (&mut shortcuts.previous, overrides.previous),
+        ] {
+            let Some(custom) = custom else {
+                defaults.push(binding);
+                continue;
+            };
+            *binding = normalize_shortcut(&custom)?;
+            if !binding.is_empty() && !used.insert(binding.clone()) {
+                return Err(format!("duplicate [panes] shortcut {binding}"));
+            }
+        }
+        for binding in defaults {
+            if used.contains(binding) {
+                binding.clear();
+            }
+        }
+        Ok(shortcuts)
+    }
+}
+
+/// `[panes]` as written by the user.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct PaneOverrides {
+    left: Option<String>,
+    down: Option<String>,
+    up: Option<String>,
+    right: Option<String>,
+    previous: Option<String>,
+}
+
+// By hand: ts-rs does not understand `#[serde(try_from)]`.
+impl<'de> Deserialize<'de> for PaneShortcuts {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let overrides = PaneOverrides::deserialize(deserializer)?;
+        Self::resolve(overrides, cfg!(target_os = "macos")).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Brings a shortcut into the form the frontend compares with, e.g.
+/// `Ctrl+Shift+B`. Empty (disabled) stays empty.
+fn normalize_shortcut(binding: &str) -> Result<String, String> {
+    if binding.is_empty() {
+        return Ok(String::new());
+    }
+    let invalid = || {
+        format!(
+            "invalid [panes] shortcut {binding:?}, expected modifiers and a letter, e.g. Ctrl+Alt+J"
+        )
+    };
+    let (mods, key) = binding.rsplit_once('+').ok_or_else(invalid)?;
+    let mut parts: Vec<_> = mods.split('+').collect();
+    let mut normalized = String::new();
+    for name in ["Ctrl", "Alt", "Cmd", "Shift"] {
+        if let Some(i) = parts.iter().position(|m| m.eq_ignore_ascii_case(name)) {
+            parts.remove(i);
+            normalized.push_str(name);
+            normalized.push('+');
+        }
+    }
+    if !parts.is_empty()
+        || normalized == "Shift+"
+        || key.len() != 1
+        || !key.as_bytes()[0].is_ascii_alphabetic()
+    {
+        return Err(invalid());
+    }
+    normalized.push_str(&key.to_ascii_uppercase());
+    Ok(normalized)
 }
 
 /// Keys of the querymoon plugin's mappings in SQL buffers. An empty string disables
@@ -259,6 +373,56 @@ mod tests {
     fn parses_nvim_path() {
         let config = parse("nvim = \"/opt/nvim/bin/nvim\"").unwrap();
         assert_eq!(config.nvim.as_deref(), Some("/opt/nvim/bin/nvim"));
+    }
+
+    #[test]
+    fn pane_shortcuts() {
+        assert_eq!(super::PaneShortcuts::for_platform(true).left, "Ctrl+Cmd+H");
+        assert_eq!(super::PaneShortcuts::for_platform(false).previous, "Alt+P");
+        let config = parse(
+            r#"[panes]
+left = "shift+ctrl+b"
+previous = ""
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.panes.left, "Ctrl+Shift+B");
+        assert_eq!(config.panes.down, super::PaneShortcuts::default().down);
+        assert_eq!(config.panes.previous, "");
+        for key in ["H", "Shift+H", "Alt+Alt+H", "Ctrl+", "Other+H", "Ctrl+ab"] {
+            assert!(
+                parse(&format!(
+                    r#"[panes]
+up = "{key}""#
+                ))
+                .is_err()
+            );
+        }
+        assert!(
+            parse(
+                r#"[panes]
+up = "Ctrl+B"
+down = "ctrl+b""#
+            )
+            .unwrap_err()
+            .contains("duplicate")
+        );
+    }
+
+    #[test]
+    fn custom_pane_shortcut_disables_a_colliding_default() {
+        let resolve = |mac| {
+            let overrides = PaneOverrides {
+                previous: Some("alt+h".to_owned()),
+                ..PaneOverrides::default()
+            };
+            PaneShortcuts::resolve(overrides, mac).unwrap()
+        };
+        let linux = resolve(false);
+        assert_eq!(linux.previous, "Alt+H");
+        assert_eq!(linux.left, "");
+        assert_eq!(linux.down, "Alt+J");
+        assert_eq!(resolve(true).left, "Ctrl+Cmd+H");
     }
 
     #[test]
