@@ -213,15 +213,21 @@ connection directory, enter ./get-db-token in the Command field. In TOML:
 >toml
     password = { command = ["./get-db-token"] }
 <
+Put all arguments in the command list. A password table accepts exactly one
+key, command or env.
+
 The trimmed output is the password. It is kept in memory until the server
 rejects it. Then the command runs again and querymoon retries once. An open
 connection gets the new token too.
 
 The command runs without a shell, so pipes and variables do not work. Quotes
-group words in the dialog. querymoon looks in PATH and common install
-directories. A program with a slash is relative to the connection directory,
-where the command also runs. ~/… works too. Variables set only in your shell
-are missing when the app starts from a desktop launcher.
+group words in the dialog. Outside quotes, $'\r' represents a carriage
+return so editing the command preserves line endings.
+
+querymoon looks in PATH and common install directories. A program with a
+slash is relative to the connection directory, where the command also runs.
+~/… works too. Variables set only in your shell are missing when the app
+starts from a desktop launcher.
 
 Only your own actions run it, such as expanding the tree, a run or Test.
 Background checks wait for a token. After a failure, refresh the connection to

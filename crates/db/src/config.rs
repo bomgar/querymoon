@@ -215,7 +215,11 @@ pub struct ConnectionConfig {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "expected a password keyword or a table with exactly one key, `env` or `command`"
+)]
 enum RawPassword {
     Keyword(String),
     Env { env: String },
@@ -713,6 +717,25 @@ mod tests {
         assert!(literal.unwrap_err().contains("never stored"));
         let empty_env = parse("engine = \"postgres\"\nuser = \"u\"\npassword = { env = \" \" }");
         assert!(empty_env.unwrap_err().contains("variable name"));
+    }
+
+    #[test]
+    fn password_tables_accept_only_one_source_and_no_extra_keys() {
+        for fields in [
+            r#"command = ["cli"], args = ["token"]"#,
+            r#"env = "VAR", command = ["cli"]"#,
+            r#"env = "VAR", extra = true"#,
+        ] {
+            for engine in ["postgres", "mysql"] {
+                let text = format!(
+                    r#"engine = "{engine}"
+user = "u"
+password = {{ {fields} }}"#
+                );
+                let error = parse(&text).unwrap_err();
+                assert!(error.contains("exactly one"), "{error}");
+            }
+        }
     }
 
     #[test]
