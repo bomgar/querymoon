@@ -548,13 +548,17 @@ impl Connections {
         None
     }
 
-    /// Remembers why connecting failed, unless the file changed meanwhile.
-    fn set_failure(&self, id: &ConnectionId, failure: Option<Failure>) {
+    /// Remembers why connecting failed. Ignored if the file changed meanwhile:
+    /// the new configuration may already have a failure of its own.
+    fn set_failure(&self, id: &ConnectionId, failure: Failure) {
         let mut failures = self.failures();
-        match failure.filter(|failure| self.still_applies(id, failure)) {
-            Some(failure) => failures.insert(id.clone(), failure),
-            None => failures.remove(id),
-        };
+        if self.still_applies(id, &failure) {
+            failures.insert(id.clone(), failure);
+        }
+    }
+
+    fn clear_failure(&self, id: &ConnectionId) {
+        self.failures().remove(id);
     }
 
     /// All connections with their status, sorted by id.
@@ -872,7 +876,7 @@ impl Connections {
         }
         match result {
             Ok(Some((config, session))) => {
-                self.set_failure(&id, None);
+                self.clear_failure(&id);
                 // Another request may have connected meanwhile; keep the first session.
                 let entry = open.entry(id).or_insert(Open {
                     config,
@@ -883,7 +887,7 @@ impl Connections {
             Ok(None) => Ok(None),
             Err(failure) => {
                 let message = failure.message.clone();
-                self.set_failure(&id, Some(failure));
+                self.set_failure(&id, failure);
                 Err(message)
             }
         }
@@ -1075,7 +1079,7 @@ impl Connections {
             let mut open = self.open.lock().await;
             open.remove(id);
             self.mark_closed(id);
-            self.set_failure(id, None);
+            self.clear_failure(id);
         }
         self.notify_closed(id);
     }
@@ -3918,6 +3922,36 @@ mod tests {
             f.connections.list().await.unwrap()[0].status,
             ConnectionStatus::Disconnected
         );
+    }
+
+    #[tokio::test]
+    async fn a_late_failure_keeps_the_one_of_the_new_configuration() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut old = postgres(PasswordSource::None);
+        if let Engine::Postgres(pg) = &mut old.engine {
+            pg.port = listener.local_addr().unwrap().port();
+        }
+        let f = fixture();
+        approve_commands(&f.connections);
+        let id = create(&f, "pg", &old);
+        let connections = Arc::clone(&f.connections);
+        let task = tokio::spawn(async move { connections.session("pg").await });
+        let (stream, _) = listener.accept().await.unwrap();
+        let command = ["sh", "-c", "echo expired >&2; exit 1"].map(str::to_owned);
+        let new = postgres(PasswordSource::Command(command.to_vec()));
+        f.connections.store().update(&id, &new).unwrap();
+        f.connections.reconcile().await;
+        f.connections.children(&conn("pg")).await.unwrap();
+        let status = async || f.connections.list().await.unwrap()[0].status.clone();
+        let failed = status().await;
+        assert!(
+            matches!(&failed, ConnectionStatus::Failed(message) if message.contains("expired")),
+            "{failed:?}"
+        );
+
+        drop(stream);
+        assert!(task.await.unwrap().is_err());
+        assert_eq!(status().await, failed);
     }
 
     #[tokio::test]
