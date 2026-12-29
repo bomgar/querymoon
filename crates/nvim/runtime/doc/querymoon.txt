@@ -737,8 +737,9 @@ Messages collects database output for this run, even after cancellation or
 failure. The first message opens the tab if there are no results yet.
 PostgreSQL streams notices as they arrive. MySQL and MariaDB report info
 and warnings at statement completion (after the last page for a grid).
-Only warnings retained by the server are available. Reading them runs
-SHOW WARNINGS, which can affect later ROW_COUNT() and FOUND_ROWS() calls.
+Only warnings retained by the server are available. Warnings and server
+errors trigger SHOW WARNINGS, which can affect subsequent ROW_COUNT() and
+FOUND_ROWS() calls.
 SQLite has no message stream. Server logs stay on the server.
 
 Scroll down for more rows. [results] page_size defaults to 500 and is

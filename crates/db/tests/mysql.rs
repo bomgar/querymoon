@@ -1751,3 +1751,58 @@ async fn reports_warnings_when_the_result_ends() {
         server.drop_database(session, &database).await;
     }
 }
+
+#[tokio::test]
+async fn warnings_before_a_server_error_survive_the_failure() {
+    for server in servers() {
+        let (session, database) = server.with_database("failed_messages").await;
+        for sql in [
+            "set sql_mode=''",
+            "create table t (i int primary key)",
+            "insert into t values (1),(2),(3)",
+        ] {
+            session.execute(sql, 1).await.unwrap();
+        }
+        let (send, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        let sink: querymoon_db::driver::MessageSink =
+            std::sync::Arc::new(move |level, text| send.send((level, text)).unwrap());
+        // The first insert value warns and converts to zero. The second fails.
+        let error = session
+            .execute_reporting(
+                "insert into t values ('oops'),(0)",
+                1,
+                CellValues::Clipped,
+                Some(sink.clone()),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.message.contains("Duplicate entry"), "{error}");
+        let (level, text) = messages.try_recv().unwrap();
+        assert_eq!(level, "Warning");
+        assert!(text.contains("oops"), "{text}");
+        assert!(messages.try_recv().is_err());
+
+        // The third row fails while reading the result, either on the first
+        // page or on a later fetch, depending on the page size.
+        for size in [10, 1] {
+            let result=session.execute_reporting(
+                "select case a.i when 1 then cast('oops' as unsigned) when 3 then (select b.i from t b where b.i <= a.i) else a.i end from t a order by a.i",
+                size,CellValues::Clipped,Some(sink.clone())).await;
+            let error = if size == 1 {
+                result.unwrap();
+                session.fetch(1).await.unwrap_err().0
+            } else {
+                result.unwrap_err().message
+            };
+            assert!(
+                error.contains("Subquery returns more than 1 row"),
+                "{error}"
+            );
+            let (level, text) = messages.try_recv().unwrap();
+            assert_eq!(level, "Warning");
+            assert!(text.contains("oops"), "{text}");
+            assert!(messages.try_recv().is_err());
+        }
+        server.drop_database(session, &database).await;
+    }
+}

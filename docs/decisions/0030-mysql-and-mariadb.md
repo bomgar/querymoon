@@ -81,7 +81,9 @@ what PostgreSQL calls a schema: one connection can query across all of them.
 2026-12-29 (#272). MySQL and MariaDB expose the final packet's information
 and warning count when the result ends. The execution worker reads the
 server's retained warning text with `SHOW WARNINGS` only for runs that
-request messages and only when warnings are present. This costs a round
-trip and can affect later `ROW_COUNT()` and `FOUND_ROWS()` calls. An
+request messages, when the final packet reports warnings or the statement
+returns a server error. Error packets lack a warning count. The statement
+already shows the terminal error, so Messages omits it. The extra round
+trip can affect later `ROW_COUNT()` and `FOUND_ROWS()` calls. An
 interrupted result may never deliver its final packet. The driver has no
 stream of intermediate progress updates.

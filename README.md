@@ -605,7 +605,7 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   failure or cancellation. The tab opens on the first message if there are no
   results yet. PostgreSQL streams notices such as `RAISE NOTICE` during execution.
   MySQL and MariaDB report information and warnings when the result ends.
-  Reading warnings runs `SHOW WARNINGS`, which can change what a subsequent
+  Warnings and server errors trigger `SHOW WARNINGS`, which can change what a subsequent
   `ROW_COUNT()` or `FOUND_ROWS()` reports. SQLite has no message stream.
 - **Sorting:** click a column header (ascending → descending → off). The statement
   runs again on the database as `select * from (<statement>) order by <column>`,
