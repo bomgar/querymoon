@@ -338,6 +338,9 @@ mod tests {
         let runtime = RuntimeDir::create_in(home.path()).unwrap();
         let loaded = load(&var, Some(&runtime)).unwrap();
         assert!(loaded.dirs.state.starts_with(runtime.path()));
+        let log = crate::logging::AppLog::new(&loaded.dirs.state);
+        let path = log.path().unwrap();
+        assert!(path.exists());
         let info = loaded.info;
         assert_eq!(info.working_dir_source, WorkingDirSource::Disposable);
         assert!(info.working_dir_path.starts_with(runtime.path()));
@@ -345,6 +348,7 @@ mod tests {
         assert!(load(&var, Some(&runtime)).is_err());
         assert!(!persistent.exists());
         drop(runtime);
+        assert!(!path.exists());
         assert!(!info.working_dir_path.exists());
     }
 

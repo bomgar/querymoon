@@ -1367,7 +1367,7 @@ impl Connections {
         self.store.delete(&id).map_err(store_err)?;
         let store = Arc::clone(&self.secrets);
         if let Err(err) = blocking(move || store.delete(&account)).await {
-            tracing::warn!("could not remove the stored password of {id}: {err}");
+            tracing::warn!(sensitive = %err, "could not remove the stored password of {id}");
         }
         Ok(())
     }

@@ -36,6 +36,7 @@ import type {
   GroupKind,
   HlAttrs,
   Index as IndexInfo,
+  LogCounts,
   FrontendLogLevel as LogLevel,
   MouseInput,
   NodeRef,
@@ -110,6 +111,7 @@ export type {
   GroupKind,
   HlAttrs,
   IndexInfo,
+  LogCounts,
   LogLevel,
   MouseInput,
   NodeRef,
@@ -598,4 +600,16 @@ export function switchDatabase(id: string, database: string): Promise<void> {
 
 export function setDefaultSchema(id: string, schema: string | null): Promise<void> {
   return invoke<void>("connection_set_default_schema", { id, schema });
+}
+
+export function getLogCounts(): Promise<LogCounts> {
+  return invoke<LogCounts>("log_counts");
+}
+
+export function onLogCounts(handler: (counts: LogCounts) => void): Promise<UnlistenFn> {
+  return listen<LogCounts>("log-counts", (event) => handler(event.payload));
+}
+
+export function openLog(): Promise<void> {
+  return invoke<void>("log_open");
 }

@@ -7,6 +7,7 @@
 :QuerymoonExplainAnalyze	querymoon.txt	/*:QuerymoonExplainAnalyze*
 :QuerymoonHistory	querymoon.txt	/*:QuerymoonHistory*
 :QuerymoonHistoryClear	querymoon.txt	/*:QuerymoonHistoryClear*
+:QuerymoonLog	querymoon.txt	/*:QuerymoonLog*
 :QuerymoonRollback	querymoon.txt	/*:QuerymoonRollback*
 :QuerymoonRun	querymoon.txt	/*:QuerymoonRun*
 :QuerymoonRunFile	querymoon.txt	/*:QuerymoonRunFile*
@@ -44,6 +45,7 @@ querymoon-health	querymoon.txt	/*querymoon-health*
 querymoon-history	querymoon.txt	/*querymoon-history*
 querymoon-install	querymoon.txt	/*querymoon-install*
 querymoon-keymaps	querymoon.txt	/*querymoon-keymaps*
+querymoon-log	querymoon.txt	/*querymoon-log*
 querymoon-lsp	querymoon.txt	/*querymoon-lsp*
 querymoon-mysql	querymoon.txt	/*querymoon-mysql*
 querymoon-paging	querymoon.txt	/*querymoon-paging*

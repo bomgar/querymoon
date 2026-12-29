@@ -41,18 +41,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 ///
 /// Panics if the Tauri runtime fails to start.
 pub fn run() {
-    let var = |key: &str| std::env::var_os(key);
-    logging::init(std::env::var(logging::LOG_ENV).ok().as_deref());
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting querymoon");
-
-    let runtime = create_runtime_dir(var);
-    let loaded = match workspace::load(var, runtime.as_ref()) {
-        Ok(loaded) => loaded,
-        Err(err) => {
-            tracing::error!("{err}");
-            std::process::exit(1);
-        }
-    };
+    let (runtime, loaded, log) = startup();
     let mut workspace = loaded.info;
     let secrets = secret_store::for_workspace(&mut workspace);
     let connections = Arc::new(connections::Connections::new(
@@ -62,8 +51,9 @@ pub fn run() {
         Arc::new(|var| std::env::var(var).ok()),
     ));
     tracing::info!(working_dir = %workspace.working_dir_path.display(), source = ?workspace.working_dir_source, "workspace resolved");
-    for problem in &workspace.problems {
-        tracing::warn!("{problem}");
+    for _ in &workspace.problems {
+        // TOML diagnostics may include the user's input.
+        tracing::warn!("workspace configuration problem; see startup banner");
     }
     let title = workspace.window_title();
     let runtime_path = runtime.as_ref().map(|dir| dir.path().to_path_buf());
@@ -77,7 +67,7 @@ pub fn run() {
         runtime.as_ref(),
         &icon_fonts,
     );
-    let editor = Arc::new(editor::Editor::default());
+    let editor = Arc::new(editor::Editor::with_log(log.clone()));
     let theme = Arc::new(theme::ThemeState::new(loaded.config.theme.clone()));
     let events: Arc<Mutex<Option<AppHandle>>> = Arc::default();
     let (execution, language) = language_context(
@@ -95,6 +85,7 @@ pub fn run() {
     let window_closer = closer.clone();
 
     builder_with_menu()
+        .manage(log.clone())
         .manage(workspace)
         .manage(Arc::clone(&editor))
         .manage(icon_fonts)
@@ -130,6 +121,7 @@ pub fn run() {
             *events
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle.clone());
+            publish_log_counts(&handle, &log);
             ask_passwords_in_window(&handle, &connections);
             show_password_commands(&handle, &connections);
             if let Some(dir) = runtime {
@@ -143,6 +135,44 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building querymoon")
         .run(move |handle, event| on_run_event(handle, &event, &closer, runtime_path.as_deref()));
+}
+
+fn startup() -> (
+    Option<runtime_dir::RuntimeDir>,
+    workspace::Loaded,
+    logging::AppLog,
+) {
+    let var = |key: &str| std::env::var_os(key);
+    let runtime = runtime_dir::RuntimeDir::create(var);
+    let runtime_error = runtime.as_ref().err().map(ToString::to_string);
+    let runtime = runtime.ok();
+    let loaded = match workspace::load(var, runtime.as_ref()) {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    };
+    let log = logging::init(
+        std::env::var(logging::LOG_ENV).ok().as_deref(),
+        &loaded.dirs.state,
+    );
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting querymoon");
+    if let Some(err) = runtime_error {
+        tracing::warn!("no runtime directory, SQL language features are off: {err}");
+    }
+    (runtime, loaded, log)
+}
+
+fn publish_log_counts(handle: &AppHandle, log: &logging::AppLog) {
+    let mut changes = log.subscribe();
+    let window = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        while changes.changed().await.is_ok() {
+            let counts = *changes.borrow_and_update();
+            let _ = window.emit("log-counts", counts);
+        }
+    });
 }
 
 /// The result panel's copy settings: `[results]` defaults, remembered in `state.toml`.
@@ -355,20 +385,8 @@ register_commands! {
     transaction_end,
     app_quit,
     log_frontend,
-}
-
-/// The private runtime directory (language server socket, Lua runtime); without
-/// one the editor still works, but without SQL features.
-fn create_runtime_dir(
-    var: impl Fn(&str) -> Option<std::ffi::OsString>,
-) -> Option<runtime_dir::RuntimeDir> {
-    match runtime_dir::RuntimeDir::create(var) {
-        Ok(dir) => Some(dir),
-        Err(err) => {
-            tracing::warn!("no runtime directory, SQL language features are off: {err}");
-            None
-        }
-    }
+    log_counts,
+    log_open,
 }
 
 /// How to start Neovim, with the querymoon plugin if there is a runtime directory.

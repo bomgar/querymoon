@@ -41,6 +41,20 @@ pub fn log_frontend_message(level: FrontendLogLevel, message: &str) {
     }
 }
 
+#[tauri::command]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn log_counts(log: tauri::State<'_, crate::logging::AppLog>) -> crate::logging::LogCounts {
+    log.counts()
+}
+
+/// # Errors
+/// If the editor or log is unavailable.
+#[tauri::command]
+pub async fn log_open(editor: tauri::State<'_, Arc<Editor>>) -> Result<(), String> {
+    editor.open_log().await
+}
+
 /// Returns the workspace resolved at startup.
 #[tauri::command]
 #[must_use]
@@ -422,7 +436,7 @@ pub async fn sql_file_rename(
         return Ok(new.display().to_string());
     }
     if let Err(err) = editor.file_renamed(&old, &new).await {
-        tracing::warn!("the editor could not follow the rename of {name}: {err}");
+        tracing::warn!(sensitive = %err, "the editor could not follow the rename of {name}");
     }
     Ok(new.display().to_string())
 }
@@ -529,7 +543,7 @@ pub async fn sql_file_paste(
     .await?;
     if cut && let Err(err) = editor.file_renamed(&old, &new).await {
         tracing::warn!(
-            "the editor could not follow the move of {}: {err}",
+            sensitive = %err, "the editor could not follow the move of {}",
             old.display()
         );
     }
@@ -587,7 +601,7 @@ pub async fn sql_file_delete(
 ) -> Result<(), String> {
     let path = crate::sql_files::delete(&connections.sql_dir(&id)?, &name)?;
     if let Err(err) = editor.file_deleted(&path).await {
-        tracing::warn!("the editor could not close the deleted {name}: {err}");
+        tracing::warn!(sensitive = %err, "the editor could not close the deleted {name}");
     }
     Ok(())
 }
@@ -941,7 +955,7 @@ pub async fn result_abort_edits(
     if execution.abort_edits_of(run_id, index)
         && let Err(err) = editor.close_edit_preview().await
     {
-        tracing::debug!("closing the edit preview: {err}");
+        tracing::debug!(sensitive = %err, "closing the edit preview");
     }
     Ok(())
 }

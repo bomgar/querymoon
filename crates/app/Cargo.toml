@@ -29,9 +29,12 @@ tauri = { version = "2", features = [] }
 tauri-plugin-clipboard-manager = "2.5.0"
 tauri-plugin-dialog = "2.9.0"
 tempfile = "3.27.0"
+time = { version = "0.3.55", features = ["local-offset", "parsing"] }
 tokio = { version = "1.54.2", features = ["io-util", "process", "sync"] }
 toml = "1.2.3"
 tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-log = "0.2.0"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
 ttf-parser = "0.25.1"
 # TypeScript bindings for the frontend (decision record 0035); only for generation.

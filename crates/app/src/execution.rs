@@ -1348,7 +1348,7 @@ impl Execution {
             match session.check(sql).await {
                 Ok(problem) => problems.push(problem),
                 Err(err) => {
-                    tracing::debug!("checking SQL on {connection} failed: {err}");
+                    tracing::debug!(sensitive = %err, "checking SQL on {connection} failed");
                     return Err(silent);
                 }
             }

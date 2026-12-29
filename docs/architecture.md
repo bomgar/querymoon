@@ -433,12 +433,32 @@ Component styles live beside their React components in `*.module.css` files
 ([ADR 0045](decisions/0045-css-modules.md)). The entry point loads `fonts.css`
 and `styles.css` first for fonts, theme defaults, base rules and shared controls.
 
+## Application log
+
+A tracing layer applies `QUERYMOON_LOG`, writes the same compact line to
+stdout and the daily file, and counts warnings and errors ([ADR 0052](decisions/0052-app-log.md)).
+The backend retains the current counts so startup events reach the status bar
+even when they precede the webview. Its button and `:QuerymoonLog` use the same
+backend operation to open the file read-only in Neovim and clear the counts
+on success. The scratch buffer uses Neovim’s `log` filetype for highlighting.
+Events received while opening remain counted. A failed button
+action shows an alert above the bar and keeps keyboard focus.
+
+Application tracing events use readable messages. Put untrusted driver
+errors, RPC responses and other sensitive values in a separate `sensitive`
+field. Only the message of such events reaches either output. For frontend
+and dependency events and database events below warning level, both
+outputs omit payloads entirely. `tracing-log` restores
+the original source metadata for bridged records, whose payloads stay
+excluded even when their target matches an application crate.
+
 ## Files and paths
 
 | What | Where |
 |---|---|
 | Config (read once at startup) | `$XDG_CONFIG_HOME/querymoon/config.toml` |
 | Working directory (connections, SQL files) | `working_dir`, default `$XDG_DATA_HOME/querymoon`; `QUERYMOON_WORKING_DIR` overrides it for one run |
+| Application log (local date, latest seven files) | `$XDG_STATE_HOME/querymoon/querymoon.YYYY-MM-DD.log` |
 | Query history per workspace and connection | `$XDG_STATE_HOME/querymoon/history.sqlite` |
 | Remembered UI settings (copy format, header) | `$XDG_STATE_HOME/querymoon/state.toml` |
 | Remembered tree (expanded and selected nodes), per working directory | `<working-dir>/.querymoon/tree.json` (folder ignored by git) |

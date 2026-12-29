@@ -225,7 +225,7 @@ impl FileClipboard {
             return;
         }
         if let Err(err) = self.with(arboard::Clipboard::clear) {
-            tracing::warn!("cannot clear the clipboard after a move: {err}");
+            tracing::warn!(sensitive = %err, "cannot clear the clipboard after a move");
         }
     }
 }

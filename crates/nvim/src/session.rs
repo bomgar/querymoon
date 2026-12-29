@@ -232,6 +232,73 @@ pub async fn info(nvim: &Nvim) -> Result<Info, String> {
     parse_info(&value)
 }
 
+async fn rpc_channel(nvim: &Nvim) -> Result<i64, String> {
+    nvim.get_api_info()
+        .await
+        .map_err(|e| e.to_string())?
+        .first()
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "nvim did not report its channel id".to_owned())
+}
+
+/// Install the command even if the embedded language server and Lua plugin
+/// are unavailable.
+///
+/// # Errors
+/// If Neovim does not accept the command.
+pub async fn install_log_command(nvim: &Nvim) -> Result<(), String> {
+    let channel = rpc_channel(nvim).await?;
+    nvim.exec_lua(
+        r#"
+local channel = ...
+vim.api.nvim_create_user_command("QuerymoonLog", function()
+  vim.rpcnotify(channel, "querymoon", {event = "open_log"})
+end, { desc = "Open the querymoon log" })
+"#,
+        vec![channel.into()],
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+/// Show a fresh read-only snapshot. A scratch buffer avoids swap files,
+/// modelines and file-change prompts from other running instances.
+///
+/// # Errors
+/// If reading or displaying the log fails.
+pub async fn open_log(nvim: &Nvim, path: &std::path::Path) -> Result<(), String> {
+    nvim.exec_lua(
+        r#"
+local path = ...
+if vim.fn.filereadable(path) ~= 1 then error("Cannot read " .. path) end
+local lines = vim.fn.readfile(path)
+local name = "querymoon-log://" .. path
+local buf = vim.g.querymoon_log_buffer
+if not buf or not vim.api.nvim_buf_is_valid(buf) or vim.api.nvim_buf_get_name(buf) ~= name
+    or vim.bo[buf].buftype ~= "nofile" then
+  buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_name(buf, name)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.g.querymoon_log_buffer = buf
+end
+local bo = vim.bo[buf]
+bo.readonly = false
+bo.modifiable = true
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+bo.readonly = true
+bo.modifiable = false
+vim.cmd("hide buffer " .. buf)
+if bo.filetype == "" then bo.filetype = "log" end
+vim.api.nvim_win_set_cursor(0, { math.max(1, #lines), 0 })
+"#,
+        vec![path.display().to_string().into()],
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 /// Activates the `querymoon` plugin: language server socket, working directory,
 /// the channel to report events on, and the buffer-local mappings for SQL
 /// buffers as (action, keys) pairs, and whether a Nerd Font is installed
@@ -248,11 +315,7 @@ pub async fn attach_plugin(
     keymaps: &[(String, String)],
     nerd_font: bool,
 ) -> Result<(), String> {
-    let info = nvim.get_api_info().await.map_err(|e| e.to_string())?;
-    let channel = info
-        .first()
-        .and_then(Value::as_i64)
-        .ok_or("nvim did not report its channel id")?;
+    let channel = rpc_channel(nvim).await?;
     nvim.exec_lua(
         ATTACH_LUA,
         vec![

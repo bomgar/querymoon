@@ -129,6 +129,23 @@ Environment variables:
 | `QUERYMOON_SECRETS` | `memory` skips the OS keychain and overrides both working directory settings with a fresh workspace. Its connections, SQL files and query history are deleted on exit. |
 | `QUERYMOON_LOG` | Log filter, e.g. `debug` (default `info`) |
 
+### Application log
+
+Run `:QuerymoonLog` in Neovim or select the warning and error counts at the
+right of the status bar. Either action opens the current log read-only and
+clears the counts for this instance. Neovim uses the `log` filetype to
+highlight timestamps and severity levels. Reopen it to see newer entries.
+If Neovim fails to start, look for the log path in the startup error.
+If the button cannot open the log, an alert above the status bar shows
+the error and the file path when available.
+
+Querymoon writes to stdout and to `$XDG_STATE_HOME/querymoon/` (normally
+`~/.local/state/querymoon/`). Instances share `querymoon.YYYY-MM-DD.log`,
+which rotates at local midnight. Each line shows local time, severity and
+message, for example `22:14:52 WARN  Connection lost`. Querymoon keeps the
+last seven daily files. `QUERYMOON_SECRETS=memory` gives the run its own
+temporary log, deleted on exit.
+
 ## Connections
 
 Connections live in the working directory, one folder per connection:

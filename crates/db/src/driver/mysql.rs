@@ -294,7 +294,7 @@ impl Killer {
                 if self.credentials.is_token() {
                     tracing::warn!("cancelling the query failed with token credentials");
                 } else {
-                    tracing::warn!("cancelling the query failed: {err}");
+                    tracing::warn!(sensitive = %err, "cancelling the query failed");
                 }
                 !(self.credentials.is_token() && err.login_rejected)
             }
