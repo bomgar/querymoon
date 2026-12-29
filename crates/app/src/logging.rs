@@ -118,12 +118,19 @@ impl AppLog {
 
 impl<S: Subscriber> Layer<S> for AppLog {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-        if let Some(log) = &self.file {
-            let line = format_line(event);
+        let message = format_message(event);
+        let mut file = self.file.as_ref().map(|log| {
             log.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .write(time::OffsetDateTime::now_utc().date(), &line);
+        });
+        // Use the same reading for the timestamp and the daily file, even at midnight.
+        let now = local_now();
+        let line = format_line(now.time(), *event.metadata().level(), &message);
+        if let Some(log) = &mut file {
+            log.write(now.date(), &line);
         }
+        drop(file);
+        let _ = std::io::stdout().write_all(line.as_bytes());
         match *event.metadata().level() {
             Level::WARN => self.counts.send_modify(|counts| counts.warnings += 1),
             Level::ERROR => self.counts.send_modify(|counts| counts.errors += 1),
@@ -132,10 +139,22 @@ impl<S: Subscriber> Layer<S> for AppLog {
     }
 }
 
+fn local_now() -> time::OffsetDateTime {
+    time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+}
+
+fn format_line(clock: time::Time, level: Level, message: &str) -> String {
+    let (hour, minute, second) = clock.as_hms();
+    format!(
+        "{hour:02}:{minute:02}:{second:02} {:5} {message}\n",
+        level.as_str()
+    )
+}
+
 // Keep our own diagnostics. Call sites put untrusted SQL, driver and RPC
-// details in the sensitive field so they remain available only on stdout.
+// details in the sensitive field to exclude them from both outputs.
 // A bridged log record can name any target, including an application crate.
-fn format_line(event: &Event<'_>) -> String {
+fn format_message(event: &Event<'_>) -> String {
     let normalized = event.normalized_metadata();
     let meta = normalized.as_ref().unwrap_or_else(|| event.metadata());
     let target = meta.target();
@@ -163,19 +182,12 @@ fn format_line(event: &Event<'_>) -> String {
         }
     } else {
         fields = format!(
-            "{}:{} (details omitted)",
+            "{target}: {}:{} (details omitted)",
             meta.file().unwrap_or("unknown"),
             meta.line().unwrap_or(0)
         );
     }
-    format!(
-        "{} pid={} {} {}: {}\n",
-        time::OffsetDateTime::now_utc(),
-        std::process::id(),
-        meta.level(),
-        target.replace(['\n', '\r'], " "),
-        fields.replace(['\n', '\r'], " ")
-    )
+    fields.replace(['\n', '\r'], " ")
 }
 
 struct DailyLog {
@@ -186,7 +198,7 @@ struct DailyLog {
 
 impl DailyLog {
     fn new(state: &Path) -> Option<Self> {
-        Self::open(state, time::OffsetDateTime::now_utc().date())
+        Self::open(state, local_now().date())
     }
 
     fn open(state: &Path, date: time::Date) -> Option<Self> {
@@ -251,7 +263,6 @@ pub fn init(value: Option<&str>, state: &Path) -> AppLog {
     let log = AppLog::new(state);
     let _ = tracing_subscriber::registry()
         .with(filter)
-        .with(tracing_subscriber::fmt::layer())
         .with(log.clone())
         .try_init();
     if rejected.is_some() {
@@ -326,9 +337,20 @@ mod tests {
         assert_eq!(text.lines().count(), 3);
         assert!(text.contains("started"));
         assert!(!text.contains("secret"));
-        assert!(
-            text.lines()
-                .all(|l| l.contains(&format!("pid={}", std::process::id())))
+        assert_eq!(&text.lines().next().unwrap()[8..], " INFO  started");
+        assert!(!text.contains("pid="));
+    }
+
+    #[test]
+    fn compact_lines_align_messages_and_drop_fractional_seconds() {
+        let clock = time::Time::from_hms_nano(7, 5, 9, 123_456_789).unwrap();
+        assert_eq!(
+            format_line(clock, Level::WARN, "warning"),
+            "07:05:09 WARN  warning\n"
+        );
+        assert_eq!(
+            format_line(clock, Level::ERROR, "failed"),
+            "07:05:09 ERROR failed\n"
         );
     }
 
@@ -364,7 +386,7 @@ mod tests {
         assert!(text.contains("cancelling failed"));
         assert!(text.contains("DEBUG querymoon_db::driver:"));
         assert!(text.contains("TRACE querymoon_db::driver:"));
-        assert!(text.contains("WARN dependency::module: source.rs:42"));
+        assert!(text.contains("WARN  dependency::module: source.rs:42"));
         assert_eq!(log.counts().warnings, 4);
         assert!(!text.contains("secret"));
     }
@@ -372,7 +394,7 @@ mod tests {
     #[test]
     fn failed_rollover_keeps_the_open_file_and_retries() {
         let dir = tempfile::tempdir().unwrap();
-        let today = time::OffsetDateTime::now_utc().date();
+        let today = local_now().date();
         let tomorrow = today.next_day().unwrap();
         let mut log = DailyLog::open(dir.path(), today).unwrap();
         let original = log.current.clone();

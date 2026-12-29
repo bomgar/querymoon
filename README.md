@@ -140,10 +140,11 @@ If the button cannot open the log, an alert above the status bar shows
 the error and the file path when available.
 
 Querymoon writes to stdout and to `$XDG_STATE_HOME/querymoon/` (normally
-`~/.local/state/querymoon/`). Instances share `querymoon.YYYY-MM-DD.log`
-and each line includes the process ID. Querymoon keeps the last seven daily
-files. `QUERYMOON_SECRETS=memory` gives the run its own temporary log,
-deleted on exit.
+`~/.local/state/querymoon/`). Instances share `querymoon.YYYY-MM-DD.log`,
+which rotates at local midnight. Each line shows local time, severity and
+message, for example `22:14:52 WARN  Connection lost`. Querymoon keeps the
+last seven daily files. `QUERYMOON_SECRETS=memory` gives the run its own
+temporary log, deleted on exit.
 
 ## Connections
 

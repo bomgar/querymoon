@@ -1511,7 +1511,7 @@ mod tests {
 local line = vim.fn.getline(1)
 local col = line:find('WARN')
 return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
-  and line:find('startup warning') ~= nil and col ~= nil
+  and line:match('^%d%d:%d%d:%d%d WARN  startup warning$') and col == 10
   and vim.fn.synID(1, col, 1) ~= 0
 ";
         assert_eq!(

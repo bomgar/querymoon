@@ -16,10 +16,10 @@ Neovim can open a file directly on both supported platforms. Reading journald
 on Linux and the unified log on macOS would require separate integrations
 and would leave retention to system settings.
 
-Keep stdout and apply `QUERYMOON_LOG` to both outputs. Omit potentially
-sensitive payloads from the file. Use `tracing-appender` to rotate daily
-at midnight UTC and retain the seven newest files. Instances share the
-file and include their process IDs. Disposable runs use temporary state
+Apply `QUERYMOON_LOG` to stdout and the daily file. Both show local time
+to the second, severity and message. Omit potentially sensitive payloads.
+Use `tracing-appender` to rotate at local midnight so the filename gives
+the date. Retain the seven newest files. Disposable runs use temporary state
 (ADR 0007). Failure to open the file leaves stdout available.
 
 Count warnings and errors in each process from startup. Opening the log
@@ -28,7 +28,7 @@ counts. If Neovim fails to start, include the log path in the error.
 
 ## Consequences
 
-The file can contain entries from other instances. Readers can use the
-process ID to follow one instance. A busy day or a verbose filter can produce
-a large file because rotation has no size limit. Reopen the read-only buffer
-to see new entries.
+Instances share the daily file. Omitting process IDs keeps lines short but
+makes entries from separate instances indistinguishable. A busy day or a
+verbose filter can produce a large file because rotation has no size limit.
+Reopen the read-only buffer to see new entries.

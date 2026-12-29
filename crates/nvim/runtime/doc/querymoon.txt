@@ -148,8 +148,9 @@ log, an alert above the status bar shows the problem and any known path.
 
 QUERYMOON_LOG filters both stdout and the daily file. The last seven files
 are kept under $XDG_STATE_HOME/querymoon/ (normally ~/.local/state/querymoon/).
-Instances share querymoon.YYYY-MM-DD.log (UTC) and each line includes the
-process ID. QUERYMOON_SECRETS=memory uses a temporary log deleted on exit.
+Instances share querymoon.YYYY-MM-DD.log, which rotates at local midnight.
+Each line shows local time (HH:MM:SS), severity and message.
+QUERYMOON_SECRETS=memory uses a temporary log deleted on exit.
 
 ==============================================================================
 Connections                                            *querymoon-connections*
