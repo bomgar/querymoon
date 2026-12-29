@@ -1,6 +1,3 @@
-.tools {
-  flex-wrap: wrap;
-}
 .tools [role="status"] {
   margin-right: auto;
 }
@@ -71,12 +68,12 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: 8px;
+  padding: var(--section-inset) var(--pane-inset);
   font: inherit;
   user-select: text;
 }
 .scroll pre {
-  margin: 8px;
+  margin: var(--section-inset) var(--pane-inset);
   user-select: text;
 }
 

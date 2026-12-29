@@ -11,7 +11,9 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 2px 8px;
+  box-sizing: border-box;
+  height: var(--heading-height);
+  padding: 0 var(--pane-inset);
   font-weight: 600;
   border-bottom: 1px solid var(--color-border);
 }
@@ -25,13 +27,13 @@
 }
 
 .field {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--pane-inset);
   border-bottom: 1px solid var(--color-border);
 }
 
 .field dt {
   display: flex;
-  gap: 8px;
+  gap: var(--gap-control);
   font-weight: 600;
 }
 
@@ -41,7 +43,7 @@
 }
 
 .field dd {
-  margin: 2px 0 0;
+  margin: var(--space-1) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);

@@ -431,11 +431,7 @@ function RunView({
 /** The result panel: results of the active buffer's last run. */
 export function ResultsPane({ results, active }: ResultsPaneProps) {
   const shown = results.state.buffers[bufferKey(active.path)];
-  const detail = shown ? (
-    <span className={styles.resultsDetail}>
-      {shown.kind === "run" ? shown.run.connectionId : shown.connectionId}
-    </span>
-  ) : undefined;
+  const detail = shown?.kind === "run" ? shown.run.connectionId : shown?.connectionId;
   return (
     <Pane pane="results" title="Results" detail={detail}>
       {!shown && <p className="placeholder">Run a query to see results</p>}

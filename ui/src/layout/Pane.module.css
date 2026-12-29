@@ -29,18 +29,20 @@
 .header {
   flex: none;
   box-sizing: border-box;
-  height: 25px;
+  height: var(--heading-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 8px;
+  gap: var(--gap-group);
+  padding: 0 var(--pane-inset);
   font-size: 11px;
   font-weight: 600;
+}
+
+.title {
+  flex: none;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--color-muted);
-  border-bottom: 1px solid var(--color-border);
 }
 
 .body {
@@ -54,8 +56,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 400;
-  letter-spacing: normal;
-  text-transform: none;
+  color: var(--color-muted);
+}
+
+/* Apart from the detail, whose overflow would clip focus outlines. */
+.actions {
+  flex: none;
+  display: flex;
+  gap: var(--gap-control);
 }
 
 .body:has(> [role="tree"]) {

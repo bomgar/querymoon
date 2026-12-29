@@ -220,9 +220,9 @@ export function ConnectionsPane({
     <Pane
       pane="tree"
       title="Connections"
-      detail={
+      actions={
         <>
-          {help.button}{" "}
+          {help.button}
           <button
             type="button"
             className="pane-button"

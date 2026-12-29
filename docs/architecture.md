@@ -433,6 +433,28 @@ Component styles live beside their React components in `*.module.css` files
 ([ADR 0045](decisions/0045-css-modules.md)). The entry point loads `fonts.css`
 and `styles.css` first for fonts, theme defaults, base rules and shared controls.
 
+`styles.css` also defines the spacing and size tokens
+([ADR 0053](decisions/0053-spacing-tokens.md)), independent of the colorscheme:
+
+| Relationship | Token | Example |
+| --- | --- | --- |
+| Parts of one control | `--gap-icon` | Checkbox and label, icon and text |
+| Controls in the same group | `--gap-control` | Commit and Rollback |
+| Independent groups | `--gap-group` | Copy options and Export actions |
+| Horizontal pane edges | `--pane-inset` | Heading, search, toolbar and footer |
+| Vertical section padding | `--section-inset` | Above and below search |
+
+Use these roles for recurring relationships and the `--space-1` to `--space-9`
+scale for local spacing. The parent owns spacing: `gap` between siblings,
+`padding` around content, no child margins on top. `.toolbar-group` groups
+controls. Explain off-scale spacing beside the rule. Heights repeated across
+components are separate: `--heading-height`, `--toolbar-height`,
+`--control-height` and `--field-height`. Borders, outlines, tree indentation,
+virtual rows, grid cells and Neovim cells keep their own dimensions.
+
+The connection strip has a fixed height, so it never resizes the editor. Its
+texts shrink first in a narrow pane. The result toolbars wrap between groups.
+
 ## Application log
 
 A tracing layer applies `QUERYMOON_LOG`, writes the same compact line to

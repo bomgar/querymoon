@@ -62,3 +62,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0050 | [Keyboard focus across application panes](0050-pane-navigation.md) | Accepted |
 | 0051 | [Passwords from a command, renewed when the server rejects them](0051-password-command.md) | Accepted |
 | 0052 | [A daily application log in XDG state](0052-app-log.md) | Accepted |
+| 0053 | [Spacing tokens of our own](0053-spacing-tokens.md) | Accepted |

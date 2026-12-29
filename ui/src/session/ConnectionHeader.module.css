@@ -2,22 +2,33 @@
 .header {
   flex: none;
   box-sizing: border-box;
-  height: 26px;
-  overflow: hidden;
+  height: var(--toolbar-height);
+  /* In a very narrow pane the controls scroll instead of being cut off; a
+     scrollbar would cover them. */
+  overflow: auto hidden;
+  scrollbar-width: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
+  gap: var(--gap-group);
+  padding: 0 var(--pane-inset);
   font-size: 12px;
   color: var(--color-muted);
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
 }
 
-.header label {
+.header::-webkit-scrollbar {
+  display: none;
+}
+
+/* Texts give way to the controls but keep a few letters: first the names and
+   the error, then the badge. The ratio is huge because even a fraction of a
+   pixel would put an ellipsis on the badge. */
+.connection {
+  flex: 0 1000000 auto;
   display: flex;
-  align-items: center;
-  gap: 4px;
+  gap: var(--gap-icon);
+  min-width: 4em;
 }
 
 .name {
@@ -36,8 +47,16 @@
   content: "· ";
 }
 
+.controls {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
 .badge {
-  padding: 0 6px;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 var(--space-2);
   border-radius: 3px;
   background: var(--color-warning-bg);
   color: var(--color-warning-fg);
@@ -49,7 +68,9 @@
 }
 
 .error {
+  flex: 0 1000000 auto;
   margin-left: auto;
+  min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--color-error);
