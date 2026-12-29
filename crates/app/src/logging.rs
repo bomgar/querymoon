@@ -121,7 +121,7 @@ impl<S: Subscriber> Layer<S> for AppLog {
             let line = format_line(event);
             log.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .write(&line);
+                .write(time::OffsetDateTime::now_utc().date(), &line);
         }
         match *event.metadata().level() {
             Level::WARN => self.counts.send_modify(|counts| counts.warnings += 1),
@@ -171,41 +171,43 @@ fn format_line(event: &Event<'_>) -> String {
 struct DailyLog {
     writer: RollingFileAppender,
     current: PathBuf,
+    date: time::Date,
 }
 
 impl DailyLog {
     fn new(state: &Path) -> Option<Self> {
+        Self::open(state, time::OffsetDateTime::now_utc().date())
+    }
+
+    fn open(state: &Path, date: time::Date) -> Option<Self> {
+        let name = format!("querymoon.{date}.log");
+        // Automatic rotation silently retains yesterday's descriptor on failure.
+        // Open each day's appender explicitly so its path and writer change together.
         let writer = RollingFileAppender::builder()
-            .rotation(Rotation::DAILY)
-            .filename_prefix("querymoon")
-            .filename_suffix("log")
+            .rotation(Rotation::NEVER)
+            .filename_prefix(&name)
             .build(state)
             .map_err(|err| eprintln!("Cannot open querymoon log: {err}"))
             .ok()?;
         prune(state);
         Some(Self {
             writer,
-            current: state.join(filename()),
+            current: state.join(name),
+            date,
         })
     }
 
-    fn write(&mut self, line: &str) {
+    fn write(&mut self, date: time::Date, line: &str) {
+        if date != self.date
+            && let Some(state) = self.current.parent()
+            && let Some(next) = Self::open(state, date)
+        {
+            *self = next;
+        }
         if let Err(err) = self.writer.write_all(line.as_bytes()) {
             eprintln!("Cannot write querymoon log: {err}");
-            return;
-        }
-        let name = filename();
-        if !self.current.ends_with(&name) {
-            self.current.set_file_name(name);
-            if let Some(state) = self.current.parent() {
-                prune(state);
-            }
         }
     }
-}
-
-fn filename() -> String {
-    format!("querymoon.{}.log", time::OffsetDateTime::now_utc().date())
 }
 
 // max_log_files prunes *before* opening, even on same-day restarts.
@@ -318,6 +320,26 @@ mod tests {
             text.lines()
                 .all(|l| l.contains(&format!("pid={}", std::process::id())))
         );
+    }
+
+    #[test]
+    fn failed_rollover_keeps_the_open_file_and_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let today = time::OffsetDateTime::now_utc().date();
+        let tomorrow = today.next_day().unwrap();
+        let mut log = DailyLog::open(dir.path(), today).unwrap();
+        let original = log.current.clone();
+        let next = dir.path().join(format!("querymoon.{tomorrow}.log"));
+        std::fs::create_dir(&next).unwrap();
+
+        log.write(tomorrow, "still here");
+        assert_eq!(log.current, original);
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "still here");
+
+        std::fs::remove_dir(&next).unwrap();
+        log.write(tomorrow, "recovered");
+        assert_eq!(log.current, next);
+        assert_eq!(std::fs::read_to_string(&next).unwrap(), "recovered");
     }
 
     #[test]
