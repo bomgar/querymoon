@@ -16,6 +16,7 @@ Keep secrets out of TOML. Generate TypeScript wire types from Rust (ADR 0035).
   ask for inline comments. Verify each, fix valid findings and explain rejections
   in replies. Only re-review substantial fixes, limited to their named commits.
   Stop once no correctness bugs remain.
+- Create issue worktrees under `.worktrees/` in the main checkout.
 - After merge remove the issue worktree, delete its local branch (squash may need
   `git branch -D`), then `git fetch --prune` and `git merge --ff-only origin/main`
   in the main checkout.
