@@ -1291,12 +1291,17 @@ describe("Database messages", () => {
     expect(screen.getByText("1001 older messages omitted")).toBeInTheDocument();
   });
 
-  it("keeps the same content in view as old messages expire", async ({ onTestFinished }) => {
+  it("preserves the paused position when a tall notice expires and the browser clamps scrollTop", async ({
+    onTestFinished,
+  }) => {
     const { fake } = await setup();
     const offsets = vi
       .spyOn(HTMLElement.prototype, "offsetTop", "get")
       .mockImplementation(function (this: HTMLElement) {
-        return Array.from(this.parentElement?.children ?? []).indexOf(this) * 20;
+        const siblings = this.parentElement?.children;
+        const index = Array.from(siblings ?? []).indexOf(this);
+        // Row 0 is 600px tall, all others are 20px.
+        return index * 20 + (index > 0 && siblings?.[0]?.textContent === "NOTICE row 0" ? 580 : 0);
       });
     onTestFinished(() => offsets.mockRestore());
     fake.push(
@@ -1305,14 +1310,29 @@ describe("Database messages", () => {
     );
     const log = await screen.findByRole("log");
     await screen.findByText(`row ${MESSAGE_LIMIT - 1}`);
+    let top = 0;
     Object.defineProperties(log, {
-      scrollHeight: { value: MESSAGE_LIMIT * 20 },
-      clientHeight: { value: 100 },
+      scrollHeight: {
+        get: () =>
+          MESSAGE_LIMIT * 20 + (log.firstElementChild?.textContent === "NOTICE row 0" ? 580 : 0),
+      },
+      clientHeight: { value: 200 },
+      scrollTop: {
+        get: () => Math.min(top, log.scrollHeight - log.clientHeight),
+        set: (value: number) => {
+          top = value;
+        },
+      },
     });
-    fireEvent.scroll(log, { target: { scrollTop: 75 } });
+    const paused = log.scrollHeight - log.clientHeight - 100;
+    fireEvent.scroll(log, { target: { scrollTop: paused } });
     fake.push(notice("next"));
     await screen.findByText("next");
-    expect(log.scrollTop).toBe(55);
+    expect(log.scrollTop).toBe(paused - 600);
+    // Another eviction before the programmatic scroll event is delivered.
+    fake.push(notice("again"));
+    await screen.findByText("again");
+    expect(log.scrollTop).toBe(paused - 620);
   });
 
   it("follows new output only while at the bottom", async () => {

@@ -289,6 +289,8 @@ const MessageRow = memo(function MessageRow({ message }: { message: DatabaseMess
 function MessageLog({ messages, dropped }: { messages: DatabaseMessage[]; dropped: number }) {
   const log = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  // A shorter list can clamp the live scrollTop before the layout effect runs.
+  const scrollTop = useRef(0);
   // When older rows expire, use the previous last row as a stable reference
   // for the height removed, including wrapped and multiline notices.
   const anchor = useRef<{ row: HTMLElement; top: number; dropped: number } | null>(null);
@@ -300,9 +302,10 @@ function MessageLog({ messages, dropped }: { messages: DatabaseMessage[]; droppe
     if (following.current) node.scrollTop = node.scrollHeight;
     else if (previous && previous.dropped !== dropped) {
       node.scrollTop = previous.row.isConnected
-        ? Math.max(0, node.scrollTop + previous.row.offsetTop - previous.top)
+        ? Math.max(0, scrollTop.current + previous.row.offsetTop - previous.top)
         : 0;
     }
+    scrollTop.current = node.scrollTop;
     anchor.current = { row: last, top: last.offsetTop, dropped };
   }, [messages.length, dropped]);
   return (
@@ -321,6 +324,7 @@ function MessageLog({ messages, dropped }: { messages: DatabaseMessage[]; droppe
         // biome-ignore lint/a11y/noNoninteractiveTabindex: focus the scrollable log for keyboard navigation.
         tabIndex={0}
         onScroll={({ currentTarget: node }) => {
+          scrollTop.current = node.scrollTop;
           following.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
         }}
       >
