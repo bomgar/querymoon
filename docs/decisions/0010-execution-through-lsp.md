@@ -28,3 +28,12 @@ Running SQL is an editor interaction and should go through the language server
 ## Consequences
 
 - Users can remap everything in their Neovim config through the `<Plug>` mappings.
+
+2026-12-29 (#272). A run shares one Messages tab across its statements.
+The first message selects it if no statement has returned a result yet.
+Rows take precedence over an automatically opened tab. Selecting Messages
+explicitly keeps it visible. A failure still selects the failing statement.
+To bound rendering and storage on noisy scripts, the tab keeps the last
+500 messages per run and shows how many it omitted.
+The run ID travels with the message so late output during paging stays with the original buffer.
+PostgreSQL notices come from the execution connection's socket task.

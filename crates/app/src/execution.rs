@@ -16,7 +16,7 @@ use crate::history::History;
 use querymoon_db::config::{ConnectionId, Engine};
 use querymoon_db::driver::catalog::Catalog;
 use querymoon_db::driver::{
-    Canceller, ExecError, LOST_TRANSACTION, Outcome, Page, ResultColumn, Session,
+    Canceller, CellValues, ExecError, LOST_TRANSACTION, Outcome, Page, ResultColumn, Session,
 };
 use querymoon_db::explain;
 use querymoon_db::split::Dialect;
@@ -145,6 +145,11 @@ pub enum StatementResult {
     tag = "type"
 )]
 pub enum QueryEvent {
+    DatabaseMessage {
+        run_id: u64,
+        severity: String,
+        text: String,
+    },
     RunStarted {
         run_id: u64,
         path: Option<PathBuf>,
@@ -970,6 +975,29 @@ impl Execution {
         });
     }
 
+    async fn execute_statement(
+        &self,
+        session: &Session,
+        sql: &str,
+        run_id: u64,
+    ) -> Result<Outcome, ExecError> {
+        let events = Arc::clone(&self.events);
+        session
+            .execute_reporting(
+                sql,
+                self.page_size,
+                CellValues::Clipped,
+                Some(Arc::new(move |severity, text| {
+                    events(QueryEvent::DatabaseMessage {
+                        run_id,
+                        severity,
+                        text,
+                    });
+                })),
+            )
+            .await
+    }
+
     async fn run_statements(
         &self,
         request: &RunRequest,
@@ -991,7 +1019,7 @@ impl Execution {
             self.replace_open_result(&request.connection);
             let started = Instant::now();
             let timestamp = std::time::SystemTime::now();
-            let result = session.execute(sql, self.page_size).await;
+            let result = self.execute_statement(session, sql, run_id).await;
             let elapsed_ms = millis(started);
             let interrupted = cancelled.load(Ordering::SeqCst);
             if let Some(history) = &self.history {

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ActiveBuffer, Cell, QueryEvent } from "../backend";
 import { FOCUS_EDITOR_EVENT } from "../editor/focus";
 import { fakeResultsSource, NUMBER_COLUMN, numberRows, TEXT_COLUMN } from "../test/resultsSource";
+import { MESSAGE_LIMIT } from "./model";
 import { exportName, REJECTION_NOTICE_MS, ResultsPane } from "./ResultsPane";
 import styles from "./ResultsPane.module.css";
 import { NOT_EXPORTED } from "./ResultToolbar";
@@ -1247,5 +1248,170 @@ describe("ResultsPane", () => {
         "Error: connection lost",
       );
     });
+  });
+});
+
+describe("Database messages", () => {
+  function notice(text: string): QueryEvent {
+    return { type: "databaseMessage", runId: 1, severity: "NOTICE", text };
+  }
+
+  it("returns from automatically opened messages to rows, unless the user selected Messages", async () => {
+    const { fake } = await setup();
+    fake.push(startRun(["select 1"]), notice("early"));
+    expect(await screen.findByRole("log")).toHaveTextContent("early");
+    fake.push(rows(0, [["1", "Ada"]]), { type: "runFinished", runId: 1, status: "completed" });
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    fake.push(startRun(["select 2"], 2), {
+      type: "databaseMessage",
+      runId: 2,
+      severity: "INFO",
+      text: "next",
+    });
+    await userEvent.click(await screen.findByRole("tab", { name: "Messages" }));
+    fake.push(rows(0, [["2", "Ada"]], false, 2), {
+      type: "runFinished",
+      runId: 2,
+      status: "completed",
+    });
+    expect(screen.getByRole("log")).toHaveTextContent("next");
+  });
+
+  it("caps bursts and flushes the pending tail before completion", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["do $$ ... $$"]),
+      ...Array.from({ length: MESSAGE_LIMIT + 1001 }, (_, i) => notice(`item ${i}`)),
+      { type: "runFinished", runId: 1, status: "completed" },
+    );
+    const log = screen.getByRole("log");
+    expect(log.children).toHaveLength(MESSAGE_LIMIT);
+    expect(log.firstElementChild).toHaveTextContent("item 1001");
+    expect(log.lastElementChild).toHaveTextContent(`item ${MESSAGE_LIMIT + 1000}`);
+    expect(screen.getByText("1001 older messages omitted")).toBeInTheDocument();
+  });
+
+  it("preserves the paused position when a tall notice expires and the browser clamps scrollTop", async ({
+    onTestFinished,
+  }) => {
+    const { fake } = await setup();
+    const offsets = vi
+      .spyOn(HTMLElement.prototype, "offsetTop", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        const siblings = this.parentElement?.children;
+        const index = Array.from(siblings ?? []).indexOf(this);
+        // Row 0 is 600px tall, all others are 20px.
+        return index * 20 + (index > 0 && siblings?.[0]?.textContent === "NOTICE row 0" ? 580 : 0);
+      });
+    onTestFinished(() => offsets.mockRestore());
+    fake.push(
+      startRun(["do $$ ... $$"]),
+      ...Array.from({ length: MESSAGE_LIMIT }, (_, i) => notice(`row ${i}`)),
+    );
+    const log = await screen.findByRole("log");
+    await screen.findByText(`row ${MESSAGE_LIMIT - 1}`);
+    let top = 0;
+    Object.defineProperties(log, {
+      scrollHeight: {
+        get: () =>
+          MESSAGE_LIMIT * 20 + (log.firstElementChild?.textContent === "NOTICE row 0" ? 580 : 0),
+      },
+      clientHeight: { value: 200 },
+      scrollTop: {
+        get: () => Math.min(top, log.scrollHeight - log.clientHeight),
+        set: (value: number) => {
+          top = value;
+        },
+      },
+    });
+    const paused = log.scrollHeight - log.clientHeight - 100;
+    fireEvent.scroll(log, { target: { scrollTop: paused } });
+    fake.push(notice("next"));
+    await screen.findByText("next");
+    expect(log.scrollTop).toBe(paused - 600);
+    // Another eviction before the programmatic scroll event is delivered.
+    fake.push(notice("again"));
+    await screen.findByText("again");
+    expect(log.scrollTop).toBe(paused - 620);
+  });
+
+  it("follows new output only while at the bottom", async () => {
+    const { fake } = await setup();
+    fake.push(startRun(["do $$ ... $$"]), notice("one"));
+    const log = await screen.findByRole("log");
+    Object.defineProperties(log, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
+    fireEvent.scroll(log, { target: { scrollTop: 200 } });
+    fake.push(notice("two"));
+    await screen.findByText("two");
+    expect(log.scrollTop).toBe(300);
+    fireEvent.scroll(log, { target: { scrollTop: 35 } });
+    fake.push(notice("three"));
+    await screen.findByText("three");
+    expect(log.scrollTop).toBe(35);
+  });
+
+  it("opens during execution and keeps notices in order when cancelled", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["do $$ ... $$"]),
+      { type: "statementStarted", runId: 1, index: 0 },
+      notice("Starting batch"),
+    );
+    expect(
+      await screen.findByRole("tab", { name: "Messages", selected: true }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("log")).toHaveTextContent("NOTICE Starting batch");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel query" }));
+    expect(fake.cancels).toEqual(["pg"]);
+    fake.push(
+      notice("Stopping"),
+      {
+        type: "statementFinished",
+        runId: 1,
+        index: 0,
+        elapsedMs: 17,
+        result: { type: "cancelled" },
+      },
+      { type: "runFinished", runId: 1, status: "cancelled" },
+    );
+    expect(screen.getByRole("log")).toHaveTextContent(/Starting batch.*Stopping/);
+    expect(screen.getByText(/Cancelled/)).toBeInTheDocument();
+  });
+
+  it("leaves results visible, preserves tab choice and discards stale messages", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["select 1"]),
+      rows(0, [["1", "Ada"]]),
+      { type: "runFinished", runId: 1, status: "completed" },
+      notice("late"),
+    );
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("tab", { name: "Messages" }));
+    expect(screen.getByRole("log")).toHaveTextContent("late");
+    await userEvent.click(screen.getByRole("tab", { selected: false }));
+    fake.push(notice("another"));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    fake.push(startRun(["select 2"], 2), notice("stale"));
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+  });
+
+  it("retains notices when the panel jumps to a failure", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["do $$ ... $$"]),
+      notice("Starting"),
+      {
+        type: "statementFinished",
+        runId: 1,
+        index: 0,
+        elapsedMs: 2,
+        result: { type: "error", message: "boom" },
+      },
+      { type: "runFinished", runId: 1, status: "failed" },
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("boom");
+    await userEvent.click(await screen.findByRole("tab", { name: "Messages" }));
+    expect(screen.getByRole("log")).toHaveTextContent("Starting");
   });
 });

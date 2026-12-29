@@ -130,6 +130,7 @@ const STATE_PROBE: &str = "select transaction_timestamp() <> statement_timestamp
 pub struct PgExec {
     client: Client,
     connection: tokio::task::JoinHandle<()>,
+    messages: tokio::sync::watch::Sender<Option<super::MessageSink>>,
     open: Option<OpenResult>,
     /// The transaction state when the open result started: a query that only
     /// reads does not change it, and the probe cannot run while a result is open.
@@ -154,10 +155,15 @@ fn cells(row: &SimpleQueryRow, kinds: &[ColumnKind], values: CellValues) -> Vec<
 }
 
 impl PgExec {
-    pub fn new(client: Client, connection: tokio::task::JoinHandle<()>) -> Self {
+    pub fn new(
+        client: Client,
+        connection: tokio::task::JoinHandle<()>,
+        messages: tokio::sync::watch::Sender<Option<super::MessageSink>>,
+    ) -> Self {
         Self {
             client,
             connection,
+            messages,
             open: None,
             open_state: TransactionState::Idle,
             savepoint: false,
@@ -232,6 +238,7 @@ impl PgExec {
         };
         cancel(&self.client.cancel_token()).await;
         while open.stream.next().await.is_some() {}
+        self.messages.send_replace(None);
         self.end_savepoint().await;
     }
 
@@ -241,6 +248,7 @@ impl PgExec {
         sql: &str,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
     ) -> Result<Outcome, ExecError> {
         self.close_open().await;
         if let Some(refusal) = copy_refusal(sql) {
@@ -272,6 +280,9 @@ impl PgExec {
             }
             self.open_state == TransactionState::Active
         };
+        // The socket task receives notices independently of result rows.
+        // Leave the sink installed until this stream is fully drained.
+        self.messages.send_replace(messages);
         let result = self
             .run(sql, &types, &origins, page_size, values, modifies)
             .await;
@@ -279,6 +290,7 @@ impl PgExec {
         // that ended releases its savepoint at once.
         self.savepoint = guarded && result.is_ok();
         if self.open.is_none() {
+            self.messages.send_replace(None);
             self.end_savepoint().await;
         }
         result
@@ -412,6 +424,9 @@ impl PgExec {
             ));
         };
         let page = Self::read_page(&mut open, page_size).await;
+        if !page.as_ref().is_ok_and(|p| p.more) {
+            self.messages.send_replace(None);
+        }
         match &page {
             Ok(p) if p.more => self.open = Some(open),
             Ok(_) => self.end_savepoint().await,

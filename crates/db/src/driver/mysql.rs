@@ -557,6 +557,7 @@ impl MySession {
         sql: &str,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
     ) -> Result<Outcome, ExecError> {
         let mut guard = self.exec.lock().await;
         self.ensure_exec(&mut guard).await?;
@@ -565,7 +566,7 @@ impl MySession {
         };
         let result = async {
             self.sync_database(exec).await?;
-            exec.execute(sql, page_size, values).await
+            exec.execute(sql, page_size, values, messages).await
         }
         .await;
         match result {

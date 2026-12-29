@@ -133,6 +133,7 @@ enum Command {
         sql: String,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
         reply: oneshot::Sender<Result<(Outcome, TransactionState), ExecError>>,
     },
     Fetch {
@@ -218,12 +219,14 @@ impl MyExec {
         sql: &str,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
     ) -> Result<(Outcome, TransactionState), ExecError> {
         let sql = sql.to_owned();
         self.ask(|reply| Command::Execute {
             sql,
             page_size,
             values,
+            messages,
             reply,
         })
         .await
@@ -413,11 +416,81 @@ async fn finish(result: QueryResult<'_, 'static, TextProtocol>) {
     }
 }
 
+// Diagnostics belong to the last statement on this connection. Collect them
+// before replying, while the next statement (or state probe) is still queued.
+async fn report_messages(
+    conn: &mut Conn,
+    messages: Option<super::MessageSink>,
+    failure: Option<&mysql_async::Error>,
+) {
+    // ERR clears the last OK packet, including its warning count. The server
+    // can still have diagnostics from before the error.
+    let terminal = match failure {
+        Some(mysql_async::Error::Server(err)) => Some(err.code),
+        Some(_) => return,
+        None => None,
+    };
+    let Some(send) = messages else { return };
+    if !conn.info().is_empty() {
+        send("Info".into(), conn.info().into_owned());
+    }
+    if terminal.is_some() || conn.get_warnings() > 0 {
+        let Ok(rows) = conn.query::<mysql_async::Row, _>("SHOW WARNINGS").await else {
+            tracing::debug!("could not read database warnings");
+            return;
+        };
+        for row in rows {
+            if let (Some(Value::Bytes(level)), Some(Value::Bytes(text))) =
+                (row.as_ref(0), row.as_ref(2))
+            {
+                // The statement or fetch already shows this error.
+                if level == b"Error"
+                    && terminal.is_some_and(|code| {
+                        row.get_opt::<u16, _>(1).and_then(Result::ok) == Some(code)
+                    })
+                {
+                    continue;
+                }
+                send(
+                    String::from_utf8_lossy(level).into_owned(),
+                    String::from_utf8_lossy(text).into_owned(),
+                );
+            }
+        }
+    }
+}
+
+async fn stop_result(
+    result: QueryResult<'_, 'static, TextProtocol>,
+    killer: &Killer,
+    other: Option<&Command>,
+) {
+    // Anything else needs the connection: stop the query first.
+    // Closing a result may be background work (an idle one).
+    let asking = match other {
+        None | Some(Command::CloseResult { .. }) => Asking::Never,
+        Some(_) => Asking::User,
+    };
+    killer.kill(asking).await;
+    if let Err(err) = result.drop_result().await
+        && is_lost(&err)
+    {
+        tracing::debug!("closing a result lost the connection: {err}");
+    }
+}
+
 fn closed_result() -> DbError {
     DbError("this result is closed; run the statement again to see more rows".into())
 }
 
 impl Worker {
+    async fn open_state(&mut self) -> Result<TransactionState, DbError> {
+        match state_of(&self.conn) {
+            Some(state) => Ok(state),
+            None => probe(&mut self.conn).await,
+        }
+    }
+
     async fn serve(mut self) {
         let mut next: Option<Command> = None;
         loop {
@@ -435,8 +508,9 @@ impl Worker {
                     sql,
                     page_size,
                     values,
+                    messages,
                     reply,
-                } => next = self.execute(&sql, page_size, values, reply).await,
+                } => next = self.execute(&sql, page_size, values, messages, reply).await,
                 Command::Fetch { reply, .. } => {
                     let _ = reply.send(Err(closed_result()));
                 }
@@ -480,20 +554,18 @@ impl Worker {
         sql: &str,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
         reply: oneshot::Sender<Result<(Outcome, TransactionState), ExecError>>,
     ) -> Option<Command> {
         let modifies = modifies_data(sql, Dialect::Mysql);
         // The state while a result is open: as before the statement (a read
         // does not change it, and the connection cannot be asked meanwhile).
-        let open_state = match state_of(&self.conn) {
-            Some(state) => state,
-            None => match probe(&mut self.conn).await {
-                Ok(state) => state,
-                Err(err) => {
-                    let _ = reply.send(Err(err.into()));
-                    return None;
-                }
-            },
+        let open_state = match self.open_state().await {
+            Ok(state) => state,
+            Err(err) => {
+                let _ = reply.send(Err(err.into()));
+                return None;
+            }
         };
         let Self {
             conn,
@@ -504,6 +576,7 @@ impl Worker {
         let mut result = match conn.query_iter(sql).await {
             Ok(result) => result,
             Err(err) => {
+                report_messages(conn, messages, Some(&err)).await;
                 let _ = reply.send(Err(exec_error(&err, sql)));
                 return None;
             }
@@ -514,6 +587,7 @@ impl Worker {
                 let command = command_of(sql);
                 let rows_affected = counts_rows(&command).then(|| result.affected_rows());
                 finish(result).await;
+                report_messages(conn, messages, None).await;
                 let done = Outcome::Done {
                     command,
                     rows_affected,
@@ -522,8 +596,9 @@ impl Worker {
                 return None;
             }
             Err(err) => {
-                let _ = reply.send(Err(exec_error(&err, sql)));
                 finish(result).await;
+                report_messages(conn, messages, Some(&err)).await;
+                let _ = reply.send(Err(exec_error(&err, sql)));
                 return None;
             }
         };
@@ -538,27 +613,32 @@ impl Worker {
         } else {
             reading.page(&mut result, page_size).await
         };
-        let page = page.map_err(|e| exec_error(&e, sql));
+        let map_err = |e| exec_error(&e, sql);
         let rows = |page| Outcome::Rows {
             columns: described,
             page,
         };
         if !page.as_ref().is_ok_and(|p| p.more) {
             finish(result).await;
+            report_messages(conn, messages, page.as_ref().err()).await;
             let state = state_of(conn).unwrap_or(open_state);
-            let _ = reply.send(page.map(|page| (rows(page), state)));
+            let _ = reply.send(page.map_err(map_err).map(|page| (rows(page), state)));
             return None;
         }
-        let _ = reply.send(page.map(|page| (rows(page), open_state)));
+        let _ = reply.send(page.map_err(map_err).map(|page| (rows(page), open_state)));
         // The result stays open: serve fetches until something else comes.
         loop {
             match commands.recv().await {
                 Some(Command::Fetch { page_size, reply }) => {
                     let page = reading.page(&mut result, page_size).await;
                     let more = page.as_ref().is_ok_and(|p| p.more);
-                    let _ = reply.send(page.map_err(|e| describe(&e)));
-                    if !more {
+                    let map_err = |e| describe(&e);
+                    if more {
+                        let _ = reply.send(page.map_err(map_err));
+                    } else {
                         finish(result).await;
+                        report_messages(conn, messages, page.as_ref().err()).await;
+                        let _ = reply.send(page.map_err(map_err));
                         return None;
                     }
                 }
@@ -566,18 +646,8 @@ impl Worker {
                     let _ = reply.send(Ok(open_state));
                 }
                 other => {
-                    // Anything else needs the connection: stop the query first.
-                    // Closing a result may be background work (an idle one).
-                    let asking = match other {
-                        None | Some(Command::CloseResult { .. }) => Asking::Never,
-                        Some(_) => Asking::User,
-                    };
-                    killer.kill(asking).await;
-                    if let Err(err) = result.drop_result().await
-                        && is_lost(&err)
-                    {
-                        tracing::debug!("closing a result lost the connection: {err}");
-                    }
+                    stop_result(result, killer, other.as_ref()).await;
+                    report_messages(conn, messages, None).await;
                     return other;
                 }
             }
@@ -628,7 +698,11 @@ mod tests {
             task: tokio::spawn(async {}),
         };
         assert!(exec.is_closed());
-        assert!(exec.execute("select 1", 1, CellValues::Full).await.is_err());
+        assert!(
+            exec.execute("select 1", 1, CellValues::Full, None)
+                .await
+                .is_err()
+        );
         assert!(exec.fetch(1).await.is_err());
         assert!(exec.batch("commit").await.is_err());
         assert!(exec.transaction_state().await.is_err());

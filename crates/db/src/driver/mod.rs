@@ -34,6 +34,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// Receives the severity and text of each client-facing database message.
+/// An open result may keep delivering messages as more rows are read.
+pub type MessageSink = Arc<dyn Fn(String, String) + Send + Sync>;
+
 /// A database error, already phrased for users.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -589,10 +593,25 @@ impl Session {
         page_size: usize,
         values: CellValues,
     ) -> Result<Outcome, ExecError> {
+        self.execute_reporting(sql, page_size, values, None).await
+    }
+
+    /// Like [`Self::execute_with`], forwarding messages as the driver receives them.
+    ///
+    /// # Errors
+    ///
+    /// The statement failed; the error may point at a position in `sql`.
+    pub async fn execute_reporting(
+        &self,
+        sql: &str,
+        page_size: usize,
+        values: CellValues,
+        messages: Option<MessageSink>,
+    ) -> Result<Outcome, ExecError> {
         let page_size = result::page_size(page_size);
         match self {
-            Self::Postgres(s) => s.execute(sql, page_size, values).await,
-            Self::Mysql(s) => s.execute(sql, page_size, values).await,
+            Self::Postgres(s) => s.execute(sql, page_size, values, messages).await,
+            Self::Mysql(s) => s.execute(sql, page_size, values, messages).await,
             Self::Sqlite(s) => s.execute(sql, page_size, values).await,
         }
     }

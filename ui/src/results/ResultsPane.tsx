@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ActiveBuffer } from "../backend";
 import { Pane } from "../layout/Pane";
 import { useShortcutHelp } from "../ShortcutHelp";
 import {
   bufferKey,
   changedCells,
+  type DatabaseMessage,
   editBlocker,
   editedRow,
   formatDuration,
@@ -277,6 +278,65 @@ function StatementView({
   }
 }
 
+const MessageRow = memo(function MessageRow({ message }: { message: DatabaseMessage }) {
+  return (
+    <div>
+      <strong>{message.severity}</strong> {message.text}
+    </div>
+  );
+});
+
+function MessageLog({ messages, dropped }: { messages: DatabaseMessage[]; dropped: number }) {
+  const log = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  // A shorter list can clamp the live scrollTop before the layout effect runs.
+  const scrollTop = useRef(0);
+  // When older rows expire, use the previous last row as a stable reference
+  // for the height removed, including wrapped and multiline notices.
+  const anchor = useRef<{ row: HTMLElement; top: number; dropped: number } | null>(null);
+  useLayoutEffect(() => {
+    const node = log.current;
+    const last = node?.children.item(messages.length - 1);
+    if (!node || !(last instanceof HTMLElement)) return;
+    const previous = anchor.current;
+    if (following.current) node.scrollTop = node.scrollHeight;
+    else if (previous && previous.dropped !== dropped) {
+      node.scrollTop = previous.row.isConnected
+        ? Math.max(0, scrollTop.current + previous.row.offsetTop - previous.top)
+        : 0;
+    }
+    scrollTop.current = node.scrollTop;
+    anchor.current = { row: last, top: last.offsetTop, dropped };
+  }, [messages.length, dropped]);
+  return (
+    <>
+      {dropped > 0 && (
+        <div className={styles.status}>
+          {dropped} older {dropped === 1 ? "message" : "messages"} omitted
+        </div>
+      )}
+      <div
+        ref={log}
+        className={styles.messages}
+        role="log"
+        aria-label="Database messages"
+        data-pane-target=""
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: focus the scrollable log for keyboard navigation.
+        tabIndex={0}
+        onScroll={({ currentTarget: node }) => {
+          scrollTop.current = node.scrollTop;
+          following.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
+        }}
+      >
+        {messages.map((message, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the absolute sequence stays stable as older messages expire.
+          <MessageRow key={dropped + index} message={message} />
+        ))}
+      </div>
+    </>
+  );
+}
+
 function RunView({
   run,
   path,
@@ -286,7 +346,9 @@ function RunView({
   path: string | null;
   results: QueryResults;
 }) {
-  const statement = run.statements[run.selected];
+  const statement = run.showingMessages
+    ? (run.statements.find((s) => s.status === "running") ?? run.statements[run.selected])
+    : run.statements[run.selected];
   return (
     <div className={styles.results}>
       {run.rejection && (
@@ -297,7 +359,7 @@ function RunView({
           results={results}
         />
       )}
-      {(run.statements.length > 1 || statement?.plan) && (
+      {(run.statements.length > 1 || statement?.plan || run.messages.length > 0) && (
         <div className={styles.tabs} role="tablist" aria-label="Statements">
           {run.statements.map((s, i) => (
             <button
@@ -305,7 +367,7 @@ function RunView({
               key={i}
               type="button"
               role="tab"
-              aria-selected={i === run.selected}
+              aria-selected={!run.showingMessages && i === run.selected}
               className={styles.tab}
               data-state={s.status}
               title={s.sql}
@@ -314,17 +376,42 @@ function RunView({
               {s.plan ? "Execution Plan" : tabLabel(s.sql, i)}
             </button>
           ))}
+          {run.messages.length > 0 && (
+            <button
+              type="button"
+              role="tab"
+              className={styles.tab}
+              aria-selected={!!run.showingMessages}
+              onClick={() => results.select(path, "messages")}
+            >
+              Messages
+            </button>
+          )}
         </div>
       )}
       <div className={styles.body} role="tabpanel">
-        {statement && (
-          <StatementView
-            run={run}
-            statement={statement}
-            index={run.selected}
-            results={results}
-            name={exportName(path)}
-          />
+        {run.showingMessages ? (
+          <>
+            {statement?.status === "running" && (
+              <RunningView
+                key={statement.startedAt}
+                run={run}
+                startedAt={statement.startedAt}
+                results={results}
+              />
+            )}
+            <MessageLog key={run.runId} messages={run.messages} dropped={run.droppedMessages} />
+          </>
+        ) : (
+          statement && (
+            <StatementView
+              run={run}
+              statement={statement}
+              index={run.selected}
+              results={results}
+              name={exportName(path)}
+            />
+          )
         )}
       </div>
       {statement && (

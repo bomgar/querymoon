@@ -733,6 +733,18 @@ Each buffer has its own results, one tab per statement. The panel follows
 execution and stops at a failure or the last statement. Switch buffers to
 see another file's results. See |querymoon-diagnostics| for errors.
 
+Messages collects database output for this run, even after cancellation or
+failure. The first message opens the tab if there are no results yet.
+When rows arrive, the grid appears unless you selected Messages yourself.
+The tab keeps the latest 500 messages and counts older messages omitted.
+Scroll up to pause following new output and back to the bottom to resume.
+PostgreSQL streams notices with details and hints. MySQL and MariaDB report info
+and warnings at statement completion (after the last page for a grid).
+Only warnings retained by the server are available. Warnings and server
+errors trigger SHOW WARNINGS, which can affect subsequent ROW_COUNT() and
+FOUND_ROWS() calls.
+SQLite has no message stream. Server logs stay on the server.
+
 Scroll down for more rows. [results] page_size defaults to 500 and is
 clamped to 1 through 10000. Pages continue the same query. A partly read
 result can hold locks and a PostgreSQL snapshot until exhausted, replaced

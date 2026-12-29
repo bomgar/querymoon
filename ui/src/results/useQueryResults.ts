@@ -26,6 +26,7 @@ import {
 } from "../backend";
 import { focusEditor } from "../editor/focus";
 import {
+  type DatabaseMessage,
   EMPTY_RESULTS,
   type ResultsState,
   resultsReducer,
@@ -94,7 +95,7 @@ export function exportKey(runId: number, index: number): string {
 
 export type QueryResults = {
   state: ResultsState;
-  select: (path: string | null, index: number) => void;
+  select: (path: string | null, index: number | "messages") => void;
   /** Hides the notice that a run did not start. */
   dismissRejection: (path: string | null) => void;
   loadMore: (runId: number, index: number, connectionId: string, resultId: number) => void;
@@ -169,9 +170,30 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
+    // Flush before any intervening event so a notice cannot overtake rows,
+    // a failure or a new run. Bound the queue even when timers are throttled.
+    let pending: DatabaseMessage[] = [];
+    let timer: number | undefined;
+    function flush() {
+      window.clearTimeout(timer);
+      timer = undefined;
+      const first = pending[0];
+      if (first) {
+        dispatch({ type: "messages", runId: first.runId, messages: pending });
+        pending = [];
+      }
+    }
     source
       .subscribe((event) => {
         if (active) {
+          if (event.type === "databaseMessage") {
+            if (pending.length && pending[0]?.runId !== event.runId) flush();
+            pending.push(event);
+            if (pending.length >= 128) flush();
+            else timer ??= window.setTimeout(flush, 32);
+            return;
+          }
+          if (pending.length) flush();
           dispatch({ type: "event", event, at: Date.now() });
           // Saved: show what the database stored (in the current sort).
           if (event.type === "editsApplied") {
@@ -192,12 +214,13 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
       .catch(() => {});
     return () => {
       active = false;
+      window.clearTimeout(timer);
       unsubscribe?.();
     };
   }, [source, sort]);
 
   const select = useCallback(
-    (path: string | null, index: number) => dispatch({ type: "select", path, index }),
+    (path: string | null, index: number | "messages") => dispatch({ type: "select", path, index }),
     [],
   );
 
