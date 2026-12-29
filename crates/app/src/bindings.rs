@@ -59,6 +59,7 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     use querymoon_nvim::grid;
 
     v.visit::<commands::FrontendLogLevel>();
+    v.visit::<crate::logging::LogCounts>();
     v.visit::<workspace::WorkspaceInfo>();
     v.visit::<config::EditorConfig>();
     v.visit::<editor::EditorStatus>();

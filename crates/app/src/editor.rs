@@ -119,7 +119,7 @@ impl ActiveBuffer {
                     connection_id,
                 })
             }
-            PluginEvent::Theme { .. } => None,
+            PluginEvent::Theme { .. } | PluginEvent::OpenLog => None,
         }
     }
 }
@@ -240,7 +240,18 @@ pub async fn finish_startup(
     timeout: std::time::Duration,
     mut on_prompt: impl FnMut(),
 ) -> EditorStatus {
-    let info = querymoon_nvim::session::info(nvim);
+    // Give command installation its own task so that a slow user config
+    // outlasting the startup wait cannot leave the command unregistered.
+    let task_nvim = nvim.clone();
+    let command = tokio::spawn(async move {
+        if let Err(err) = querymoon_nvim::session::install_log_command(&task_nvim).await {
+            tracing::warn!("cannot register QuerymoonLog: {err}");
+        }
+    });
+    let info = async {
+        let _ = command.await;
+        querymoon_nvim::session::info(nvim).await
+    };
     let display = |p: &std::path::Path| paths::display_path(p, &input.home);
     let (cwd, querymoon_flag) = match await_past_prompts(nvim, info, timeout, &mut on_prompt).await
     {
@@ -378,6 +389,7 @@ async fn apply_input(nvim: &querymoon_nvim::session::Nvim, op: InputOp) -> Resul
 
 /// Editor state shared between the Tauri commands and the launch task.
 pub struct Editor {
+    log: Option<crate::logging::AppLog>,
     status: Mutex<EditorStatus>,
     session: tokio::sync::Mutex<Option<Session>>,
     /// The running session's input queue; replaced with the session.
@@ -399,6 +411,7 @@ pub type StatusPublisher = Arc<dyn Fn(&EditorStatus) + Send + Sync>;
 impl Default for Editor {
     fn default() -> Self {
         Self {
+            log: None,
             status: Mutex::new(EditorStatus::Starting),
             session: tokio::sync::Mutex::new(None),
             input: Mutex::new(None),
@@ -571,6 +584,22 @@ impl Editor {
         }
     }
 
+    pub(crate) fn with_log(log: crate::logging::AppLog) -> Self {
+        Self {
+            log: Some(log),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) async fn open_log(&self) -> Result<(), String> {
+        let nvim = self.nvim().await?;
+        self.log
+            .as_ref()
+            .ok_or("Logging unavailable")?
+            .open(&nvim)
+            .await
+    }
+
     /// Opens a file in Neovim with the plugin's open command.
     ///
     /// # Errors
@@ -727,7 +756,17 @@ impl Editor {
         }))
         .with_events(Arc::new(move |event| {
             if let Some(editor) = events_target.upgrade() {
-                editor.on_plugin_event(&event);
+                if event == PluginEvent::OpenLog {
+                    tokio::spawn(async move {
+                        if let Err(message) = editor.open_log().await
+                            && let Ok(nvim) = editor.nvim().await
+                        {
+                            let _ = nvim.err_writeln(&message).await;
+                        }
+                    });
+                } else {
+                    editor.on_plugin_event(&event);
+                }
             }
         }));
         self.set_grid(Some(handler.grid()));
@@ -735,6 +774,10 @@ impl Editor {
             Ok(spawned) => spawned,
             Err(message) => {
                 tracing::error!("editor failed to start: {message}");
+                let message = match self.log.as_ref().and_then(crate::logging::AppLog::path) {
+                    Some(path) => format!("{message}\nLog: {}", path.display()),
+                    None => message,
+                };
                 self.publish(EditorStatus::Failed { message });
                 return Ok(());
             }
@@ -1403,6 +1446,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_start_includes_log_path() {
+        let home = tempfile::tempdir().unwrap();
+        let log = crate::logging::AppLog::new(home.path());
+        let path = log.path().unwrap().display().to_string();
+        let editor = Arc::new(Editor::with_log(log));
+        let mut launch = input(home.path(), home.path());
+        launch.configured_nvim = Some("/nope/nvim".into());
+        editor.configure(launch, Arc::new(|_| {}));
+        editor.start().await.unwrap();
+        assert!(matches!(editor.status(), EditorStatus::Failed { message }
+            if message.contains(&path) && message.contains("nope/nvim")));
+    }
+
+    #[tokio::test]
+    async fn log_command_opens_readonly_and_clears_counts() {
+        use tracing_subscriber::prelude::*;
+        let home = tempfile::tempdir().unwrap();
+        let log = crate::logging::AppLog::new(home.path());
+        let subscriber = tracing_subscriber::registry().with(log.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(target: "querymoon_lib", "startup warning");
+        });
+        let editor = Arc::new(Editor::with_log(log.clone()));
+        editor.configure(input(home.path(), home.path()), Arc::new(|_| {}));
+        editor.start().await.unwrap();
+        let nvim = editor.nvim().await.unwrap();
+        let mut counts = log.subscribe();
+        assert_eq!(log.counts().warnings, 1);
+        nvim.command("QuerymoonLog").await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), counts.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(log.counts().warnings, 0);
+        let check = "return vim.bo.readonly and not vim.bo.modifiable and vim.fn.getline(1):find('startup warning') ~= nil";
+        assert_eq!(
+            nvim.exec_lua(check, vec![]).await.unwrap().as_bool(),
+            Some(true)
+        );
+        editor.open_log().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn start_requires_configuration() {
         let editor = Arc::new(Editor::default());
         assert_eq!(editor.start().await, Err(NOT_CONFIGURED.to_owned()));
@@ -1566,7 +1652,7 @@ mod tests {
         // The attach still completes once Neovim answers: the plugin's
         // autocommands exist.
         let attached = "local ok, cmds = pcall(vim.api.nvim_get_autocmds, { group = 'querymoon' }) \
-                        return ok and #cmds > 0";
+                        return ok and #cmds > 0 and vim.fn.exists(':QuerymoonLog') == 2";
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while session
             .nvim

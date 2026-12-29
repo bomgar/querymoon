@@ -11,3 +11,25 @@
 .muted {
   color: var(--color-muted);
 }
+
+.log {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+  border-color: transparent;
+  padding: 0 4px;
+}
+
+.log span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.errors {
+  color: var(--color-error);
+}
+
+.warnings {
+  color: var(--color-warning-fg);
+}

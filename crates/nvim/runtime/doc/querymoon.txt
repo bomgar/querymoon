@@ -135,6 +135,20 @@ Keep secrets out of SQL files and database files out of version control.
 The tree stores selection and expansion in .querymoon/tree.json with its own
 git ignore file. See |querymoon-files|.
 
+Application log                                 *querymoon-log* *:QuerymoonLog*
+
+:QuerymoonLog opens a read-only snapshot at the end of the current log.
+Reopen it to see new entries. The command works without the language server.
+The button at the right of the status bar counts errors and warnings from
+this instance, including startup problems. Select it to open the same log.
+Opening the log clears the counts. If Neovim cannot start, the startup
+error shows the log path when available.
+
+QUERYMOON_LOG filters both stdout and the daily file. The last seven files
+are kept under $XDG_STATE_HOME/querymoon/ (normally ~/.local/state/querymoon/).
+Instances share querymoon.YYYY-MM-DD.log (UTC) and each line includes the
+process ID. QUERYMOON_SECRETS=memory uses a temporary log deleted on exit.
+
 ==============================================================================
 Connections                                            *querymoon-connections*
 

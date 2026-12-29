@@ -1,5 +1,6 @@
 import type { WorkingDirSource } from "../backend";
 import type { WorkspaceState } from "../workspace/useWorkspace";
+import { LogButton } from "./LogButton";
 import styles from "./StatusBar.module.css";
 
 const sourceLabels: Record<WorkingDirSource, string> = {
@@ -21,6 +22,7 @@ export function StatusBar({ workspace }: { workspace: WorkspaceState }) {
           <span className={styles.muted}>{sourceLabels[workspace.info.workingDirSource]}</span>
         </>
       )}
+      <LogButton />
     </footer>
   );
 }

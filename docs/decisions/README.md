@@ -61,3 +61,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0049 | [Test databases started by the tests (Testcontainers)](0049-testcontainers.md) | Accepted |
 | 0050 | [Keyboard focus across application panes](0050-pane-navigation.md) | Accepted |
 | 0051 | [Passwords from a command, renewed when the server rejects them](0051-password-command.md) | Accepted |
+| 0052 | [A daily application log in XDG state](0052-app-log.md) | Accepted |

@@ -16,6 +16,7 @@ pub type EventSink = Arc<dyn Fn(PluginEvent) + Send + Sync>;
 /// An event sent by the `querymoon` Lua plugin (`rpcnotify(chan, "querymoon", {...})`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginEvent {
+    OpenLog,
     /// The current buffer changed.
     BufEnter {
         /// File path; `None` for unnamed buffers.
@@ -45,6 +46,7 @@ impl PluginEvent {
                 .map(str::to_owned)
         };
         match get("event")?.as_str() {
+            "open_log" => Some(Self::OpenLog),
             "buf_enter" => Some(Self::BufEnter {
                 path: get("path")
                     .filter(|p| !p.is_empty())

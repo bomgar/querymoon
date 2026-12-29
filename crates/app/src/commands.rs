@@ -41,6 +41,20 @@ pub fn log_frontend_message(level: FrontendLogLevel, message: &str) {
     }
 }
 
+#[tauri::command]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn log_counts(log: tauri::State<'_, crate::logging::AppLog>) -> crate::logging::LogCounts {
+    log.counts()
+}
+
+/// # Errors
+/// If the editor or log is unavailable.
+#[tauri::command]
+pub async fn log_open(editor: tauri::State<'_, Arc<Editor>>) -> Result<(), String> {
+    editor.open_log().await
+}
+
 /// Returns the workspace resolved at startup.
 #[tauri::command]
 #[must_use]
