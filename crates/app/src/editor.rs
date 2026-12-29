@@ -1507,7 +1507,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(log.counts().warnings, 0);
-        let check = "return vim.bo.readonly and not vim.bo.modifiable and vim.fn.getline(1):find('startup warning') ~= nil";
+        let check = r"
+local line = vim.fn.getline(1)
+local col = line:find('WARN')
+return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
+  and line:find('startup warning') ~= nil and col ~= nil
+  and vim.fn.synID(1, col, 1) ~= 0
+";
         assert_eq!(
             nvim.exec_lua(check, vec![]).await.unwrap().as_bool(),
             Some(true)

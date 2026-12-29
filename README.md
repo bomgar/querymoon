@@ -133,7 +133,8 @@ Environment variables:
 
 Run `:QuerymoonLog` in Neovim or select the warning and error counts at the
 right of the status bar. Either action opens the current log read-only and
-clears the counts for this instance. Reopen it to see newer entries.
+clears the counts for this instance. Neovim uses the `log` filetype to
+highlight timestamps and severity levels. Reopen it to see newer entries.
 If Neovim fails to start, look for the log path in the startup error.
 If the button cannot open the log, an alert above the status bar shows
 the error and the file path when available.

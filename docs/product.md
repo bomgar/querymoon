@@ -34,8 +34,9 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   clipboard. Closing the app saves modified files first; nothing is discarded silently.
 - **Application log:** the status bar counts warnings and errors since this
   instance last opened the log. Open it read-only in Neovim from the counts
-  or with `:QuerymoonLog`, including after a desktop launch. A failed
-  button action leaves focus on the button and announces the error.
+  or with `:QuerymoonLog`, including after a desktop launch. Neovim highlights
+  timestamps and severity levels. A failed button action leaves focus on the
+  button and announces the error.
 - **Connections and tree:** connections edited in a dialog or as TOML, with
   passwords in the OS keychain, an environment variable, asked for or printed by
   a command approved until quit (short-lived tokens). The tree

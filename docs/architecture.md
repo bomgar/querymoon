@@ -431,7 +431,8 @@ daily files and counts warnings and errors ([ADR 0052](decisions/0052-app-log.md
 The backend retains the current counts so startup events reach the status bar
 even when they precede the webview. Its button and `:QuerymoonLog` use the same
 backend operation to open the file read-only in Neovim and clear the counts
-on success. Events received while opening remain counted. A failed button
+on success. The scratch buffer uses Neovim’s `log` filetype for highlighting.
+Events received while opening remain counted. A failed button
 action shows an alert above the bar and keeps keyboard focus.
 
 Application tracing events use readable messages. Put untrusted driver

@@ -289,6 +289,7 @@ vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 bo.readonly = true
 bo.modifiable = false
 vim.cmd("hide buffer " .. buf)
+if bo.filetype == "" then bo.filetype = "log" end
 vim.api.nvim_win_set_cursor(0, { math.max(1, #lines), 0 })
 "#,
         vec![path.display().to_string().into()],

@@ -138,6 +138,7 @@ git ignore file. See |querymoon-files|.
 Application log                                 *querymoon-log* *:QuerymoonLog*
 
 :QuerymoonLog opens a read-only snapshot at the end of the current log.
+Neovim uses the log filetype to highlight timestamps and severity levels.
 Reopen it to see new entries. The command works without the language server.
 The button at the right of the status bar counts errors and warnings from
 this instance, including startup problems. Select it to open the same log.
