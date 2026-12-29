@@ -286,6 +286,12 @@ The Lua picker inserts the chosen SQL with one Neovim buffer edit.
    connection at a time) and emits query events; the result panel keeps results
    per buffer. A run that cannot start replaces the buffer's results, unless its
    run is still going on: then it stays and the rejection is a passing notice.
+   A per-statement callback emits `DatabaseMessage` events tagged with the run
+   ID. It stays with the open result through paging. PostgreSQL's socket task
+   polls for notices during execution. The MySQL/MariaDB worker reads the final
+   packet's info and retrieves warnings before taking the next command (ADR
+   0030). SQLite has no corresponding channel. The UI appends messages in
+   arrival order to the buffer's matching run and ignores superseded runs.
 4. The first page of a result arrives at once; more pages are fetched on scroll.
    PostgreSQL uses the simple query protocol with client backpressure (values
    arrive as text); MySQL the text protocol, its execution connection owned by a

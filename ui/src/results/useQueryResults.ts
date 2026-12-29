@@ -94,7 +94,7 @@ export function exportKey(runId: number, index: number): string {
 
 export type QueryResults = {
   state: ResultsState;
-  select: (path: string | null, index: number) => void;
+  select: (path: string | null, index: number | "messages") => void;
   /** Hides the notice that a run did not start. */
   dismissRejection: (path: string | null) => void;
   loadMore: (runId: number, index: number, connectionId: string, resultId: number) => void;
@@ -197,7 +197,7 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
   }, [source, sort]);
 
   const select = useCallback(
-    (path: string | null, index: number) => dispatch({ type: "select", path, index }),
+    (path: string | null, index: number | "messages") => dispatch({ type: "select", path, index }),
     [],
   );
 

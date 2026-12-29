@@ -171,6 +171,8 @@ export type RunState = {
   statements: StatementState[];
   /** Index of the shown statement. */
   selected: number;
+  messages: Extract<QueryEvent, { type: "databaseMessage" }>[];
+  showingMessages: boolean;
   /** Why a later run of the buffer did not start (shown briefly). */
   rejection: string | null;
 };
@@ -253,7 +255,7 @@ function finished(
 type Action =
   /** `at`: when the event arrived (ms since the epoch); the reducer stays pure. */
   | { type: "event"; event: QueryEvent; at: number }
-  | { type: "select"; path: string | null; index: number }
+  | { type: "select"; path: string | null; index: number | "messages" }
   | { type: "dismissRejection"; path: string | null }
   | { type: "loadingMore"; runId: number; index: number }
   | { type: "pageLoaded"; runId: number; index: number; page: Page }
@@ -397,6 +399,8 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
         status: "running",
         statements: event.statements.map((sql, i) => pending(sql, event.readOnly[i] ?? false)),
         selected: 0,
+        messages: [],
+        showingMessages: false,
         rejection: null,
       };
       return {
@@ -404,6 +408,15 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
         runs: { ...state.runs, [event.runId]: key },
       };
     }
+    case "databaseMessage":
+      return updateRun(state, event.runId, (run) => ({
+        ...run,
+        messages: [...run.messages, event],
+        showingMessages:
+          run.showingMessages ||
+          (run.messages.length === 0 &&
+            !run.statements.some((s) => s.status === "done" || s.status === "error")),
+      }));
     case "statementStarted":
       return updateStatement(state, event.runId, event.index, (statement) => ({
         statement: { ...statement, status: "running", startedAt: at },
@@ -412,6 +425,7 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
     case "statementFinished":
       return updateStatement(state, event.runId, event.index, (statement, run) => ({
         statement: finished(statement, event.result, event.elapsedMs),
+        showingMessages: run.showingMessages && event.result.type !== "error",
         // A failure is what the user needs to see.
         selected: event.result.type === "error" ? event.index : run.selected,
       }));
@@ -546,14 +560,26 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
     case "select": {
       const key = bufferKey(action.path);
       const shown = state.buffers[key];
-      if (shown?.kind !== "run" || !shown.run.statements[action.index]) {
+      if (
+        shown?.kind !== "run" ||
+        (action.index === "messages"
+          ? !shown.run.messages.length
+          : !shown.run.statements[action.index])
+      ) {
         return state;
       }
       return {
         ...state,
         buffers: {
           ...state.buffers,
-          [key]: { kind: "run", run: { ...shown.run, selected: action.index } },
+          [key]: {
+            kind: "run",
+            run: {
+              ...shown.run,
+              showingMessages: action.index === "messages",
+              selected: action.index === "messages" ? shown.run.selected : action.index,
+            },
+          },
         },
       };
     }

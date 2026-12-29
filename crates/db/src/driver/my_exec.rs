@@ -133,6 +133,7 @@ enum Command {
         sql: String,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
         reply: oneshot::Sender<Result<(Outcome, TransactionState), ExecError>>,
     },
     Fetch {
@@ -218,12 +219,14 @@ impl MyExec {
         sql: &str,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
     ) -> Result<(Outcome, TransactionState), ExecError> {
         let sql = sql.to_owned();
         self.ask(|reply| Command::Execute {
             sql,
             page_size,
             values,
+            messages,
             reply,
         })
         .await
@@ -413,6 +416,50 @@ async fn finish(result: QueryResult<'_, 'static, TextProtocol>) {
     }
 }
 
+// Diagnostics belong to the last statement on this connection. Collect them
+// before replying, while the next statement (or state probe) is still queued.
+async fn report_messages(conn: &mut Conn, messages: Option<super::MessageSink>) {
+    let Some(send) = messages else { return };
+    if !conn.info().is_empty() {
+        send("Info".into(), conn.info().into_owned());
+    }
+    if conn.get_warnings() > 0 {
+        let Ok(rows) = conn.query::<mysql_async::Row, _>("SHOW WARNINGS").await else {
+            tracing::debug!("could not read database warnings");
+            return;
+        };
+        for row in rows {
+            if let (Some(Value::Bytes(level)), Some(Value::Bytes(text))) =
+                (row.as_ref(0), row.as_ref(2))
+            {
+                send(
+                    String::from_utf8_lossy(level).into_owned(),
+                    String::from_utf8_lossy(text).into_owned(),
+                );
+            }
+        }
+    }
+}
+
+async fn stop_result(
+    result: QueryResult<'_, 'static, TextProtocol>,
+    killer: &Killer,
+    other: Option<&Command>,
+) {
+    // Anything else needs the connection: stop the query first.
+    // Closing a result may be background work (an idle one).
+    let asking = match other {
+        None | Some(Command::CloseResult { .. }) => Asking::Never,
+        Some(_) => Asking::User,
+    };
+    killer.kill(asking).await;
+    if let Err(err) = result.drop_result().await
+        && is_lost(&err)
+    {
+        tracing::debug!("closing a result lost the connection: {err}");
+    }
+}
+
 fn closed_result() -> DbError {
     DbError("this result is closed; run the statement again to see more rows".into())
 }
@@ -435,8 +482,9 @@ impl Worker {
                     sql,
                     page_size,
                     values,
+                    messages,
                     reply,
-                } => next = self.execute(&sql, page_size, values, reply).await,
+                } => next = self.execute(&sql, page_size, values, messages, reply).await,
                 Command::Fetch { reply, .. } => {
                     let _ = reply.send(Err(closed_result()));
                 }
@@ -480,6 +528,7 @@ impl Worker {
         sql: &str,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
         reply: oneshot::Sender<Result<(Outcome, TransactionState), ExecError>>,
     ) -> Option<Command> {
         let modifies = modifies_data(sql, Dialect::Mysql);
@@ -514,6 +563,7 @@ impl Worker {
                 let command = command_of(sql);
                 let rows_affected = counts_rows(&command).then(|| result.affected_rows());
                 finish(result).await;
+                report_messages(conn, messages).await;
                 let done = Outcome::Done {
                     command,
                     rows_affected,
@@ -545,6 +595,7 @@ impl Worker {
         };
         if !page.as_ref().is_ok_and(|p| p.more) {
             finish(result).await;
+            report_messages(conn, messages).await;
             let state = state_of(conn).unwrap_or(open_state);
             let _ = reply.send(page.map(|page| (rows(page), state)));
             return None;
@@ -556,9 +607,13 @@ impl Worker {
                 Some(Command::Fetch { page_size, reply }) => {
                     let page = reading.page(&mut result, page_size).await;
                     let more = page.as_ref().is_ok_and(|p| p.more);
-                    let _ = reply.send(page.map_err(|e| describe(&e)));
-                    if !more {
+                    let page = page.map_err(|e| describe(&e));
+                    if more {
+                        let _ = reply.send(page);
+                    } else {
                         finish(result).await;
+                        report_messages(conn, messages).await;
+                        let _ = reply.send(page);
                         return None;
                     }
                 }
@@ -566,18 +621,8 @@ impl Worker {
                     let _ = reply.send(Ok(open_state));
                 }
                 other => {
-                    // Anything else needs the connection: stop the query first.
-                    // Closing a result may be background work (an idle one).
-                    let asking = match other {
-                        None | Some(Command::CloseResult { .. }) => Asking::Never,
-                        Some(_) => Asking::User,
-                    };
-                    killer.kill(asking).await;
-                    if let Err(err) = result.drop_result().await
-                        && is_lost(&err)
-                    {
-                        tracing::debug!("closing a result lost the connection: {err}");
-                    }
+                    stop_result(result, killer, other.as_ref()).await;
+                    report_messages(conn, messages).await;
                     return other;
                 }
             }
@@ -628,7 +673,11 @@ mod tests {
             task: tokio::spawn(async {}),
         };
         assert!(exec.is_closed());
-        assert!(exec.execute("select 1", 1, CellValues::Full).await.is_err());
+        assert!(
+            exec.execute("select 1", 1, CellValues::Full, None)
+                .await
+                .is_err()
+        );
         assert!(exec.fetch(1).await.is_err());
         assert!(exec.batch("commit").await.is_err());
         assert!(exec.transaction_state().await.is_err());

@@ -168,9 +168,10 @@ impl PgSession {
         config: &PostgresConfig,
         credentials: &Credentials,
         asking: Asking,
+        notices: tokio::sync::watch::Receiver<Option<super::MessageSink>>,
     ) -> Result<(Client, JoinHandle<()>), ConnectError> {
         let mut attempt = credentials.first(asking).await?;
-        let (client, connection) = loop {
+        let (client, mut connection) = loop {
             let connected = pg_config(config, attempt.password()).connect(tls()?).await;
             match connected {
                 Ok(connected) => break connected,
@@ -181,8 +182,20 @@ impl PgSession {
             }
         };
         let connection = tokio::spawn(async move {
-            if let Err(err) = connection.await {
-                tracing::debug!("postgres connection ended: {err}");
+            while let Some(message) = std::future::poll_fn(|cx| connection.poll_message(cx)).await {
+                match message {
+                    Ok(tokio_postgres::AsyncMessage::Notice(notice)) => {
+                        let sink = notices.borrow().clone();
+                        if let Some(send) = sink {
+                            send(notice.severity().into(), notice.message().into());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::debug!("postgres connection ended: {err}");
+                        break;
+                    }
+                }
             }
         });
         Ok((client, connection))
@@ -193,7 +206,13 @@ impl PgSession {
         credentials: &Credentials,
         asking: Asking,
     ) -> Result<Self, ConnectError> {
-        let (client, connection) = Self::open(config, credentials, asking).await?;
+        let (client, connection) = Self::open(
+            config,
+            credentials,
+            asking,
+            tokio::sync::watch::channel(None).1,
+        )
+        .await?;
         if let Some(schema) = &config.default_schema {
             client
                 .batch_execute(&search_path_sql(Some(schema)))
@@ -303,9 +322,11 @@ impl PgSession {
         if exec.as_ref().is_none_or(PgExec::is_closed) {
             self.drop_lost(exec);
             self.watch.refuse()?;
-            let (client, connection) = Self::open(&self.config, &self.credentials, Asking::User)
-                .await
-                .map_err(DbError::from)?;
+            let (messages, notices) = tokio::sync::watch::channel(None);
+            let (client, connection) =
+                Self::open(&self.config, &self.credentials, Asking::User, notices)
+                    .await
+                    .map_err(DbError::from)?;
             // A fresh connection gets the current default. Cleared before the
             // default is read, so a change meanwhile marks it stale again; if
             // the `SET` fails, the connection is not kept and the next
@@ -320,7 +341,7 @@ impl PgSession {
                     .await
                     .map_err(|e| describe(&e))?;
             }
-            let fresh = PgExec::new(client, connection);
+            let fresh = PgExec::new(client, connection, messages);
             self.exec_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             *self.cancel.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -407,7 +428,7 @@ impl PgSession {
         };
         let result = async {
             self.sync_search_path(open).await?;
-            open.execute(sql, 1, CellValues::Clipped).await
+            open.execute(sql, 1, CellValues::Clipped, None).await
         }
         .await;
         if result.is_err() {
@@ -427,6 +448,7 @@ impl PgSession {
         sql: &str,
         page_size: usize,
         values: CellValues,
+        messages: Option<super::MessageSink>,
     ) -> Result<Outcome, ExecError> {
         let mut guard = self.exec.lock().await;
         self.ensure_exec(&mut guard).await?;
@@ -435,7 +457,7 @@ impl PgSession {
         };
         let result = async {
             self.sync_search_path(exec).await?;
-            exec.execute(sql, page_size, values).await
+            exec.execute(sql, page_size, values, messages).await
         }
         .await;
         let command = command_of(sql);

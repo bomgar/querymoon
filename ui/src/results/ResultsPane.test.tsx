@@ -1249,3 +1249,72 @@ describe("ResultsPane", () => {
     });
   });
 });
+
+describe("Database messages", () => {
+  function notice(text: string): QueryEvent {
+    return { type: "databaseMessage", runId: 1, severity: "NOTICE", text };
+  }
+
+  it("opens during execution and keeps notices in order when cancelled", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["do $$ ... $$"]),
+      { type: "statementStarted", runId: 1, index: 0 },
+      notice("Starting batch"),
+    );
+    expect(screen.getByRole("tab", { name: "Messages", selected: true })).toBeInTheDocument();
+    expect(screen.getByRole("log")).toHaveTextContent("NOTICE Starting batch");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel query" }));
+    expect(fake.cancels).toEqual(["pg"]);
+    fake.push(
+      notice("Stopping"),
+      {
+        type: "statementFinished",
+        runId: 1,
+        index: 0,
+        elapsedMs: 17,
+        result: { type: "cancelled" },
+      },
+      { type: "runFinished", runId: 1, status: "cancelled" },
+    );
+    expect(screen.getByRole("log")).toHaveTextContent(/Starting batch.*Stopping/);
+    expect(screen.getByText(/Cancelled/)).toBeInTheDocument();
+  });
+
+  it("leaves results visible, preserves tab choice and discards stale messages", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["select 1"]),
+      rows(0, [["1", "Ada"]]),
+      { type: "runFinished", runId: 1, status: "completed" },
+      notice("late"),
+    );
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+    expect(screen.getByRole("log")).toHaveTextContent("late");
+    await userEvent.click(screen.getByRole("tab", { selected: false }));
+    fake.push(notice("another"));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    fake.push(startRun(["select 2"], 2), notice("stale"));
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+  });
+
+  it("retains notices when the panel jumps to a failure", async () => {
+    const { fake } = await setup();
+    fake.push(
+      startRun(["do $$ ... $$"]),
+      notice("Starting"),
+      {
+        type: "statementFinished",
+        runId: 1,
+        index: 0,
+        elapsedMs: 2,
+        result: { type: "error", message: "boom" },
+      },
+      { type: "runFinished", runId: 1, status: "failed" },
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("boom");
+    await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+    expect(screen.getByRole("log")).toHaveTextContent("Starting");
+  });
+});

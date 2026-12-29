@@ -164,3 +164,13 @@
 .editStateChanged {
   color: var(--color-accent);
 }
+
+.messages {
+  flex: 1;
+  overflow: auto;
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  user-select: text;
+}

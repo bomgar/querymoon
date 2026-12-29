@@ -1698,3 +1698,56 @@ async fn expired_tokens_are_replaced_for_every_later_connection() {
         run(format!("drop user {user}")).await;
     }
 }
+
+#[tokio::test]
+async fn reports_warnings_when_the_result_ends() {
+    for server in servers() {
+        let (session, database) = server.with_database("messages").await;
+        let (send, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        let sink: querymoon_db::driver::MessageSink =
+            std::sync::Arc::new(move |level, text| send.send((level, text)).unwrap());
+        session
+            .execute_reporting(
+                "select cast('oops' as unsigned) union all select 2",
+                1,
+                CellValues::Clipped,
+                Some(sink.clone()),
+            )
+            .await
+            .unwrap();
+        assert!(messages.try_recv().is_err());
+        session.fetch(1).await.unwrap();
+        let (level, text) = messages.try_recv().unwrap();
+        assert_eq!(level, "Warning");
+        assert!(text.contains("oops"), "{text}");
+        session
+            .execute_reporting(
+                "drop temporary table if exists querymoon_absent",
+                1,
+                CellValues::Clipped,
+                Some(sink.clone()),
+            )
+            .await
+            .unwrap();
+        let (level, text) = messages.try_recv().unwrap();
+        assert_eq!(level, "Note");
+        assert!(text.contains("querymoon_absent"), "{text}");
+        session
+            .execute("create temporary table progress (n int)", 1)
+            .await
+            .unwrap();
+        session
+            .execute_reporting(
+                "insert into progress values (1),(2)",
+                1,
+                CellValues::Clipped,
+                Some(sink),
+            )
+            .await
+            .unwrap();
+        let (level, text) = messages.try_recv().unwrap();
+        assert_eq!(level, "Info");
+        assert!(text.contains("Records"), "{text}");
+        server.drop_database(session, &database).await;
+    }
+}

@@ -2320,3 +2320,44 @@ async fn cancel_explain_analyze() {
         }=>panic!("cancel did not reach Analyze")
     }
 }
+
+#[tokio::test]
+async fn notices_arrive_before_completion_and_cancellation() {
+    let (config, password) = require_postgres!();
+    let session = Session::connect(&ConnectTarget::Postgres { config, password })
+        .await
+        .unwrap();
+    let (send, mut messages) = tokio::sync::mpsc::unbounded_channel();
+    let sink: querymoon_db::driver::MessageSink =
+        std::sync::Arc::new(move |level, text| send.send((level, text)).unwrap());
+    session
+        .execute_reporting(
+            "do $$ begin raise notice 'first'; raise warning 'second'; end $$",
+            1,
+            CellValues::Clipped,
+            Some(sink.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        messages.try_recv().unwrap(),
+        ("NOTICE".into(), "first".into())
+    );
+    assert_eq!(
+        messages.try_recv().unwrap(),
+        ("WARNING".into(), "second".into())
+    );
+    let run=session.execute_reporting("do $$ begin raise notice 'starting'; perform pg_sleep(20); raise notice 'finished'; end $$",1,CellValues::Clipped,Some(sink));
+    let cancel = async {
+        let first = tokio::time::timeout(Duration::from_secs(5), messages.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, ("NOTICE".into(), "starting".into()));
+        session.canceller().cancel().await
+    };
+    let (result, _) = tokio::join!(run, cancel);
+    assert!(result.is_err());
+    assert!(messages.try_recv().is_err());
+    session.close().await;
+}
