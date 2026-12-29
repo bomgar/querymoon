@@ -56,9 +56,9 @@ impl CloseGuard {
     pub fn finish(&self, outcome: &QuitOutcome) -> bool {
         let may_close = outcome.may_close();
         if may_close {
-            tracing::info!("closing: {}", outcome.describe());
+            tracing::info!(sensitive = %outcome.describe(), "closing the application");
         } else {
-            tracing::warn!("not closing: {}", outcome.describe());
+            tracing::warn!(sensitive = %outcome.describe(), "not closing because Neovim could not save");
         }
         if matches!(outcome, QuitOutcome::NoAnswer(_)) {
             tracing::warn!("closing without saving; unsaved changes remain in Neovim's swap files");
@@ -91,8 +91,7 @@ impl CloseGuard {
             tracing::info!("exiting: {}", outcome.describe());
         } else {
             tracing::warn!(
-                "exiting: {}; unsaved changes remain in Neovim's swap files",
-                outcome.describe()
+                sensitive = %outcome.describe(), "exiting with unsaved changes in Neovim's swap files"
             );
         }
         Some(outcome)

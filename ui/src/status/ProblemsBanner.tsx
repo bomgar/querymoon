@@ -1,5 +1,5 @@
 import styles from "./ProblemsBanner.module.css";
-/** Lists startup problems (e.g. an invalid config file) above the layout. */
+/** Announces problems outside the application panes. */
 export function ProblemsBanner({ problems }: { problems: string[] }) {
   if (problems.length === 0) {
     return null;

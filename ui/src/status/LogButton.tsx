@@ -9,9 +9,8 @@ function severity(count: number, name: string) {
   return count ? `${count} ${name}${count === 1 ? "" : "s"}` : "";
 }
 
-export function LogButton() {
+export function LogButton({ report }: { report: (failure: string) => void }) {
   const [{ errors, warnings }, setCounts] = useState<LogCounts>({ errors: 0, warnings: 0 });
-  const [failure, setFailure] = useState("");
   useEffect(() => {
     let active = true;
     let changed = false;
@@ -34,24 +33,22 @@ export function LogButton() {
       stop?.();
     };
   }, []);
+  useEffect(() => {
+    if (!errors && !warnings) report("");
+  }, [errors, warnings, report]);
   if (!errors && !warnings) return null;
   const summary = [severity(errors, "error"), severity(warnings, "warning")]
     .filter(Boolean)
     .join(" and ");
   const label = `${summary} in the log. Open log`;
   function show() {
-    setFailure("");
-    focusEditor();
-    void openLog().catch((error: unknown) => setFailure(describeError(error)));
+    report("");
+    void openLog().then(focusEditor, (error: unknown) =>
+      report(`Cannot open log: ${describeError(error)}`),
+    );
   }
   return (
-    <button
-      type="button"
-      className={styles.log}
-      aria-label={label}
-      title={failure || label}
-      onClick={show}
-    >
+    <button type="button" className={styles.log} aria-label={label} title={label} onClick={show}>
       {errors > 0 && (
         <span className={styles.errors}>
           <IconCircleX size={12} aria-hidden />

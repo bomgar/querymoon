@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use tracing::{Event, Level, Subscriber};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
+use tracing_log::NormalizeEvent;
 use tracing_subscriber::{
     EnvFilter, Layer,
     fmt::format::{DefaultFields, FormatFields},
@@ -131,26 +132,35 @@ impl<S: Subscriber> Layer<S> for AppLog {
     }
 }
 
-// Don't persist arbitrary dependency, frontend or database payloads (including
-// SQL, bind parameters and Neovim RPC). Keep their source and severity.
+// Keep our own diagnostics. Call sites put untrusted SQL, driver and RPC
+// details in the sensitive field so they remain available only on stdout.
+// A bridged log record can name any target, including an application crate.
 fn format_line(event: &Event<'_>) -> String {
-    let meta = event.metadata();
+    let normalized = event.normalized_metadata();
+    let meta = normalized.as_ref().unwrap_or_else(|| event.metadata());
     let target = meta.target();
     let mut fields = String::new();
-    if matches!(
-        target,
-        "querymoon_lib"
-            | "querymoon_lib::logging"
-            | "querymoon_lib::fonts"
-            | "querymoon_lib::runtime_dir"
-            | "querymoon_lib::watcher"
-            | "querymoon_lsp::socket"
-            | "querymoon_nvim::ui"
-    ) {
-        let _ = DefaultFields::new().format_fields(
-            tracing_subscriber::fmt::format::Writer::new(&mut fields),
-            event,
-        );
+    let keep_message = match target.split("::").next() {
+        Some("querymoon_lib" | "querymoon_nvim" | "querymoon_lsp") => true,
+        // Driver diagnostics at verbose levels can contain arbitrary server text.
+        Some("querymoon_db") => matches!(*meta.level(), Level::WARN | Level::ERROR),
+        _ => false,
+    };
+    if normalized.is_none() && keep_message {
+        if meta.fields().field("sensitive").is_some() {
+            event.record(
+                &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    if field.name() == "message" {
+                        fields = format!("{value:?}");
+                    }
+                },
+            );
+        } else {
+            let _ = DefaultFields::new().format_fields(
+                tracing_subscriber::fmt::format::Writer::new(&mut fields),
+                event,
+            );
+        }
     } else {
         fields = format!(
             "{}:{} (details omitted)",
@@ -163,7 +173,7 @@ fn format_line(event: &Event<'_>) -> String {
         time::OffsetDateTime::now_utc(),
         std::process::id(),
         meta.level(),
-        target,
+        target.replace(['\n', '\r'], " "),
         fields.replace(['\n', '\r'], " ")
     )
 }
@@ -320,6 +330,43 @@ mod tests {
             text.lines()
                 .all(|l| l.contains(&format!("pid={}", std::process::id())))
         );
+    }
+
+    #[test]
+    fn keeps_app_messages_and_bridged_sources_without_sensitive_payloads() {
+        use tracing_log::log;
+        let dir = tempfile::tempdir().unwrap();
+        let log = AppLog::new(dir.path());
+        let subscriber = tracing_subscriber::registry().with(log.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(target: "querymoon_lib::closing", "closing without saving");
+            tracing::error!(target: "querymoon_lib::editor", "editor failed to start: executable missing");
+            tracing::warn!(target: "querymoon_db::driver", sensitive = "secret", "cancelling failed");
+            tracing::debug!(target: "querymoon_db::driver", "secret");
+            tracing::trace!(target: "querymoon_db::driver", "secret");
+            tracing::error!(target: "frontend", "secret");
+            for target in ["dependency::module", "querymoon_lib::editor"] {
+                tracing_log::format_trace(
+                    &log::Record::builder()
+                        .level(log::Level::Warn)
+                        .target(target)
+                        .file(Some("source.rs"))
+                        .line(Some(42))
+                        .args(format_args!("secret"))
+                        .build(),
+                )
+                .unwrap();
+            }
+        });
+        let text = std::fs::read_to_string(log.path().unwrap()).unwrap();
+        assert!(text.contains("closing without saving"));
+        assert!(text.contains("editor failed to start: executable missing"));
+        assert!(text.contains("cancelling failed"));
+        assert!(text.contains("DEBUG querymoon_db::driver:"));
+        assert!(text.contains("TRACE querymoon_db::driver:"));
+        assert!(text.contains("WARN dependency::module: source.rs:42"));
+        assert_eq!(log.counts().warnings, 4);
+        assert!(!text.contains("secret"));
     }
 
     #[test]

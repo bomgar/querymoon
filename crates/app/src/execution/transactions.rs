@@ -122,7 +122,7 @@ impl Execution {
     /// transaction lost.
     pub(super) async fn refresh_transaction(&self, connection: &ConnectionId, session: &Session) {
         let state = session.transaction_state().await.unwrap_or_else(|err| {
-            tracing::warn!("cannot read the transaction state of {connection}: {err}");
+            tracing::warn!(sensitive = %err, "cannot read the transaction state of {connection}");
             TransactionState::Idle
         });
         self.update(connection, |flags| flags.transaction = state);

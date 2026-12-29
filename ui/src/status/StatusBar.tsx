@@ -1,6 +1,8 @@
+import { useState } from "react";
 import type { WorkingDirSource } from "../backend";
 import type { WorkspaceState } from "../workspace/useWorkspace";
 import { LogButton } from "./LogButton";
+import { ProblemsBanner } from "./ProblemsBanner";
 import styles from "./StatusBar.module.css";
 
 const sourceLabels: Record<WorkingDirSource, string> = {
@@ -12,17 +14,21 @@ const sourceLabels: Record<WorkingDirSource, string> = {
 
 /** Bottom bar with the working directory and where it came from. */
 export function StatusBar({ workspace }: { workspace: WorkspaceState }) {
+  const [failure, report] = useState("");
   return (
-    <footer className={styles.bar}>
-      {workspace.status === "loading" && <span>Loading workspace…</span>}
-      {workspace.status === "error" && <span>Workspace unavailable</span>}
-      {workspace.status === "ready" && (
-        <>
-          <span title={workspace.info.workingDirPath}>{workspace.info.workingDir}</span>
-          <span className={styles.muted}>{sourceLabels[workspace.info.workingDirSource]}</span>
-        </>
-      )}
-      <LogButton />
-    </footer>
+    <>
+      {failure && <ProblemsBanner problems={[failure]} />}
+      <footer className={styles.bar}>
+        {workspace.status === "loading" && <span>Loading workspace…</span>}
+        {workspace.status === "error" && <span>Workspace unavailable</span>}
+        {workspace.status === "ready" && (
+          <>
+            <span title={workspace.info.workingDirPath}>{workspace.info.workingDir}</span>
+            <span className={styles.muted}>{sourceLabels[workspace.info.workingDirSource]}</span>
+          </>
+        )}
+        <LogButton report={report} />
+      </footer>
+    </>
   );
 }

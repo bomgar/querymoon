@@ -142,7 +142,8 @@ Reopen it to see new entries. The command works without the language server.
 The button at the right of the status bar counts errors and warnings from
 this instance, including startup problems. Select it to open the same log.
 Opening the log clears the counts. If Neovim cannot start, the startup
-error shows the log path when available.
+error shows the log path when available. If the button cannot open the
+log, an alert above the status bar shows the problem and any known path.
 
 QUERYMOON_LOG filters both stdout and the daily file. The last seven files
 are kept under $XDG_STATE_HOME/querymoon/ (normally ~/.local/state/querymoon/).

@@ -102,7 +102,7 @@ pub(super) async fn cancel(token: &CancelToken) {
         Err(err) => Err(err),
     };
     if let Err(err) = result {
-        tracing::warn!("cancelling the query failed: {err}");
+        tracing::warn!(sensitive = %err, "cancelling the query failed");
     }
 }
 
@@ -202,7 +202,7 @@ impl PgExec {
         if self.client.batch_execute(&release).await.is_err() {
             let restore = format!("rollback to savepoint {RESULT_SAVEPOINT}; {release}");
             if let Err(err) = self.client.batch_execute(&restore).await {
-                tracing::warn!("restoring the transaction after closing a result failed: {err}");
+                tracing::warn!(sensitive = %err, "restoring the transaction after closing a result failed");
             }
         }
     }

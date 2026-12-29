@@ -119,7 +119,7 @@ impl History {
             })
             .await;
         if let Err(error) = result {
-            tracing::warn!("{error}");
+            tracing::warn!(sensitive = %error, "cannot record query history");
         }
     }
 

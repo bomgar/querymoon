@@ -431,7 +431,16 @@ daily files and counts warnings and errors ([ADR 0052](decisions/0052-app-log.md
 The backend retains the current counts so startup events reach the status bar
 even when they precede the webview. Its button and `:QuerymoonLog` use the same
 backend operation to open the file read-only in Neovim and clear the counts
-on success. Events received while opening remain counted.
+on success. Events received while opening remain counted. A failed button
+action shows an alert above the bar and keeps keyboard focus.
+
+Application tracing events use readable messages. Put untrusted driver
+errors, RPC responses and other sensitive values in a separate `sensitive`
+field. Only the message of such events goes to disk. For frontend and
+dependency events and database events below warning level, the file
+omits payloads entirely. `tracing-log` restores
+the original source metadata for bridged records, whose payloads stay
+excluded even when their target matches an application crate.
 
 ## Files and paths
 

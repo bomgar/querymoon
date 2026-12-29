@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { getLogCounts, onLogCounts, openLog } from "../backend";
 import { FOCUS_EDITOR_EVENT } from "../editor/focus";
-import { LogButton } from "./LogButton";
+import { StatusBar } from "./StatusBar";
 
 vi.mock("../backend", () => ({
   getLogCounts: vi.fn(),
@@ -19,7 +19,7 @@ it("shows startup counts, opens from the keyboard, and tracks command resets", a
   vi.mocked(onLogCounts).mockResolvedValue(stop);
   vi.mocked(getLogCounts).mockResolvedValue({ errors: 1, warnings: 3 });
   vi.mocked(openLog).mockResolvedValue();
-  const view = render(<LogButton />);
+  const view = render(<StatusBar workspace={{ status: "loading" }} />);
   const label = "1 error and 3 warnings in the log. Open log";
   const button = await screen.findByRole("button", { name: label });
   expect(button).toHaveAttribute("title", label);
@@ -44,8 +44,31 @@ it("keeps a newer event over the initial snapshot", async () => {
     return vi.fn<() => void>();
   });
   vi.mocked(getLogCounts).mockResolvedValue({ errors: 0, warnings: 0 });
-  render(<LogButton />);
+  render(<StatusBar workspace={{ status: "loading" }} />);
   await waitFor(() =>
     expect(screen.getByRole("button")).toHaveAccessibleName("2 errors in the log. Open log"),
   );
+});
+
+it("announces an open failure outside the bar, retains focus and clears the alert on retry", async () => {
+  const user = userEvent.setup();
+  const focus = vi.fn();
+  window.addEventListener(FOCUS_EDITOR_EVENT, focus, { once: true });
+  vi.mocked(onLogCounts).mockResolvedValue(vi.fn<() => void>());
+  vi.mocked(getLogCounts).mockResolvedValue({ errors: 1, warnings: 0 });
+  vi.mocked(openLog)
+    .mockRejectedValueOnce("Neovim is not running. Log: /state/app.log")
+    .mockResolvedValue();
+  render(<StatusBar workspace={{ status: "loading" }} />);
+  const button = await screen.findByRole("button");
+  await user.tab();
+  await user.keyboard("{Enter}");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Cannot open log: Neovim is not running. Log: /state/app.log");
+  expect(screen.getByRole("contentinfo")).not.toContainElement(alert);
+  expect(focus).not.toHaveBeenCalled();
+  expect(button).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(focus).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
