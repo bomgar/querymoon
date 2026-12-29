@@ -49,11 +49,16 @@
 
 .controls {
   flex-shrink: 1;
-  min-width: 0;
+}
+
+/* Only the badge's column shrinks. As a flex item its full text would count
+   towards the group's minimum width. */
+.controls:has(.badge) {
+  display: grid;
+  grid-template-columns: auto minmax(3em, max-content) auto auto;
 }
 
 .badge {
-  min-width: 3em;
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 var(--space-2);

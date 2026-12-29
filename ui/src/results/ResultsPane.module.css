@@ -135,6 +135,13 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+/* A group wider than the pane, such as a running export, wraps as well. */
+.toolbar > div {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
 .toolbar select {
   box-sizing: border-box;
   height: var(--control-height);
