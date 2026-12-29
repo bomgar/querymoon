@@ -187,7 +187,14 @@ impl PgSession {
                     Ok(tokio_postgres::AsyncMessage::Notice(notice)) => {
                         let sink = notices.borrow().clone();
                         if let Some(send) = sink {
-                            send(notice.severity().into(), notice.message().into());
+                            let mut text = notice.message().to_owned();
+                            if let Some(detail) = notice.detail() {
+                                let _ = write!(text, "\nDETAIL: {detail}");
+                            }
+                            if let Some(hint) = notice.hint() {
+                                let _ = write!(text, "\nHINT: {hint}");
+                            }
+                            send(notice.severity().into(), text);
                         }
                     }
                     Ok(_) => {}

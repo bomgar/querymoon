@@ -292,7 +292,9 @@ The Lua picker inserts the chosen SQL with one Neovim buffer edit.
    packet's info and retrieves warnings before taking the next command,
    including after a server error (ADR 0030). SQLite has no corresponding
    channel. The UI appends messages in arrival order to the buffer's matching
-   run and ignores superseded runs.
+   run and ignores superseded runs. It batches up to 128 consecutive messages
+   for one run over 32 ms, flushing before another event. The pane keeps the
+   latest 500 messages and counts older entries omitted (ADR 0010).
 4. The first page of a result arrives at once; more pages are fetched on scroll.
    PostgreSQL uses the simple query protocol with client backpressure (values
    arrive as text); MySQL the text protocol, its execution connection owned by a

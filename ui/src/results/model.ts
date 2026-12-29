@@ -164,6 +164,9 @@ export type StatementState = {
   edit: EditState;
 };
 
+export const MESSAGE_LIMIT = 500;
+export type DatabaseMessage = Extract<QueryEvent, { type: "databaseMessage" }>;
+
 export type RunState = {
   runId: number;
   connectionId: string;
@@ -171,8 +174,9 @@ export type RunState = {
   statements: StatementState[];
   /** Index of the shown statement. */
   selected: number;
-  messages: Extract<QueryEvent, { type: "databaseMessage" }>[];
-  showingMessages: boolean;
+  messages: DatabaseMessage[];
+  droppedMessages: number;
+  showingMessages: "automatic" | "selected" | null;
   /** Why a later run of the buffer did not start (shown briefly). */
   rejection: string | null;
 };
@@ -255,6 +259,7 @@ function finished(
 type Action =
   /** `at`: when the event arrived (ms since the epoch); the reducer stays pure. */
   | { type: "event"; event: QueryEvent; at: number }
+  | { type: "messages"; runId: number; messages: DatabaseMessage[] }
   | { type: "select"; path: string | null; index: number | "messages" }
   | { type: "dismissRejection"; path: string | null }
   | { type: "loadingMore"; runId: number; index: number }
@@ -389,6 +394,25 @@ function withValue(
   return Object.keys(cells).length > 0 ? { ...rows, [row]: cells } : rows;
 }
 
+function appendMessages(
+  state: ResultsState,
+  runId: number,
+  batch: DatabaseMessage[],
+): ResultsState {
+  return updateRun(state, runId, (run) => {
+    const messages = run.messages.concat(batch);
+    const open =
+      run.messages.length === 0 &&
+      !run.statements.some((s) => s.status === "done" || s.status === "error");
+    return {
+      ...run,
+      messages: messages.length > MESSAGE_LIMIT ? messages.slice(-MESSAGE_LIMIT) : messages,
+      droppedMessages: run.droppedMessages + Math.max(0, messages.length - MESSAGE_LIMIT),
+      showingMessages: open ? "automatic" : run.showingMessages,
+    };
+  });
+}
+
 function applyEvent(state: ResultsState, event: QueryEvent, at: number): ResultsState {
   switch (event.type) {
     case "runStarted": {
@@ -400,7 +424,8 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
         statements: event.statements.map((sql, i) => pending(sql, event.readOnly[i] ?? false)),
         selected: 0,
         messages: [],
-        showingMessages: false,
+        showingMessages: null,
+        droppedMessages: 0,
         rejection: null,
       };
       return {
@@ -409,14 +434,7 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
       };
     }
     case "databaseMessage":
-      return updateRun(state, event.runId, (run) => ({
-        ...run,
-        messages: [...run.messages, event],
-        showingMessages:
-          run.showingMessages ||
-          (run.messages.length === 0 &&
-            !run.statements.some((s) => s.status === "done" || s.status === "error")),
-      }));
+      return appendMessages(state, event.runId, [event]);
     case "statementStarted":
       return updateStatement(state, event.runId, event.index, (statement) => ({
         statement: { ...statement, status: "running", startedAt: at },
@@ -425,7 +443,13 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
     case "statementFinished":
       return updateStatement(state, event.runId, event.index, (statement, run) => ({
         statement: finished(statement, event.result, event.elapsedMs),
-        showingMessages: run.showingMessages && event.result.type !== "error",
+        showingMessages:
+          event.result.type === "error" ||
+          (run.showingMessages === "automatic" &&
+            event.result.type === "ok" &&
+            event.result.outcome.type === "rows")
+            ? null
+            : run.showingMessages,
         // A failure is what the user needs to see.
         selected: event.result.type === "error" ? event.index : run.selected,
       }));
@@ -510,6 +534,8 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
       return updateStatement(state, action.runId, action.index, (statement) => ({
         statement: { ...statement, sorting: false, message: action.message },
       }));
+    case "messages":
+      return appendMessages(state, action.runId, action.messages);
     case "event":
       return applyEvent(state, action.event, action.at);
     case "editability":
@@ -576,7 +602,7 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
             kind: "run",
             run: {
               ...shown.run,
-              showingMessages: action.index === "messages",
+              showingMessages: action.index === "messages" ? "selected" : null,
               selected: action.index === "messages" ? shown.run.selected : action.index,
             },
           },

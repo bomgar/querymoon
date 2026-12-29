@@ -603,7 +603,10 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   load page by page while you scroll.
 - **Messages** collects database output for the run, including notices before a
   failure or cancellation. The tab opens on the first message if there are no
-  results yet. PostgreSQL streams notices such as `RAISE NOTICE` during execution.
+  results yet. When rows arrive, the grid takes over unless you selected
+  Messages yourself. The tab keeps the latest 500 messages and follows new
+  output until you scroll up. Scroll to the bottom to resume following.
+  PostgreSQL streams notices with their details and hints during execution.
   MySQL and MariaDB report information and warnings when the result ends.
   Warnings and server errors trigger `SHOW WARNINGS`, which can change what a subsequent
   `ROW_COUNT()` or `FOUND_ROWS()` reports. SQLite has no message stream.

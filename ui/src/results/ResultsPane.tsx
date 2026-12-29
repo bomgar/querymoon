@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ActiveBuffer } from "../backend";
 import { Pane } from "../layout/Pane";
 import { useShortcutHelp } from "../ShortcutHelp";
 import {
   bufferKey,
   changedCells,
+  type DatabaseMessage,
   editBlocker,
   editedRow,
   formatDuration,
@@ -277,6 +278,61 @@ function StatementView({
   }
 }
 
+const MessageRow = memo(function MessageRow({ message }: { message: DatabaseMessage }) {
+  return (
+    <div>
+      <strong>{message.severity}</strong> {message.text}
+    </div>
+  );
+});
+
+function MessageLog({ messages, dropped }: { messages: DatabaseMessage[]; dropped: number }) {
+  const log = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  // When older rows expire, use the previous last row as a stable reference
+  // for the height removed, including wrapped and multiline notices.
+  const anchor = useRef<{ row: HTMLElement; top: number; dropped: number } | null>(null);
+  useLayoutEffect(() => {
+    const node = log.current;
+    const last = node?.children.item(messages.length - 1);
+    if (!node || !(last instanceof HTMLElement)) return;
+    const previous = anchor.current;
+    if (following.current) node.scrollTop = node.scrollHeight;
+    else if (previous && previous.dropped !== dropped) {
+      node.scrollTop = previous.row.isConnected
+        ? Math.max(0, node.scrollTop + previous.row.offsetTop - previous.top)
+        : 0;
+    }
+    anchor.current = { row: last, top: last.offsetTop, dropped };
+  }, [messages.length, dropped]);
+  return (
+    <>
+      {dropped > 0 && (
+        <div className={styles.status}>
+          {dropped} older {dropped === 1 ? "message" : "messages"} omitted
+        </div>
+      )}
+      <div
+        ref={log}
+        className={styles.messages}
+        role="log"
+        aria-label="Database messages"
+        data-pane-target=""
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: focus the scrollable log for keyboard navigation.
+        tabIndex={0}
+        onScroll={({ currentTarget: node }) => {
+          following.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
+        }}
+      >
+        {messages.map((message, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the absolute sequence stays stable as older messages expire.
+          <MessageRow key={dropped + index} message={message} />
+        ))}
+      </div>
+    </>
+  );
+}
+
 function RunView({
   run,
   path,
@@ -321,7 +377,7 @@ function RunView({
               type="button"
               role="tab"
               className={styles.tab}
-              aria-selected={run.showingMessages}
+              aria-selected={!!run.showingMessages}
               onClick={() => results.select(path, "messages")}
             >
               Messages
@@ -340,21 +396,7 @@ function RunView({
                 results={results}
               />
             )}
-            <div
-              className={styles.messages}
-              role="log"
-              aria-label="Database messages"
-              data-pane-target=""
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: focus the scrollable log for keyboard navigation.
-              tabIndex={0}
-            >
-              {run.messages.map(({ severity, text }, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: messages are append-only for each run.
-                <div key={index}>
-                  <strong>{severity}</strong> {text}
-                </div>
-              ))}
-            </div>
+            <MessageLog key={run.runId} messages={run.messages} dropped={run.droppedMessages} />
           </>
         ) : (
           statement && (

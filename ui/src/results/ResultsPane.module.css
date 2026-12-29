@@ -166,6 +166,8 @@
 }
 
 .messages {
+  position: relative;
+  overflow-anchor: none;
   flex: 1;
   overflow: auto;
   padding: 8px;

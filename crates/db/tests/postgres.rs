@@ -2332,7 +2332,7 @@ async fn notices_arrive_before_completion_and_cancellation() {
         std::sync::Arc::new(move |level, text| send.send((level, text)).unwrap());
     session
         .execute_reporting(
-            "do $$ begin raise notice 'first'; raise warning 'second'; end $$",
+            "do $$ begin raise notice 'first' using detail = 'objects', hint = 'check'; raise warning 'second'; end $$",
             1,
             CellValues::Clipped,
             Some(sink.clone()),
@@ -2341,7 +2341,10 @@ async fn notices_arrive_before_completion_and_cancellation() {
         .unwrap();
     assert_eq!(
         messages.try_recv().unwrap(),
-        ("NOTICE".into(), "first".into())
+        (
+            "NOTICE".into(),
+            "first\nDETAIL: objects\nHINT: check".into()
+        )
     );
     assert_eq!(
         messages.try_recv().unwrap(),
