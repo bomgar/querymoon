@@ -145,6 +145,8 @@
 .toolbar select {
   box-sizing: border-box;
   height: var(--control-height);
+  /* The end leaves room for the chevron. */
+  padding: 0 var(--space-5) 0 var(--space-2);
   font: inherit;
   color: var(--color-fg);
   background: var(--color-surface);

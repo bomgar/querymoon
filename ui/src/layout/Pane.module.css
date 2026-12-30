@@ -63,7 +63,14 @@
 .actions {
   flex: none;
   display: flex;
-  gap: var(--gap-control);
+  gap: var(--space-1);
+  /* Lines the icons, not their invisible boxes, up with the inset. */
+  margin-right: calc((12px - var(--control-height)) / 2);
+}
+
+/* Quiet until hovered: boxes would compete with the title. */
+.actions > button:not(:hover) {
+  border-color: transparent;
 }
 
 .body:has(> [role="tree"]) {

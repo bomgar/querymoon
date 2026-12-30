@@ -1,10 +1,13 @@
-/* Stays at the top while the tree scrolls below it. */
+/* Stays at the top while the tree scrolls below it. As tall as the connection
+   strip beside it, so the rules below both form one line. */
 .search {
   flex: none;
+  box-sizing: border-box;
+  height: var(--toolbar-height);
   display: flex;
   align-items: center;
   gap: var(--gap-control);
-  padding: var(--section-inset) var(--pane-inset);
+  padding: 0 var(--pane-inset);
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
 }
@@ -13,7 +16,7 @@
   flex: 1;
   min-width: 0;
   box-sizing: border-box;
-  height: var(--field-height);
+  height: var(--control-height);
   font: inherit;
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border);

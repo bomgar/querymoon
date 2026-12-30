@@ -1,4 +1,5 @@
 import type { ExportFormat } from "../backend";
+import { FormSelect } from "../connections/Field";
 import { changedCells, editedRows, type RunState, type StatementState } from "./model";
 import styles from "./ResultsPane.module.css";
 import { type CopyPayload, copyPayload, describeSelection, type Selection } from "./selection";
@@ -147,20 +148,18 @@ export function ResultToolbar({
         >
           Copy
         </button>
-        <label>
-          as{" "}
-          <select
-            aria-label="Copy format"
-            value={settings.copyFormat}
-            onChange={(e) => results.changeSettings({ copyFormat: e.target.value as ExportFormat })}
-          >
-            {FORMATS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <span>as</span>
+        <FormSelect
+          aria-label="Copy format"
+          value={settings.copyFormat}
+          onChange={(e) => results.changeSettings({ copyFormat: e.target.value as ExportFormat })}
+        >
+          {FORMATS.map((f) => (
+            <option key={f.value} value={f.value}>
+              {f.label}
+            </option>
+          ))}
+        </FormSelect>
         <label>
           <input
             type="checkbox"
