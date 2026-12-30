@@ -54,17 +54,21 @@ function EditControls({
   }
   if (editability.type === "readOnly") {
     return (
-      <span className={styles.editState} title={editability.reason}>
-        Read-only
-      </span>
+      <div className="toolbar-group">
+        <span className={styles.editState} title={editability.reason}>
+          Read-only
+        </span>
+      </div>
     );
   }
   const changed = changedCells(statement.edit);
   if (changed === 0 && !previewing) {
     return (
-      <span className={styles.editState} title={`${editability.table}: ${EDIT_HELP}`}>
-        Editable
-      </span>
+      <div className="toolbar-group">
+        <span className={styles.editState} title={`${editability.table}: ${EDIT_HELP}`}>
+          Editable
+        </span>
+      </div>
     );
   }
   return (
@@ -139,27 +143,28 @@ export function ResultToolbar({
     <div className={styles.toolbar} role="toolbar" aria-label="Result actions">
       {help}
       <div className="toolbar-group">
-        <button
-          type="button"
-          className="toolbar-button"
-          disabled={selection.type === "none"}
-          title="Copy the selection (y or Ctrl+C in the grid)"
-          onClick={copy}
-        >
-          Copy
-        </button>
-        <span>as</span>
-        <FormSelect
-          aria-label="Copy format"
-          value={settings.copyFormat}
-          onChange={(e) => results.changeSettings({ copyFormat: e.target.value as ExportFormat })}
-        >
-          {FORMATS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.label}
-            </option>
-          ))}
-        </FormSelect>
+        <div className="button-group">
+          <button
+            type="button"
+            className="toolbar-button"
+            disabled={selection.type === "none"}
+            title="Copy the selection (y or Ctrl+C in the grid)"
+            onClick={copy}
+          >
+            Copy
+          </button>
+          <FormSelect
+            aria-label="Copy format"
+            value={settings.copyFormat}
+            onChange={(e) => results.changeSettings({ copyFormat: e.target.value as ExportFormat })}
+          >
+            {FORMATS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </FormSelect>
+        </div>
         <label>
           <input
             type="checkbox"
@@ -171,22 +176,24 @@ export function ResultToolbar({
       </div>
       <div className="toolbar-group">
         <span>Export</span>
-        {FORMATS.map((f) => (
-          <button
-            key={f.value}
-            type="button"
-            className="toolbar-button"
-            disabled={exporting !== null || !statement.readOnly}
-            title={
-              statement.readOnly
-                ? `Run the statement again${statement.sort ? " (sorted)" : ""} and save all rows as ${f.label}`
-                : NOT_EXPORTED
-            }
-            onClick={() => startExport(f.value)}
-          >
-            {f.label}
-          </button>
-        ))}
+        <div className="button-group">
+          {FORMATS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              className="toolbar-button"
+              disabled={exporting !== null || !statement.readOnly}
+              title={
+                statement.readOnly
+                  ? `Run the statement again${statement.sort ? " (sorted)" : ""} and save all rows as ${f.label}`
+                  : NOT_EXPORTED
+              }
+              onClick={() => startExport(f.value)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
         {exporting && (
           <>
             <span>Exporting… {exporting.rows.toLocaleString("en-US")} rows</span>

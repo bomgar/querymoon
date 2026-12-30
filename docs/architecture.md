@@ -447,7 +447,8 @@ and `styles.css` first for fonts, theme defaults, base rules and shared controls
 Use these roles for recurring relationships and the `--space-1` to `--space-9`
 scale for local spacing. The parent owns spacing: `gap` between siblings,
 `padding` around content, no child margins on top. `.toolbar-group` groups
-controls. Explain off-scale spacing beside the rule. Heights repeated across
+controls and draws a divider before the group, `.button-group` joins controls
+that act as one. Explain off-scale spacing beside the rule. Heights repeated across
 components are separate: `--heading-height`, `--toolbar-height`
 and `--control-height`. Borders, outlines, tree indentation,
 virtual rows, grid cells and Neovim cells keep their own dimensions.

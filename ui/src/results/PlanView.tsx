@@ -163,27 +163,31 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
         <span role="status">{notice}</span>
         {help.button}
         <div className="toolbar-group">
-          <button
-            type="button"
-            className="toolbar-button"
-            disabled={!hasTree}
-            aria-pressed={!raw}
-            onClick={() => setRaw(false)}
-          >
-            Tree
-          </button>
-          <button
-            type="button"
-            className="toolbar-button"
-            aria-pressed={raw}
-            onClick={() => setRaw(true)}
-          >
-            Raw
+          <div className="button-group">
+            <button
+              type="button"
+              className="toolbar-button"
+              disabled={!hasTree}
+              aria-pressed={!raw}
+              onClick={() => setRaw(false)}
+            >
+              Tree
+            </button>
+            <button
+              type="button"
+              className="toolbar-button"
+              aria-pressed={raw}
+              onClick={() => setRaw(true)}
+            >
+              Raw
+            </button>
+          </div>
+        </div>
+        <div className="toolbar-group">
+          <button type="button" className="toolbar-button" onClick={() => copy(plan.raw)}>
+            Copy plan
           </button>
         </div>
-        <button type="button" className="toolbar-button" onClick={() => copy(plan.raw)}>
-          Copy plan
-        </button>
       </div>
       {!hasTree && !plan.warning && (
         <p className="placeholder">SQLite reported no query plan operations.</p>

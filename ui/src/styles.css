@@ -150,11 +150,21 @@ button.danger {
 
 /* Related controls; the toolbar puts the wider --gap-group between groups. */
 .toolbar-group {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--gap-control);
   white-space: nowrap;
+}
+
+/* A divider in the middle of the gap before a group. */
+.toolbar-group:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--gap-group) / -2);
+  height: var(--space-4);
+  border-left: 1px solid var(--color-border);
 }
 
 .toolbar-group label {
@@ -249,6 +259,36 @@ button.danger {
   justify-self: end;
   margin-inline-end: 7px;
   pointer-events: none;
+}
+
+/* Controls joined into one, such as an action and its format. */
+.button-group {
+  flex: none;
+  display: flex;
+}
+
+/* Neighbours share one border; the hovered or focused one shows all of its own. */
+.button-group > :not(:first-child) {
+  margin-left: -1px;
+}
+
+.button-group > :is(:hover, :focus-within) {
+  z-index: 1;
+}
+
+.button-group > * {
+  position: relative;
+}
+
+.button-group > :not(:first-child),
+.button-group > :not(:first-child) > select {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.button-group > :not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .form-file {

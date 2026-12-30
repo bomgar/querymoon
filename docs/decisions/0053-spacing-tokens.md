@@ -26,3 +26,6 @@ One token moves all pane edges together. Spacing groups the controls, so
 headings and toolbars need no rules between them. Stylelint-like enforcement
 is left out, so reviews check for literal spacing. Chrome takes slightly more
 room: at 1280 × 800 one editor line and one result row.
+
+Gaps alone did not show the groups inside a toolbar, so thin dividers separate
+them and controls that act as one are joined.
