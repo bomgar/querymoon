@@ -111,7 +111,7 @@ bracketed_paste = true      # paste like a terminal: Ctrl+Shift+V / Shift+Insert
                             # click (Linux), Cmd+V (macOS); false sends them to Neovim
 
 [ui]
-font_size = 9.75            # text size outside the editor in points like 'guifont' (which
+font_size = 11              # text size outside the editor in points like 'guifont' (which
                             # sets the editor's), 7.5 to 18; rows and controls follow
 
 # Theme overrides (colors otherwise come from your Neovim colorscheme).
@@ -350,7 +350,8 @@ end
 ```
 
 - **Fonts:** taken from `guifont` (comma-separated fallbacks work). Without
-  `guifont`, the editor uses JetBrains Mono, which comes with the app. The result
+  `guifont`, the editor uses JetBrains Mono (comes with the app) at 12 points.
+  A `guifont` without a size gets 12 points too. The result
   table uses the editor's font too (at its own size). Nerd Font icons are found
   automatically among your installed fonts, even if `guifont` names a font
   without them.

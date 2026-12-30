@@ -112,7 +112,7 @@ Example with custom paths and colors, otherwise showing defaults: >toml
     max_entries = 10000
 
     [ui]
-    font_size = 9.75
+    font_size = 11
 
     [theme]
     accent = "#c4a7e7"
@@ -433,9 +433,10 @@ Cmd+Option+H, Cmd+M and Ctrl+Cmd+F. On Linux, Alt acts as Meta.
 ==============================================================================
 Fonts, cursor and theme                    *querymoon-theme* *querymoon-fonts*
 
-The editor defaults to bundled JetBrains Mono. Set comma-separated fallback
-fonts in 'guifont'. The grid uses the same family at its own size. Installed
-Nerd Fonts supply missing icons automatically. Example for init.lua: >lua
+The editor defaults to bundled JetBrains Mono at 12 points. Set
+comma-separated fallback fonts in 'guifont'. The grid uses the same family at
+its own size. Installed Nerd Fonts supply missing icons automatically.
+Example for init.lua: >lua
     if vim.g.querymoon then
       vim.o.guifont = "JetBrains Mono:h12"  -- points
       vim.o.linespace = 2                   -- extra pixels
@@ -444,7 +445,7 @@ Nerd Fonts supply missing icons automatically. Example for init.lua: >lua
                                                         *querymoon-font-size*
 Set font_size in [ui] to change the text outside the editor: the tree,
 results, headings, dialogs and status bar. It takes points from 7.5 to 18
-(default 9.75). Rows and controls grow with it. The editor keeps the size
+(default 11). Rows and controls grow with it. The editor keeps the size
 from 'guifont', also in points: the same number gives the same text size.
 Only dialog titles are larger. Restart the app to apply a change.
 

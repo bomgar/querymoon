@@ -10,7 +10,8 @@ export const BUNDLED_FAMILY = "JetBrains Mono";
 /** CSS generic families, always last (must not be quoted). */
 const GENERIC_FAMILIES = "ui-monospace, monospace";
 
-const DEFAULT_SIZE_PX = 14;
+/** 12 points, when `guifont` is not set or has no size. */
+const DEFAULT_SIZE_PX = 12 * PX_PER_PT;
 
 /**
  * The CSS font-family list: the text font(s) first (`guifont` families, else the

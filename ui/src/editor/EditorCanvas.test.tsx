@@ -111,11 +111,11 @@ describe("EditorCanvas", () => {
     act(() => fake.push(textFrame(["abc", "def"], { cursor: { row: 1, col: 2 } })));
     const input = screen.getByLabelText("Editor input");
     expect(input.style.left).toBe("16px");
-    expect(input.style.top).toBe("19px");
+    expect(input.style.top).toBe("21px");
   });
 
   it("stays attached when re-rendered with the same backend (#135)", async () => {
-    paneSize = { width: 800, height: 380 };
+    paneSize = { width: 800, height: 420 };
     const fake = fakeBackend();
     const attach = vi.fn(fake.backend.attach);
     const backend = { ...fake.backend, attach };
@@ -129,23 +129,23 @@ describe("EditorCanvas", () => {
 
   describe("sizing", () => {
     it("requests a grid size that fits the pane once attached", async () => {
-      paneSize = { width: 800, height: 380 };
+      paneSize = { width: 800, height: 420 };
       const fake = fakeBackend();
       render(<EditorCanvas backend={fake.backend} />);
       await waitFor(() => expect(fake.resize).toHaveBeenCalledWith(100, 20));
     });
 
     it("re-requests on pane resize only when the cell count changes", async () => {
-      paneSize = { width: 800, height: 380 };
+      paneSize = { width: 800, height: 420 };
       const fake = fakeBackend();
       render(<EditorCanvas backend={fake.backend} />);
       await waitFor(() => expect(fake.resize).toHaveBeenCalledTimes(1));
-      paneSize = { width: 805, height: 385 };
+      paneSize = { width: 805, height: 425 };
       act(() => {
         for (const cb of resizeCallbacks) cb();
       });
       expect(fake.resize).toHaveBeenCalledTimes(1);
-      paneSize = { width: 400, height: 380 };
+      paneSize = { width: 400, height: 420 };
       act(() => {
         for (const cb of resizeCallbacks) cb();
       });
@@ -160,7 +160,7 @@ describe("EditorCanvas", () => {
     });
 
     it("re-measures and resizes when Neovim's font changes", async () => {
-      paneSize = { width: 800, height: 380 };
+      paneSize = { width: 800, height: 420 };
       const fake = fakeBackend();
       render(<EditorCanvas backend={fake.backend} />);
       await waitFor(() => expect(fake.resize).toHaveBeenCalledWith(100, 20));
@@ -170,7 +170,7 @@ describe("EditorCanvas", () => {
           textFrame(["x"], { reset: false, font: { families: ["Mono"], size: 18, linespace: 0 } }),
         ),
       );
-      expect(fake.resize).toHaveBeenLastCalledWith(100, 11);
+      expect(fake.resize).toHaveBeenLastCalledWith(100, 13);
       expect(ctx.font).toContain('"Mono"');
     });
   });
@@ -202,7 +202,7 @@ describe("EditorCanvas", () => {
 
   describe("bundled font", () => {
     it("re-measures and redraws once the bundled font has loaded", async () => {
-      paneSize = { width: 800, height: 380 };
+      paneSize = { width: 800, height: 420 };
       const fake = fakeBackend();
       render(<EditorCanvas backend={fake.backend} />);
       await waitFor(() => expect(fake.resize).toHaveBeenCalledWith(100, 20));
@@ -456,11 +456,11 @@ describe("EditorCanvas", () => {
 
     it("sends press, drag (on cell change only) and release with modifiers", () => {
       const { fake, container } = setupMouse();
-      fireEvent.pointerDown(container, { button: 0, clientX: 17, clientY: 20, ctrlKey: true });
-      fireEvent.pointerMove(container, { clientX: 18, clientY: 22 });
-      fireEvent.pointerMove(container, { clientX: 33, clientY: 40 });
-      fireEvent.pointerUp(container, { clientX: 33, clientY: 40 });
-      fireEvent.pointerMove(container, { clientX: 50, clientY: 40 });
+      fireEvent.pointerDown(container, { button: 0, clientX: 17, clientY: 22, ctrlKey: true });
+      fireEvent.pointerMove(container, { clientX: 18, clientY: 24 });
+      fireEvent.pointerMove(container, { clientX: 33, clientY: 44 });
+      fireEvent.pointerUp(container, { clientX: 33, clientY: 44 });
+      fireEvent.pointerMove(container, { clientX: 50, clientY: 44 });
       expect(fake.mouse.mock.calls.map((c) => c[0])).toEqual([
         { button: "left", action: "press", modifier: "C", row: 1, col: 2 },
         { button: "left", action: "drag", modifier: "", row: 2, col: 4 },
@@ -471,11 +471,11 @@ describe("EditorCanvas", () => {
 
     it("pastes the primary selection on a plain middle click", () => {
       const { fake, container } = setupMouse();
-      fireEvent.pointerDown(container, { button: 1, clientX: 17, clientY: 20 });
-      fireEvent.pointerUp(container, { button: 1, clientX: 17, clientY: 20 });
+      fireEvent.pointerDown(container, { button: 1, clientX: 17, clientY: 22 });
+      fireEvent.pointerUp(container, { button: 1, clientX: 17, clientY: 22 });
       expect(fake.paste.mock.calls).toEqual([["primary"]]);
       expect(fake.mouse).not.toHaveBeenCalled();
-      fireEvent.pointerDown(container, { button: 1, clientX: 17, clientY: 20, shiftKey: true });
+      fireEvent.pointerDown(container, { button: 1, clientX: 17, clientY: 22, shiftKey: true });
       expect(fake.mouse.mock.calls.map((c) => c[0])).toEqual([
         { button: "middle", action: "press", modifier: "S", row: 1, col: 2 },
       ]);
@@ -493,7 +493,7 @@ describe("EditorCanvas", () => {
       fireEvent.pointerDown(screen.getByTestId("editor-container"), {
         button: 1,
         clientX: 17,
-        clientY: 20,
+        clientY: 22,
       });
       expect(fake.paste).not.toHaveBeenCalled();
       expect(fake.mouse.mock.calls.map((c) => c[0])).toEqual([
@@ -539,7 +539,7 @@ describe("EditorCanvas", () => {
   });
 
   it("reports attach, input, paste, resize and mouse failures", async () => {
-    paneSize = { width: 800, height: 380 };
+    paneSize = { width: 800, height: 420 };
     const onError = vi.fn();
     let onFrame: ((frame: GridFrame) => void) | undefined;
     const backend: EditorBackend = {

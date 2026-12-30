@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(json["workingDirPath"], "/home/u/w");
         assert_eq!(json["workingDirSource"], "env");
         assert_eq!(json["configFile"], "~/c");
-        assert_eq!(json["ui"]["fontSize"], 9.75);
+        assert_eq!(json["ui"]["fontSize"], 11.0);
         assert_eq!(json["problems"][0], "p");
     }
 }

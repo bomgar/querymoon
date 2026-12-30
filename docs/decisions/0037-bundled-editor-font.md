@@ -35,6 +35,7 @@ used `ui-monospace, monospace`, which can be a different font from the editor's
   large for a dense table. Supersedes the font part of 0016 for monospace text;
   panels keep the system UI font. 2026-12-30: the grid no longer has its own
   size. It uses the one text size of the UI, from `font_size` in `[ui]` (#280).
+  Without a size in `guifont` the editor uses 12 points, before 14 px.
 - **Notices:** the font is vendored, not a package, so the license allowlist check
   does not see it; `just notices` appends its `OFL.txt` to the third-party
   notices. Rejected: `@fontsource/jetbrains-mono` (an npm dependency only for

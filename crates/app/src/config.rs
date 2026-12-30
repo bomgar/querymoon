@@ -286,8 +286,8 @@ pub const FONT_SIZES: std::ops::RangeInclusive<f64> = 7.5..=18.0;
 
 impl Default for UiConfig {
     fn default() -> Self {
-        // 13 px, the size the stylesheets are written for.
-        Self { font_size: 9.75 }
+        // As in ui/src/uiSizes.ts, which the UI shows until it has the settings.
+        Self { font_size: 11.0 }
     }
 }
 
@@ -558,8 +558,8 @@ down = "ctrl+b""#
 
     #[test]
     fn ui_font_size_is_checked() {
-        assert_eq!(parse("").unwrap().ui, UiConfig { font_size: 9.75 });
-        assert_eq!(parse("[ui]").unwrap().ui, UiConfig { font_size: 9.75 });
+        assert_eq!(parse("").unwrap().ui, UiConfig { font_size: 11.0 });
+        assert_eq!(parse("[ui]").unwrap().ui, UiConfig { font_size: 11.0 });
         for (size, expected) in [("7.5", 7.5), ("13", 13.0), ("18", 18.0)] {
             let config = parse(&format!("[ui]\nfont_size = {size}")).unwrap();
             assert_eq!(

@@ -455,9 +455,10 @@ Neovim cells keep their own dimensions.
 
 All text has one size, `--text-size`, which rules inherit. Only dialog titles are
 larger (`--title-size`). Both and those heights scale with `--ui-scale`,
-`font_size` in `[ui]` (points, like `guifont`) relative to its default of 9.75 pt (13 px).
-Spacing does not. `App` takes the setting from `WorkspaceInfo`, and `uiSizes.ts` derives the scale and the whole-pixel row
-height. It sets both as CSS variables and provides them to the virtualizer and the column
+`font_size` in `[ui]` (points, like `guifont`) relative to
+the 9.75 pt (13 px) the stylesheets are written for. The default is 11 pt. Spacing does not
+scale. `App` takes the setting from `WorkspaceInfo`, and `uiSizes.ts` derives the scale and
+the whole-pixel row height. It sets both as CSS variables and provides them to the virtualizer and the column
 widths through `UiSizesContext`, so code and CSS use the same row height
 ([ADR 0041](decisions/0041-virtual-rows.md)). Set secondary text apart by color or weight, not by size.
 

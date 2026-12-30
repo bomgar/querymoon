@@ -24,6 +24,7 @@ describe("familyList", () => {
 describe("fontSpecFrom", () => {
   it("uses default family and size without settings", () => {
     expect(fontSpecFrom(null)).toEqual(DEFAULT_FONT);
+    expect(DEFAULT_FONT.size).toBe(16);
   });
 
   it("converts points to pixels and keeps linespace", () => {
@@ -58,10 +59,10 @@ describe("loadBundledFont", () => {
     const load = vi.fn().mockResolvedValue([face]);
     await expect(loadBundledFont({ load })).resolves.toBe(true);
     expect(load.mock.calls.map((c) => c[0])).toEqual([
-      '14px "JetBrains Mono"',
-      'bold 14px "JetBrains Mono"',
-      'italic 14px "JetBrains Mono"',
-      'italic bold 14px "JetBrains Mono"',
+      '16px "JetBrains Mono"',
+      'bold 16px "JetBrains Mono"',
+      'italic 16px "JetBrains Mono"',
+      'italic bold 16px "JetBrains Mono"',
     ]);
   });
 

@@ -61,8 +61,8 @@ describe("App", () => {
     );
     const second = await screen.findByRole("treeitem", { name: /second/ });
     const root = document.documentElement.style;
-    expect(second.style.top).toBe("22px");
-    expect(root.getPropertyValue("--row-height")).toBe("22px");
+    expect(second.style.top).toBe("25px");
+    expect(root.getPropertyValue("--row-height")).toBe("25px");
     await act(async () => resolve(workspaceInfo({ ui: { fontSize: 15 } })));
     expect(second.style.top).toBe("34px");
     expect(root.getPropertyValue("--row-height")).toBe("34px");
