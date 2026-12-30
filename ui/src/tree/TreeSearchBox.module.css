@@ -8,6 +8,7 @@
   align-items: center;
   gap: var(--gap-control);
   padding: 0 var(--pane-inset);
+  font-size: var(--text-sm);
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
 }

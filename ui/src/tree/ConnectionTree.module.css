@@ -3,6 +3,8 @@
   min-height: 0;
   overflow: auto;
   outline: none;
+  /* The same as the result grid beside it. */
+  font-size: var(--text-sm);
   /* WebKitGTK (the Linux webview) still needs the prefixed property. */
   -webkit-user-select: none;
   user-select: none;
