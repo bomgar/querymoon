@@ -457,6 +457,8 @@ Strips side by side share a height, so their rules form one line: the tree searc
 and the connection strip, the row detail's header and the grid's header row.
 The connection strip has a fixed height, so it never resizes the editor. Its
 texts shrink first in a narrow pane. The result toolbars wrap between groups.
+`AppLayout` puts the results pane on whole pixels, because WebKit lets rows show
+through above a sticky header that starts on a fraction.
 
 ## Application log
 
