@@ -110,6 +110,10 @@ cursor_animation = "smear"  # the cursor stretches along its path and settles; "
 bracketed_paste = true      # paste like a terminal: Ctrl+Shift+V / Shift+Insert / middle
                             # click (Linux), Cmd+V (macOS); false sends them to Neovim
 
+[ui]
+font_size = 13              # text size outside the editor in pixels, 10 to 24; rows and
+                            # controls follow. The editor's size comes from 'guifont'
+
 # Theme overrides (colors otherwise come from your Neovim colorscheme).
 # Tokens: bg, surface, fg, muted, border, accent, selection, error, warning_fg,
 # warning_bg, menu, menu_selection, search_bg, search_fg, search_current_bg,

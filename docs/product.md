@@ -55,6 +55,7 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
 - **Pane focus:** configurable shortcuts move between the connection tree, editor
   and results, and back to the previous pane.
 - **Theme:** colors follow the Neovim colorscheme, with overrides in `config.toml`.
+  The text size outside the editor is configurable there too.
 - **Offline help:** `:help querymoon` opens the bundled manual.
 
 The [offline manual](../crates/nvim/runtime/doc/querymoon.txt) covers commands,

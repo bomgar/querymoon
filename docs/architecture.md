@@ -450,8 +450,15 @@ scale for local spacing. The parent owns spacing: `gap` between siblings,
 controls and draws a divider before the group, `.button-group` joins controls
 that act as one. Explain off-scale spacing beside the rule. Heights repeated across
 components are separate: `--heading-height`, `--toolbar-height`
-and `--control-height`. Borders, outlines, tree indentation,
-virtual rows, grid cells and Neovim cells keep their own dimensions.
+and `--control-height`. Borders, outlines, icons, tree indentation, cell padding and
+Neovim cells keep their own dimensions.
+
+Text sizes (`--text-xs` to `--text-lg`) and those heights scale with `--ui-scale`,
+`font_size` in `[ui]` relative to its default of 13 px. Spacing does not. `App` takes the
+setting from `WorkspaceInfo`, and `uiSizes.ts` derives the scale and the whole-pixel row
+height. It sets both as CSS variables and provides them to the virtualizer and the column
+widths through `UiSizesContext`, so code and CSS use the same row height
+([ADR 0041](decisions/0041-virtual-rows.md)). Use the tokens instead of literal font sizes.
 
 Strips side by side share a height, so their rules form one line: the tree search
 and the connection strip, the row detail's header and the grid's header row.

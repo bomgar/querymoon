@@ -6,7 +6,7 @@
 :root {
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--text-md);
 
   /* The editor's font list; the editor sets it once it knows `guifont`. */
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -53,10 +53,21 @@
   --pane-inset: var(--space-3);
   --section-inset: var(--space-2);
 
-  /* Dimensions, not spacing: these are not on the scale. */
-  --heading-height: 30px;
-  --toolbar-height: 36px;
-  --control-height: 24px;
+  /* `font_size` in [ui] relative to 13 px, and the height of tree and result
+     rows. The app sets both (ui/src/uiSizes.ts). */
+  --ui-scale: 1;
+  --row-height: 22px;
+
+  --text-xs: calc(11px * var(--ui-scale));
+  --text-sm: calc(12px * var(--ui-scale));
+  --text-md: calc(13px * var(--ui-scale));
+  --text-lg: calc(15px * var(--ui-scale));
+
+  /* Dimensions, not spacing: these are not on the scale. They follow the text
+     size in whole pixels, so rules side by side stay on one line. */
+  --heading-height: round(30px * var(--ui-scale), 1px);
+  --toolbar-height: round(36px * var(--ui-scale), 1px);
+  --control-height: round(24px * var(--ui-scale), 1px);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -223,7 +234,7 @@ button.danger {
 }
 
 .form-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 
@@ -306,7 +317,7 @@ button.danger {
 }
 
 .form-port {
-  width: 80px;
+  width: calc(80px * var(--ui-scale));
 }
 
 .form-check {
@@ -317,13 +328,13 @@ button.danger {
 
 .form-hint {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 
 .form-error {
   color: var(--color-error);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .form-test {

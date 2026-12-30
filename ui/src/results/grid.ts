@@ -9,35 +9,39 @@ export function shouldFetchMore(end: number, total: number, prefetch = PREFETCH_
   return total - end <= prefetch;
 }
 
+/** Text widths at the default font size; `scale` below adapts them (see uiSizes.ts). */
 const CHAR_WIDTH = 7.5;
 const PADDING = 16;
-const MIN_WIDTH = 48;
-const MAX_WIDTH = 360;
+/** Limits of the text's width; the padding comes on top and does not scale. */
+const MIN_CONTENT = 32;
+const MAX_CONTENT = 344;
 /** Rows sampled to size columns. */
 const SAMPLE = 200;
 
-/** Column widths in pixels, from the header and a sample of the rows. */
 /** Header names are bold UI text, a little wider per character than the cells. */
 const HEADER_CHAR_WIDTH = 8.5;
 /** Room for the sort indicator and gap next to a header name. */
 export const SORT_INDICATOR_WIDTH = 16;
 
-export function columnWidths(columns: ResultColumn[], rows: Cell[][]): number[] {
+/** Column widths in pixels, from the header and a sample of the rows. */
+export function columnWidths(columns: ResultColumn[], rows: Cell[][], scale = 1): number[] {
   return columns.map((column, i) => {
-    const header = column.name.length * HEADER_CHAR_WIDTH + SORT_INDICATOR_WIDTH;
+    const header = column.name.length * HEADER_CHAR_WIDTH * scale + SORT_INDICATOR_WIDTH;
     let longest = 0;
     for (const row of rows.slice(0, SAMPLE)) {
       longest = Math.max(longest, display(row[i] ?? null).length);
     }
-    const content = Math.max(header, longest * CHAR_WIDTH);
-    return Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, content + PADDING)));
+    const content = Math.max(header, longest * CHAR_WIDTH * scale);
+    return Math.round(
+      Math.min(MAX_CONTENT * scale, Math.max(MIN_CONTENT * scale, content)) + PADDING,
+    );
   });
 }
 
 /** Width of the row-number column for `total` rows (generous: digits in the UI
  * font can be wider than in the grid's monospace font). */
-export function rowNumberWidth(total: number): number {
-  return Math.round(Math.max(3, String(Math.max(1, total)).length) * 9 + 24);
+export function rowNumberWidth(total: number, scale = 1): number {
+  return Math.round(Math.max(3, String(Math.max(1, total)).length) * 9 * scale + 24);
 }
 
 /** A cell's text in the grid: one line (line breaks shown as ↵). */

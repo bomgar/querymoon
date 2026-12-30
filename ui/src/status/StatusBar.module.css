@@ -3,7 +3,7 @@
   display: flex;
   gap: var(--gap-control);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 11px;
+  font-size: var(--text-xs);
   border-top: 1px solid var(--color-border);
   background: var(--color-surface);
 }

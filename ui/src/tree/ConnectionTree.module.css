@@ -28,7 +28,7 @@
   display: flex;
   align-items: center;
   gap: var(--gap-icon);
-  height: 22px;
+  height: var(--row-height);
   padding-right: var(--pane-inset);
   white-space: nowrap;
   cursor: default;
@@ -81,7 +81,7 @@
   margin-left: auto;
   padding-left: var(--space-2);
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   /* Long details (index columns and conditions) shrink before the label. */
   flex: 0 1000 auto;
   min-width: 0;

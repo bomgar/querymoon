@@ -26,6 +26,9 @@ pub struct AppConfig {
     /// How the editor is drawn.
     #[serde(default)]
     pub editor: EditorConfig,
+    /// Sizes of the app's own UI around the editor.
+    #[serde(default)]
+    pub ui: UiConfig,
     /// Theme token overrides, e.g. `accent = "#c4a7e7"` (see `theme::TOKENS`).
     #[serde(default)]
     pub theme: std::collections::BTreeMap<String, String>,
@@ -267,6 +270,40 @@ pub enum CursorAnimation {
     None,
 }
 
+/// `[ui]` settings, sent to the frontend.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default, deny_unknown_fields, rename_all(serialize = "camelCase"))]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))] // ts-rs ignores `rename_all(serialize)`.
+pub struct UiConfig {
+    /// Base text size outside the editor in pixels, within [`FONT_SIZES`].
+    /// Other text, rows and controls scale with it.
+    pub font_size: u32,
+}
+
+/// The accepted values of [`UiConfig::font_size`].
+pub const FONT_SIZES: std::ops::RangeInclusive<u32> = 10..=24;
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self { font_size: 13 }
+    }
+}
+
+impl UiConfig {
+    fn validate(&self) -> Result<(), String> {
+        if FONT_SIZES.contains(&self.font_size) {
+            return Ok(());
+        }
+        Err(format!(
+            "invalid [ui] font_size {}, expected {} to {}",
+            self.font_size,
+            FONT_SIZES.start(),
+            FONT_SIZES.end()
+        ))
+    }
+}
+
 /// Default number of rows per page.
 pub const DEFAULT_PAGE_SIZE: usize = 500;
 
@@ -324,6 +361,7 @@ pub fn parse(text: &str) -> Result<AppConfig, String> {
     let config: AppConfig =
         toml::from_str(text).map_err(|err| err.to_string().trim_end().to_owned())?;
     crate::theme::validate(&config.theme)?;
+    config.ui.validate()?;
     Ok(config)
 }
 
@@ -515,6 +553,28 @@ down = "ctrl+b""#
             serde_json::json!(false)
         );
         assert!(parse("[editor]\nbracketed_paste = \"yes\"").is_err());
+    }
+
+    #[test]
+    fn ui_font_size_is_checked() {
+        assert_eq!(parse("").unwrap().ui.font_size, 13);
+        assert_eq!(parse("[ui]").unwrap().ui.font_size, 13);
+        for size in [10, 24] {
+            let config = parse(&format!("[ui]\nfont_size = {size}")).unwrap();
+            assert_eq!(config.ui.font_size, size);
+            assert_eq!(
+                serde_json::to_value(&config.ui).unwrap(),
+                serde_json::json!({ "fontSize": size })
+            );
+        }
+        for size in ["0", "9", "25"] {
+            let err = parse(&format!("[ui]\nfont_size = {size}")).unwrap_err();
+            assert!(err.contains("expected 10 to 24"), "{err}");
+        }
+        assert!(parse("[ui]\nfont_size = -13").is_err());
+        assert!(parse("[ui]\nfont_size = 13.5").is_err());
+        assert!(parse("[ui]\nfont_size = \"13\"").is_err());
+        assert!(parse("[ui]\nfontsize = 13").is_err());
     }
 
     #[test]

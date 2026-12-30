@@ -18,7 +18,7 @@
   /* Off the scale: with 4 px the strip would cost a result row. */
   padding: 2px var(--space-2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   white-space: nowrap;
   color: var(--color-muted);
   background: none;
@@ -71,7 +71,7 @@
   display: flex;
   gap: var(--gap-group);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--color-muted);
   border-top: 1px solid var(--color-border);
 }
@@ -86,7 +86,7 @@
   align-items: center;
   gap: var(--gap-group);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--color-error);
   border-bottom: 1px solid var(--color-border);
 }
@@ -138,7 +138,7 @@
   align-content: center;
   gap: var(--space-1) var(--gap-group);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--color-muted);
   border-bottom: 1px solid var(--color-border);
 }
@@ -183,8 +183,8 @@
 }
 
 .rows {
-  /* At least the grid's header and one row, 22 px each. */
-  flex: 1 0 44px;
+  /* At least the grid's header and one row. */
+  flex: 1 0 calc(2 * var(--row-height));
   min-height: 0;
   display: flex;
 }

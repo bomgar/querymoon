@@ -111,13 +111,16 @@ Example with custom paths and colors, otherwise showing defaults: >toml
     enabled = true
     max_entries = 10000
 
+    [ui]
+    font_size = 13
+
     [theme]
     accent = "#c4a7e7"
 <
 Omit nvim to search PATH and common locations including Homebrew, MacPorts,
 Nix and ~/.local/bin. An explicit path must work. See |querymoon-keymaps|
-for [keymaps], |querymoon-editor| for paste and |querymoon-theme| for colors
-and motion. See |querymoon-results| for page limits, |querymoon-copy| for
+for [keymaps], |querymoon-editor| for paste and |querymoon-theme| for colors,
+text size and motion. See |querymoon-results| for page limits, |querymoon-copy| for
 format and header preferences and |querymoon-history| for retention.
 
 QUERYMOON_WORKING_DIR overrides working_dir for one launch. QUERYMOON_LOG
@@ -438,6 +441,12 @@ Nerd Fonts supply missing icons automatically. Example for init.lua: >lua
       vim.o.linespace = 2                   -- extra pixels
     end
 <
+                                                        *querymoon-font-size*
+Set font_size in [ui] to change the text outside the editor: the tree,
+results, headings, dialogs and status bar. It takes whole pixels from 10 to
+24 (default 13). Rows and controls grow with it. The editor keeps the size
+from 'guifont'. Restart the app to apply a change.
+
 Shape and blinking follow 'guicursor'. Set blinkwait, blinkon and blinkoff
 to nonzero values for a blinking mode. The cursor stays steady while typing
 and becomes hollow on focus loss. Set cursor_animation = "none" in [editor]

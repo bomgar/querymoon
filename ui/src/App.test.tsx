@@ -1,9 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App } from "./App";
 import { fakeEditorSource } from "./test/editorSource";
 import { workspaceInfo } from "./test/fixtures";
-import { fakeTreeBackend } from "./test/treeBackend";
+import { fakeTreeBackend, summary } from "./test/treeBackend";
 
 const noConnections = () => fakeTreeBackend([]).backend;
 
@@ -44,6 +44,29 @@ describe("App", () => {
       />,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("config file is invalid");
+  });
+
+  it("applies the configured font size to rows that are already shown", async () => {
+    let resolve: (info: ReturnType<typeof workspaceInfo>) => void = () => {};
+    const load = () =>
+      new Promise<ReturnType<typeof workspaceInfo>>((r) => {
+        resolve = r;
+      });
+    render(
+      <App
+        loadWorkspace={load}
+        editorStatus={fakeEditorSource().source}
+        treeBackend={fakeTreeBackend([summary("first"), summary("second")]).backend}
+      />,
+    );
+    const second = await screen.findByRole("treeitem", { name: /second/ });
+    const root = document.documentElement.style;
+    expect(second.style.top).toBe("22px");
+    expect(root.getPropertyValue("--row-height")).toBe("22px");
+    await act(async () => resolve(workspaceInfo({ ui: { fontSize: 20 } })));
+    expect(second.style.top).toBe("34px");
+    expect(root.getPropertyValue("--row-height")).toBe("34px");
+    expect(Number(root.getPropertyValue("--ui-scale"))).toBeCloseTo(20 / 13);
   });
 
   it("shows when the workspace cannot be loaded", async () => {

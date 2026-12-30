@@ -31,3 +31,7 @@ scrolling are unchanged.
 
 2026-12-23: The result grid pins row numbers and their header with CSS sticky
 positioning. The existing column-width state drives both the header and rows.
+
+2026-12-30: Rows are no longer always 22 px. All rows still share one height,
+but it follows `font_size` in `[ui]` (#280), rounded to whole pixels. Code
+computes it once and hands it to the virtualizer and, as `--row-height`, to CSS.

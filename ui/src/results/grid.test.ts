@@ -39,6 +39,17 @@ describe("grid helpers", () => {
     expect(rowNumberWidth(1000)).toBeGreaterThan(rowNumberWidth(9));
   });
 
+  it("scales column widths with the font size", () => {
+    const columns = [NUMBER_COLUMN, TEXT_COLUMN, { ...TEXT_COLUMN, name: "customer_id" }];
+    const cells = [["1", "x".repeat(500), "7"]];
+    expect(columnWidths(columns, cells, 2)).toEqual([
+      2 * 32 + 16,
+      2 * 344 + 16,
+      11 * 17 + SORT_INDICATOR_WIDTH + 16,
+    ]);
+    expect(rowNumberWidth(200_000, 2)).toBe(6 * 18 + 24);
+  });
+
   it("displays cells on one line and classifies them", () => {
     expect(display(null)).toBe("NULL");
     expect(display("a\nb\r\nc")).toBe("a↵b↵c");
