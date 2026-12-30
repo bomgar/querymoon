@@ -25,7 +25,8 @@
   pointer-events: none;
 }
 
-/* Fixed height, so headers side by side line up whatever buttons they hold. */
+/* Fixed height, so headers side by side line up whatever buttons they hold.
+   The shade sets the title apart from the toolbar below it. */
 .header {
   flex: none;
   box-sizing: border-box;
@@ -37,6 +38,8 @@
   padding: 0 var(--pane-inset);
   font-size: 11px;
   font-weight: 600;
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .title {
@@ -71,6 +74,7 @@
 /* Quiet until hovered: boxes would compete with the title. */
 .actions > button:not(:hover) {
   border-color: transparent;
+  background: none;
 }
 
 .body:has(> [role="tree"]) {

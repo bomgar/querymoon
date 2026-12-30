@@ -8,13 +8,15 @@
   flex: none;
   display: flex;
   gap: var(--space-1);
-  padding: 0 var(--pane-inset);
+  /* Apart from the rule below the heading. */
+  padding: var(--space-1) var(--pane-inset) 0;
   overflow-x: auto;
   border-bottom: 1px solid var(--color-border);
 }
 
 .tab {
-  padding: var(--space-1) var(--space-2);
+  /* Off the scale: with 4 px the strip would cost a result row. */
+  padding: 2px var(--space-2);
   font: inherit;
   font-size: 12px;
   white-space: nowrap;

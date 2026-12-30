@@ -5,13 +5,13 @@
 /* Panel sizes are percentages, so this panel's top is rarely on a whole pixel.
    WebKit then rounds a scroller and its sticky header differently, and rows show
    through above the header. The bottom is on a whole pixel, so stand the pane
-   there with a whole height; the background fills the fraction left at the top. */
+   there with a whole height; the heading's shade fills the fraction left at the top. */
 .snapped {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   height: 100%;
-  background: var(--color-surface);
+  background: var(--color-bg);
 }
 
 .snapped > * {

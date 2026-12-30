@@ -22,10 +22,10 @@ colorscheme and `[theme]` set neither.
 
 ## Consequences
 
-One token moves all pane edges together. Spacing groups the controls, so
-headings and toolbars need no rules between them. Stylelint-like enforcement
+One token moves all pane edges together. Stylelint-like enforcement
 is left out, so reviews check for literal spacing. Chrome takes slightly more
 room: at 1280 × 800 one editor line and one result row.
 
-Gaps alone did not show the groups inside a toolbar, so thin dividers separate
-them and controls that act as one are joined.
+Spacing alone did not carry the grouping. Pane headings keep a shade and a rule
+of their own to stand apart from the toolbar below, thin dividers separate the
+groups inside a toolbar, and controls that act as one are joined.
