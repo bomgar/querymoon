@@ -276,8 +276,8 @@ pub enum CursorAnimation {
 #[serde(default, deny_unknown_fields, rename_all(serialize = "camelCase"))]
 #[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))] // ts-rs ignores `rename_all(serialize)`.
 pub struct UiConfig {
-    /// Base text size outside the editor in points like `guifont`, within [`FONT_SIZES`].
-    /// Other text, rows and controls scale with it.
+    /// Text size outside the editor in points like `guifont`, within [`FONT_SIZES`].
+    /// Dialog titles, rows and controls scale with it.
     pub font_size: f64,
 }
 

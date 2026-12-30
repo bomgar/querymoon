@@ -27,15 +27,15 @@ describe("grid helpers", () => {
       [NUMBER_COLUMN, TEXT_COLUMN, { ...TEXT_COLUMN, name: "long" }],
       [["1", "Ada Lovelace", "x".repeat(500)]],
     );
-    expect(widths[0]).toBe(48);
-    expect(widths[1]).toBe(Math.round(12 * 7.5 + 16));
-    expect(widths[2]).toBe(360);
-    expect(columnWidths([{ ...TEXT_COLUMN, name: "c" }], [[null]])[0]).toBe(48);
+    expect(widths[0]).toBe(35 + 16);
+    expect(widths[1]).toBe(Math.round(12 * 8.1 + 16));
+    expect(widths[2]).toBe(373 + 16);
+    expect(columnWidths([{ ...TEXT_COLUMN, name: "c" }], [[null]])[0]).toBe(35 + 16);
     // A long header with short values still leaves room for the sort indicator.
     const header = columnWidths([{ ...TEXT_COLUMN, name: "customer_id" }], [["7"]])[0] ?? 0;
-    expect(header).toBe(Math.round(11 * 8.5 + SORT_INDICATOR_WIDTH + 16));
+    expect(header).toBe(Math.round(11 * 9.2 + SORT_INDICATOR_WIDTH + 16));
     expect(rowNumberWidth(0)).toBe(rowNumberWidth(9));
-    expect(rowNumberWidth(200_000)).toBe(6 * 9 + 24);
+    expect(rowNumberWidth(200_000)).toBe(Math.round(6 * 9.75 + 24));
     expect(rowNumberWidth(1000)).toBeGreaterThan(rowNumberWidth(9));
   });
 
@@ -43,11 +43,11 @@ describe("grid helpers", () => {
     const columns = [NUMBER_COLUMN, TEXT_COLUMN, { ...TEXT_COLUMN, name: "customer_id" }];
     const cells = [["1", "x".repeat(500), "7"]];
     expect(columnWidths(columns, cells, 2)).toEqual([
-      2 * 32 + 16,
-      2 * 344 + 16,
-      11 * 17 + SORT_INDICATOR_WIDTH + 16,
+      2 * 35 + 16,
+      2 * 373 + 16,
+      Math.round(11 * 18.4 + SORT_INDICATOR_WIDTH + 16),
     ]);
-    expect(rowNumberWidth(200_000, 2)).toBe(6 * 18 + 24);
+    expect(rowNumberWidth(200_000, 2)).toBe(6 * 19.5 + 24);
   });
 
   it("displays cells on one line and classifies them", () => {

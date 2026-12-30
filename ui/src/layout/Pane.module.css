@@ -36,7 +36,6 @@
   justify-content: space-between;
   gap: var(--gap-control);
   padding: 0 var(--pane-inset);
-  font-size: var(--text-xs);
   font-weight: 600;
   background: var(--color-bg);
   border-bottom: 1px solid var(--color-border);

@@ -59,7 +59,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
 }
 
 .field [data-kind="null"] {

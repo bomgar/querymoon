@@ -3,8 +3,6 @@
   min-height: 0;
   overflow: auto;
   outline: none;
-  /* The same as the result grid beside it. */
-  font-size: var(--text-sm);
   /* WebKitGTK (the Linux webview) still needs the prefixed property. */
   -webkit-user-select: none;
   user-select: none;
@@ -83,7 +81,6 @@
   margin-left: auto;
   padding-left: var(--space-2);
   color: var(--color-muted);
-  font-size: var(--text-xs);
   /* Long details (index columns and conditions) shrink before the label. */
   flex: 0 1000 auto;
   min-width: 0;

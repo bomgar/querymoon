@@ -33,7 +33,8 @@ used `ui-monospace, monospace`, which can be a different font from the editor's
   grid, row detail and result errors use it. Only the family is shared: the grid
   keeps its own 12px size, since a `guifont` size meant for code is usually too
   large for a dense table. Supersedes the font part of 0016 for monospace text;
-  panels keep the system UI font.
+  panels keep the system UI font. 2026-12-30: the grid no longer has its own
+  size. It uses the one text size of the UI, from `font_size` in `[ui]` (#280).
 - **Notices:** the font is vendored, not a package, so the license allowlist check
   does not see it; `just notices` appends its `OFL.txt` to the third-party
   notices. Rejected: `@fontsource/jetbrains-mono` (an npm dependency only for

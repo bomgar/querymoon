@@ -7,12 +7,12 @@
 }
 .content {
   /* The sticky header: a line of text, its padding and border. */
-  --plan-header: calc(17px * var(--ui-scale) + 9px);
+  --plan-header: calc(18px * var(--ui-scale) + 9px);
   display: flex;
   /* At least the header and one node. */
   flex: 1 0 calc(2 * var(--plan-header) - 2px);
   min-height: 0;
-  font: var(--text-sm) var(--font-mono);
+  font-family: var(--font-mono);
 }
 .scroll {
   flex: 1;

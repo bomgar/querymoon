@@ -10,16 +10,16 @@ export function shouldFetchMore(end: number, total: number, prefetch = PREFETCH_
 }
 
 /** Text widths at the default font size; `scale` below adapts them (see uiSizes.ts). */
-const CHAR_WIDTH = 7.5;
+const CHAR_WIDTH = 8.1;
 const PADDING = 16;
 /** Limits of the text's width; the padding comes on top and does not scale. */
-const MIN_CONTENT = 32;
-const MAX_CONTENT = 344;
+const MIN_CONTENT = 35;
+const MAX_CONTENT = 373;
 /** Rows sampled to size columns. */
 const SAMPLE = 200;
 
 /** Header names are bold UI text, a little wider per character than the cells. */
-const HEADER_CHAR_WIDTH = 8.5;
+const HEADER_CHAR_WIDTH = 9.2;
 /** Room for the sort indicator and gap next to a header name. */
 export const SORT_INDICATOR_WIDTH = 16;
 
@@ -41,7 +41,7 @@ export function columnWidths(columns: ResultColumn[], rows: Cell[][], scale = 1)
 /** Width of the row-number column for `total` rows (generous: digits in the UI
  * font can be wider than in the grid's monospace font). */
 export function rowNumberWidth(total: number, scale = 1): number {
-  return Math.round(Math.max(3, String(Math.max(1, total)).length) * 9 * scale + 24);
+  return Math.round(Math.max(3, String(Math.max(1, total)).length) * 9.75 * scale + 24);
 }
 
 /** A cell's text in the grid: one line (line breaks shown as ↵). */

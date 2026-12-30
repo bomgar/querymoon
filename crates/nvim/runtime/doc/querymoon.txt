@@ -445,9 +445,8 @@ Nerd Fonts supply missing icons automatically. Example for init.lua: >lua
 Set font_size in [ui] to change the text outside the editor: the tree,
 results, headings, dialogs and status bar. It takes points from 7.5 to 18
 (default 9.75). Rows and controls grow with it. The editor keeps the size
-from 'guifont', also in points. font_size is the size of dialog text. The
-tree, results and toolbars are slightly smaller. Restart the app to apply
-a change.
+from 'guifont', also in points: the same number gives the same text size.
+Only dialog titles are larger. Restart the app to apply a change.
 
 Shape and blinking follow 'guicursor'. Set blinkwait, blinkon and blinkoff
 to nonzero values for a blinking mode. The cursor stays steady while typing

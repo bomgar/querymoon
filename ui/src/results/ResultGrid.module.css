@@ -3,7 +3,6 @@
   min-height: 0;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
   /* The grid has its own selection and copy; native text selection would
      highlight the text of rows selected with Shift+click. */
   -webkit-user-select: none;
