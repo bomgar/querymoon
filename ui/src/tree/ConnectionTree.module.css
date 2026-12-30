@@ -27,9 +27,9 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--gap-icon);
   height: 22px;
-  padding-right: 8px;
+  padding-right: var(--pane-inset);
   white-space: nowrap;
   cursor: default;
 }
@@ -79,7 +79,7 @@
 
 .detail {
   margin-left: auto;
-  padding-left: 8px;
+  padding-left: var(--space-2);
   color: var(--color-muted);
   font-size: 11px;
   /* Long details (index columns and conditions) shrink before the label. */
@@ -108,12 +108,12 @@
 
 .empty {
   margin: 0;
-  padding: 12px;
+  padding: var(--pane-inset);
   color: var(--color-muted);
 }
 
 .empty p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 [data-active] .label {

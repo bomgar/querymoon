@@ -1,8 +1,8 @@
 .bar {
   flex: none;
   display: flex;
-  gap: 12px;
-  padding: 2px 8px;
+  gap: var(--gap-control);
+  padding: var(--space-1) var(--pane-inset);
   font-size: 11px;
   border-top: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -14,16 +14,18 @@
 
 .log {
   display: flex;
-  gap: 8px;
-  margin-left: auto;
+  gap: var(--gap-control);
+  /* Take back the border's height: the bar must not grow, and resize the
+     editor, when the button appears. */
+  margin: -1px 0 -1px auto;
   border-color: transparent;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
 }
 
 .log span {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--gap-icon);
 }
 
 .errors {

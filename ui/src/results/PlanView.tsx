@@ -154,19 +154,40 @@ export function PlanView({ plan }: { plan: ExecutionPlan }) {
   return (
     <div className={results.set}>
       <div className={`${results.toolbar} ${styles.tools}`}>
-        {plan.planningMs !== null && <span>Planning {plan.planningMs} ms</span>}
-        {plan.executionMs !== null && <span>Execution {plan.executionMs} ms</span>}
+        {(plan.planningMs !== null || plan.executionMs !== null) && (
+          <div className="toolbar-group">
+            {plan.planningMs !== null && <span>Planning {plan.planningMs} ms</span>}
+            {plan.executionMs !== null && <span>Execution {plan.executionMs} ms</span>}
+          </div>
+        )}
         <span role="status">{notice}</span>
         {help.button}
-        <button type="button" disabled={!hasTree} aria-pressed={!raw} onClick={() => setRaw(false)}>
-          Tree
-        </button>
-        <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
-          Raw
-        </button>
-        <button type="button" onClick={() => copy(plan.raw)}>
-          Copy plan
-        </button>
+        <div className="toolbar-group">
+          <div className="button-group">
+            <button
+              type="button"
+              className="toolbar-button"
+              disabled={!hasTree}
+              aria-pressed={!raw}
+              onClick={() => setRaw(false)}
+            >
+              Tree
+            </button>
+            <button
+              type="button"
+              className="toolbar-button"
+              aria-pressed={raw}
+              onClick={() => setRaw(true)}
+            >
+              Raw
+            </button>
+          </div>
+        </div>
+        <div className="toolbar-group">
+          <button type="button" className="toolbar-button" onClick={() => copy(plan.raw)}>
+            Copy plan
+          </button>
+        </div>
       </div>
       {!hasTree && !plan.warning && (
         <p className="placeholder">SQLite reported no query plan operations.</p>

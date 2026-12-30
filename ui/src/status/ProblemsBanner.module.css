@@ -1,6 +1,6 @@
 .banner {
   flex: none;
-  padding: 6px 8px;
+  padding: var(--section-inset) var(--pane-inset);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-warning-bg);
   color: var(--color-warning-fg);
@@ -8,5 +8,6 @@
 
 .banner ul {
   margin: 0;
+  /* Room for the bullets. */
   padding-left: 18px;
 }

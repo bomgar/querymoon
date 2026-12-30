@@ -1,4 +1,5 @@
 import type { ExportFormat } from "../backend";
+import { FormSelect } from "../connections/Field";
 import { changedCells, editedRows, type RunState, type StatementState } from "./model";
 import styles from "./ResultsPane.module.css";
 import { type CopyPayload, copyPayload, describeSelection, type Selection } from "./selection";
@@ -53,21 +54,25 @@ function EditControls({
   }
   if (editability.type === "readOnly") {
     return (
-      <span className={styles.editState} title={editability.reason}>
-        Read-only
-      </span>
+      <div className="toolbar-group">
+        <span className={styles.editState} title={editability.reason}>
+          Read-only
+        </span>
+      </div>
     );
   }
   const changed = changedCells(statement.edit);
   if (changed === 0 && !previewing) {
     return (
-      <span className={styles.editState} title={`${editability.table}: ${EDIT_HELP}`}>
-        Editable
-      </span>
+      <div className="toolbar-group">
+        <span className={styles.editState} title={`${editability.table}: ${EDIT_HELP}`}>
+          Editable
+        </span>
+      </div>
     );
   }
   return (
-    <>
+    <div className="toolbar-group">
       <span className={`${styles.editState} ${styles.editStateChanged}`}>
         {previewing
           ? "Review the changes in the editor"
@@ -92,7 +97,7 @@ function EditControls({
       >
         Cancel
       </button>
-    </>
+    </div>
   );
 }
 
@@ -137,68 +142,71 @@ export function ResultToolbar({
   return (
     <div className={styles.toolbar} role="toolbar" aria-label="Result actions">
       {help}
-      <button
-        type="button"
-        className="toolbar-button"
-        disabled={selection.type === "none"}
-        title="Copy the selection (y or Ctrl+C in the grid)"
-        onClick={copy}
-      >
-        Copy
-      </button>
-      <label>
-        as{" "}
-        <select
-          aria-label="Copy format"
-          value={settings.copyFormat}
-          onChange={(e) => results.changeSettings({ copyFormat: e.target.value as ExportFormat })}
-        >
-          {FORMATS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={settings.header}
-          onChange={(e) => results.changeSettings({ header: e.target.checked })}
-        />{" "}
-        Header row
-      </label>
-      <span className="toolbar-separator" />
-      <span>Export</span>
-      {FORMATS.map((f) => (
-        <button
-          key={f.value}
-          type="button"
-          className="toolbar-button"
-          disabled={exporting !== null || !statement.readOnly}
-          title={
-            statement.readOnly
-              ? `Run the statement again${statement.sort ? " (sorted)" : ""} and save all rows as ${f.label}`
-              : NOT_EXPORTED
-          }
-          onClick={() => startExport(f.value)}
-        >
-          {f.label}
-        </button>
-      ))}
-      {exporting && (
-        <>
-          <span>Exporting… {exporting.rows.toLocaleString("en-US")} rows</span>
+      <div className="toolbar-group">
+        <div className="button-group">
           <button
             type="button"
             className="toolbar-button"
-            onClick={() => results.cancelExport(run.runId, index)}
+            disabled={selection.type === "none"}
+            title="Copy the selection (y or Ctrl+C in the grid)"
+            onClick={copy}
           >
-            Cancel export
+            Copy
           </button>
-        </>
-      )}
-      <span className="toolbar-separator" />
+          <FormSelect
+            aria-label="Copy format"
+            value={settings.copyFormat}
+            onChange={(e) => results.changeSettings({ copyFormat: e.target.value as ExportFormat })}
+          >
+            {FORMATS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </FormSelect>
+        </div>
+        <label>
+          <input
+            type="checkbox"
+            checked={settings.header}
+            onChange={(e) => results.changeSettings({ header: e.target.checked })}
+          />{" "}
+          Header row
+        </label>
+      </div>
+      <div className="toolbar-group">
+        <span>Export</span>
+        <div className="button-group">
+          {FORMATS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              className="toolbar-button"
+              disabled={exporting !== null || !statement.readOnly}
+              title={
+                statement.readOnly
+                  ? `Run the statement again${statement.sort ? " (sorted)" : ""} and save all rows as ${f.label}`
+                  : NOT_EXPORTED
+              }
+              onClick={() => startExport(f.value)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {exporting && (
+          <>
+            <span>Exporting… {exporting.rows.toLocaleString("en-US")} rows</span>
+            <button
+              type="button"
+              className="toolbar-button"
+              onClick={() => results.cancelExport(run.runId, index)}
+            >
+              Cancel export
+            </button>
+          </>
+        )}
+      </div>
       <EditControls run={run} statement={statement} index={index} results={results} />
       {run.status === "running" && (
         <button
@@ -209,7 +217,9 @@ export function ResultToolbar({
           Cancel query
         </button>
       )}
-      <span className={styles.toolbarInfo}>{info}</span>
+      <span className={styles.toolbarInfo} title={info || undefined}>
+        {info}
+      </span>
     </div>
   );
 }

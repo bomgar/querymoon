@@ -1,6 +1,3 @@
-.tools {
-  flex-wrap: wrap;
-}
 .tools [role="status"] {
   margin-right: auto;
 }
@@ -10,7 +7,8 @@
 }
 .content {
   display: flex;
-  flex: 1;
+  /* At least the header and one node. */
+  flex: 1 0 50px;
   min-height: 0;
   font: 12px var(--font-mono);
 }
@@ -71,12 +69,12 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: 8px;
+  padding: var(--section-inset) var(--pane-inset);
   font: inherit;
   user-select: text;
 }
 .scroll pre {
-  margin: 8px;
+  margin: var(--section-inset) var(--pane-inset);
   user-select: text;
 }
 

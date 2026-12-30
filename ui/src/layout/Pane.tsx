@@ -8,11 +8,13 @@ export type PaneProps = {
   pane?: PaneId;
   /** Secondary information shown at the right of the header. */
   detail?: ReactNode;
+  /** Buttons at the right end of the header. */
+  actions?: ReactNode;
   children?: ReactNode;
 };
 
 /** A titled region of the main window. */
-export function Pane({ pane, title, detail, children }: PaneProps) {
+export function Pane({ pane, title, detail, actions, children }: PaneProps) {
   const region = useRef<HTMLElement>(null);
   // Read before the commit: removing the focused element moves focus to the body.
   const hadFocus = region.current?.contains(document.activeElement);
@@ -31,8 +33,9 @@ export function Pane({ pane, title, detail, children }: PaneProps) {
   return (
     <section ref={region} data-pane={pane} tabIndex={-1} className={styles.pane} aria-label={title}>
       <header className={styles.header}>
-        <span>{title}</span>
+        <span className={styles.title}>{title}</span>
         {detail !== undefined && <span className={styles.detail}>{detail}</span>}
+        {actions !== undefined && <div className={styles.actions}>{actions}</div>}
       </header>
       <div className={styles.body}>{children}</div>
     </section>

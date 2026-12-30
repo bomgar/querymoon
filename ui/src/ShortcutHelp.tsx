@@ -59,7 +59,7 @@ export function useShortcutHelp(
       <>
         <button
           type="button"
-          className={tree ? "pane-button" : "toolbar-button"}
+          className="pane-button"
           aria-label={title}
           title={`${title} (?)`}
           onClick={show}

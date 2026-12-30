@@ -6,14 +6,28 @@
   border-left: 1px solid var(--color-border);
 }
 
+/* As tall as the grid's header row beside it, so their rules form one line. */
 .header {
   flex: none;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 2px 8px;
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 var(--pane-inset);
   font-weight: 600;
   border-bottom: 1px solid var(--color-border);
+}
+
+/* The regular button is taller than the row. */
+.header button {
+  height: 18px;
+  /* Lines the icon, not its invisible box, up with the inset. */
+  margin-right: calc((12px - var(--control-height)) / 2);
+}
+
+.header button:not(:hover) {
+  border-color: transparent;
 }
 
 .fields {
@@ -25,13 +39,13 @@
 }
 
 .field {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--pane-inset);
   border-bottom: 1px solid var(--color-border);
 }
 
 .field dt {
   display: flex;
-  gap: 8px;
+  gap: var(--gap-control);
   font-weight: 600;
 }
 
@@ -41,7 +55,7 @@
 }
 
 .field dd {
-  margin: 2px 0 0;
+  margin: var(--space-1) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);

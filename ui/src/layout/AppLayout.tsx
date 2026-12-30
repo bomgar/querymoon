@@ -26,7 +26,7 @@ export function AppLayout({ tree, editor, results }: AppLayoutProps) {
           </Panel>
           <Separator className={`${styles.separator} ${styles.separatorHorizontal}`} />
           <Panel id="results" defaultSize="32" minSize={80}>
-            {results}
+            <div className={styles.snapped}>{results}</div>
           </Panel>
         </Group>
       </Panel>

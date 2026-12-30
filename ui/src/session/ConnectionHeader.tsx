@@ -27,7 +27,7 @@ function TransactionBadge({ state }: { state: SessionState }) {
   switch (state.transaction) {
     case "active":
       return (
-        <span className={styles.badge} role="status">
+        <span className={styles.badge} role="status" title="Commit or roll back to end it">
           Transaction open
         </span>
       );
@@ -118,49 +118,52 @@ function ConnectionStrip({
   const idle = state.transaction === "idle";
   return (
     <div className={styles.header} role="toolbar" aria-label="Connection">
-      <span className={styles.name} title={`Connection ${state.connectionId}`}>
-        {state.label}
-      </span>
-      {state.database !== null && (
-        <span className={styles.database} title="Database (switch it in the tree)">
-          {state.database}
+      <span className={styles.connection}>
+        <span className={styles.name} title={`Connection ${state.connectionId}`}>
+          {state.label}
         </span>
-      )}
-      <span className="toolbar-separator" />
-      <label
-        title={
-          state.autoCommit
-            ? "Every statement commits on its own"
-            : "A run opens a transaction; it stays open until Commit or Rollback"
-        }
-      >
-        <input
-          type="checkbox"
-          checked={state.autoCommit}
-          disabled={busy}
-          onChange={(e) => act(() => backend.setAutoCommit(state.connectionId, e.target.checked))}
-        />{" "}
-        Auto-commit
-      </label>
-      <TransactionBadge state={state} />
-      <button
-        type="button"
-        className="toolbar-button"
-        disabled={busy || state.transaction !== "active"}
-        title={noCommitHint(state) ?? "Commit the open transaction"}
-        onClick={() => end("commit")}
-      >
-        Commit
-      </button>
-      <button
-        type="button"
-        className="toolbar-button"
-        disabled={busy || idle}
-        title="Roll back the open transaction"
-        onClick={() => end("rollback")}
-      >
-        Rollback
-      </button>
+        {state.database !== null && (
+          <span className={styles.database} title="Database (switch it in the tree)">
+            {state.database}
+          </span>
+        )}
+      </span>
+      <div className={`toolbar-group ${styles.controls}`}>
+        <label
+          title={
+            state.autoCommit
+              ? "Every statement commits on its own"
+              : "A run opens a transaction; it stays open until Commit or Rollback"
+          }
+        >
+          <input
+            type="checkbox"
+            checked={state.autoCommit}
+            disabled={busy}
+            onChange={(e) => act(() => backend.setAutoCommit(state.connectionId, e.target.checked))}
+          />{" "}
+          Auto-commit
+        </label>
+        <TransactionBadge state={state} />
+        <button
+          type="button"
+          className="toolbar-button"
+          disabled={busy || state.transaction !== "active"}
+          title={noCommitHint(state) ?? "Commit the open transaction"}
+          onClick={() => end("commit")}
+        >
+          Commit
+        </button>
+        <button
+          type="button"
+          className="toolbar-button"
+          disabled={busy || idle}
+          title="Roll back the open transaction"
+          onClick={() => end("rollback")}
+        >
+          Rollback
+        </button>
+      </div>
       {error && (
         <span className={styles.error} role="alert" title={error}>
           {error}

@@ -29,6 +29,36 @@
   --color-search-current-fg: #1c1917;
 }
 
+/*
+ * Spacing and sizes, independent of the colorscheme. The scale follows Radix
+ * Themes; the numbers are steps. Use the role tokens for recurring
+ * relationships and the scale for local spacing (see docs/architecture.md).
+ */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 40px;
+  --space-8: 48px;
+  --space-9: 64px;
+
+  /* Parts of one control, controls in a group, independent groups. */
+  --gap-icon: var(--space-1);
+  --gap-control: var(--space-2);
+  --gap-group: var(--space-4);
+  /* Horizontal pane edges, vertical section padding. */
+  --pane-inset: var(--space-3);
+  --section-inset: var(--space-2);
+
+  /* Dimensions, not spacing: these are not on the scale. */
+  --heading-height: 30px;
+  --toolbar-height: 36px;
+  --control-height: 24px;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --color-bg: #16181d;
@@ -62,7 +92,7 @@ body,
 
 .placeholder {
   margin: 0;
-  padding: 12px;
+  padding: var(--pane-inset);
   color: var(--color-muted);
 }
 
@@ -96,24 +126,56 @@ button.danger {
   color: var(--color-error);
 }
 
+/* A square button holding only an icon. */
 .pane-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   box-sizing: border-box;
-  max-height: 19px;
-  padding: 0 6px;
-  line-height: 14px;
-  font-size: 13px;
-  text-transform: none;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
 }
 
 .toolbar-button {
-  padding: 1px 8px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  white-space: nowrap;
 }
 
-.toolbar-separator {
-  width: 1px;
-  height: 16px;
-  margin: 0 4px;
-  background: var(--color-border);
+/* Related controls; the toolbar puts the wider --gap-group between groups. */
+.toolbar-group {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--gap-control);
+  white-space: nowrap;
+}
+
+/* A divider in the middle of the gap before a group. */
+.toolbar-group:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--gap-group) / -2);
+  height: var(--space-4);
+  border-left: 1px solid var(--color-border);
+}
+
+.toolbar-group label {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-icon);
+}
+
+/* The browser's own margin would add to the gap. */
+.toolbar-group input[type="checkbox"] {
+  margin: 0;
 }
 
 /* ---- Dialog actions and forms ---- */
@@ -197,6 +259,36 @@ button.danger {
   justify-self: end;
   margin-inline-end: 7px;
   pointer-events: none;
+}
+
+/* Controls joined into one, such as an action and its format. */
+.button-group {
+  flex: none;
+  display: flex;
+}
+
+/* Neighbours share one border; the hovered or focused one shows all of its own. */
+.button-group > :not(:first-child) {
+  margin-left: -1px;
+}
+
+.button-group > :is(:hover, :focus-within) {
+  z-index: 1;
+}
+
+.button-group > * {
+  position: relative;
+}
+
+.button-group > :not(:first-child),
+.button-group > :not(:first-child) > select {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.button-group > :not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .form-file {

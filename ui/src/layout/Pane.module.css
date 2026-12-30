@@ -25,22 +25,30 @@
   pointer-events: none;
 }
 
-/* Fixed height, so headers side by side line up whatever buttons they hold. */
+/* Fixed height, so headers side by side line up whatever buttons they hold.
+   The shade sets the title apart from the toolbar below it. */
 .header {
   flex: none;
   box-sizing: border-box;
-  height: 25px;
+  height: var(--heading-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 8px;
+  gap: var(--gap-control);
+  padding: 0 var(--pane-inset);
   font-size: 11px;
   font-weight: 600;
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Gives way last, so the buttons stay inside the narrowest pane. */
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--color-muted);
-  border-bottom: 1px solid var(--color-border);
 }
 
 .body {
@@ -49,13 +57,29 @@
   overflow: auto;
 }
 
+/* The ratio is huge because a fraction of a pixel would cut the title. */
 .detail {
+  flex: 0 1000000 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 400;
-  letter-spacing: normal;
-  text-transform: none;
+  color: var(--color-muted);
+}
+
+/* Apart from the detail, whose overflow would clip focus outlines. */
+.actions {
+  flex: none;
+  display: flex;
+  /* Lines the icons, not their invisible boxes, up with the inset; on the left,
+     the box counts towards the gap to the title. */
+  margin: 0 calc((12px - var(--control-height)) / 2);
+}
+
+/* Quiet until hovered: boxes would compete with the title. */
+.actions > button:not(:hover) {
+  border-color: transparent;
+  background: none;
 }
 
 .body:has(> [role="tree"]) {
