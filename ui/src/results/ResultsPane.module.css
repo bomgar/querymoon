@@ -50,6 +50,12 @@
   flex-direction: column;
 }
 
+/* Never smaller than the toolbar and the least of the rows below it. When a low
+   pane cannot hold that, the pane scrolls instead of hiding every row. */
+.body:has(> .set) {
+  flex: 1 0 auto;
+}
+
 .error {
   margin: var(--section-inset) var(--pane-inset);
   padding: var(--space-2);
@@ -115,8 +121,7 @@
   /* Shared tint for grid rows and plan nodes, including opaque cells. */
   --row-hover: color-mix(in srgb, var(--color-accent) 12%, transparent);
   --row-hover-image: linear-gradient(var(--row-hover), var(--row-hover));
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -178,7 +183,8 @@
 }
 
 .rows {
-  flex: 1;
+  /* At least the grid's header and one row, 22 px each. */
+  flex: 1 0 44px;
   min-height: 0;
   display: flex;
 }

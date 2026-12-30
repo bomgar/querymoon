@@ -34,7 +34,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--gap-group);
+  gap: var(--gap-control);
   padding: 0 var(--pane-inset);
   font-size: 11px;
   font-weight: 600;
@@ -42,8 +42,11 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+/* Gives way last, so the buttons stay inside the narrowest pane. */
 .title {
-  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -54,7 +57,9 @@
   overflow: auto;
 }
 
+/* The ratio is huge because a fraction of a pixel would cut the title. */
 .detail {
+  flex: 0 1000000 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -66,9 +71,9 @@
 .actions {
   flex: none;
   display: flex;
-  gap: var(--space-1);
-  /* Lines the icons, not their invisible boxes, up with the inset. */
-  margin-right: calc((12px - var(--control-height)) / 2);
+  /* Lines the icons, not their invisible boxes, up with the inset; on the left,
+     the box counts towards the gap to the title. */
+  margin: 0 calc((12px - var(--control-height)) / 2);
 }
 
 /* Quiet until hovered: boxes would compete with the title. */
