@@ -53,8 +53,8 @@
   --pane-inset: var(--space-3);
   --section-inset: var(--space-2);
 
-  /* `font_size` in [ui] relative to 13 px, and the height of tree and result
-     rows. The app sets both (ui/src/uiSizes.ts). */
+  /* `font_size` in [ui] relative to its default (13 px), and the
+     height of tree and result rows. The app sets both (ui/src/uiSizes.ts). */
   --ui-scale: 1;
   --row-height: 22px;
 

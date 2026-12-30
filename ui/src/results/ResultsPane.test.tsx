@@ -128,7 +128,7 @@ describe("ResultsPane", () => {
     expect(screen.queryByText("1", { selector: 'th[scope="row"]' })).not.toBeInTheDocument();
   });
 
-  it.each([10, 24])("pages and scrolls by the row height at font size %i", async (fontSize) => {
+  it.each([7.5, 18])("pages and scrolls by the row height at font size %d", async (fontSize) => {
     const sizes = uiSizes(fontSize);
     const height = sizes.rowHeight;
     const fake = fakeResultsSource();

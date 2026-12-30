@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Contents of `config.toml`. Every field is optional; unknown keys are rejected so
 /// typos are reported instead of silently ignored.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
     /// Where connections and SQL files live. Absolute or `~/...`.
@@ -271,22 +271,23 @@ pub enum CursorAnimation {
 }
 
 /// `[ui]` settings, sent to the frontend.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default, deny_unknown_fields, rename_all(serialize = "camelCase"))]
 #[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))] // ts-rs ignores `rename_all(serialize)`.
 pub struct UiConfig {
-    /// Base text size outside the editor in pixels, within [`FONT_SIZES`].
+    /// Base text size outside the editor in points like `guifont`, within [`FONT_SIZES`].
     /// Other text, rows and controls scale with it.
-    pub font_size: u32,
+    pub font_size: f64,
 }
 
 /// The accepted values of [`UiConfig::font_size`].
-pub const FONT_SIZES: std::ops::RangeInclusive<u32> = 10..=24;
+pub const FONT_SIZES: std::ops::RangeInclusive<f64> = 7.5..=18.0;
 
 impl Default for UiConfig {
     fn default() -> Self {
-        Self { font_size: 13 }
+        // 13 px, the size the stylesheets are written for.
+        Self { font_size: 9.75 }
     }
 }
 
@@ -346,7 +347,7 @@ impl ResultsConfig {
 
 /// Outcome of loading the config: the config to use, and a problem to report if the
 /// file existed but could not be used (the defaults are used in that case).
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct LoadedConfig {
     pub config: AppConfig,
     pub problem: Option<String>,
@@ -557,22 +558,25 @@ down = "ctrl+b""#
 
     #[test]
     fn ui_font_size_is_checked() {
-        assert_eq!(parse("").unwrap().ui.font_size, 13);
-        assert_eq!(parse("[ui]").unwrap().ui.font_size, 13);
-        for size in [10, 24] {
+        assert_eq!(parse("").unwrap().ui, UiConfig { font_size: 9.75 });
+        assert_eq!(parse("[ui]").unwrap().ui, UiConfig { font_size: 9.75 });
+        for (size, expected) in [("7.5", 7.5), ("13", 13.0), ("18", 18.0)] {
             let config = parse(&format!("[ui]\nfont_size = {size}")).unwrap();
-            assert_eq!(config.ui.font_size, size);
+            assert_eq!(
+                config.ui,
+                UiConfig {
+                    font_size: expected
+                }
+            );
             assert_eq!(
                 serde_json::to_value(&config.ui).unwrap(),
-                serde_json::json!({ "fontSize": size })
+                serde_json::json!({ "fontSize": expected })
             );
         }
-        for size in ["0", "9", "25"] {
+        for size in ["0", "7.4", "18.5", "-13", "nan", "inf"] {
             let err = parse(&format!("[ui]\nfont_size = {size}")).unwrap_err();
-            assert!(err.contains("expected 10 to 24"), "{err}");
+            assert!(err.contains("expected 7.5 to 18"), "{err}");
         }
-        assert!(parse("[ui]\nfont_size = -13").is_err());
-        assert!(parse("[ui]\nfont_size = 13.5").is_err());
         assert!(parse("[ui]\nfont_size = \"13\"").is_err());
         assert!(parse("[ui]\nfontsize = 13").is_err());
     }

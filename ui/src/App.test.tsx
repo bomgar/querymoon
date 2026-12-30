@@ -63,7 +63,7 @@ describe("App", () => {
     const root = document.documentElement.style;
     expect(second.style.top).toBe("22px");
     expect(root.getPropertyValue("--row-height")).toBe("22px");
-    await act(async () => resolve(workspaceInfo({ ui: { fontSize: 20 } })));
+    await act(async () => resolve(workspaceInfo({ ui: { fontSize: 15 } })));
     expect(second.style.top).toBe("34px");
     expect(root.getPropertyValue("--row-height")).toBe("34px");
     expect(Number(root.getPropertyValue("--ui-scale"))).toBeCloseTo(20 / 13);

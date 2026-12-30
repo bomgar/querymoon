@@ -25,7 +25,7 @@ pub enum WorkingDirSource {
 }
 
 /// The resolved workspace, as sent to the frontend.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
@@ -96,7 +96,7 @@ pub fn ensure_dir(dir: &Path, problems: &mut Vec<String>) {
 }
 
 /// Everything resolved at startup.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
     pub info: WorkspaceInfo,
     /// The config in effect (defaults if the file was missing or invalid).
@@ -285,14 +285,14 @@ mod tests {
         std::fs::create_dir_all(&cfg).unwrap();
         std::fs::write(
             cfg.join("config.toml"),
-            "working_dir = \"~/work\"\nnvim = \"~/bin/nvim\"\n[ui]\nfont_size = 16",
+            "working_dir = \"~/work\"\nnvim = \"~/bin/nvim\"\n[ui]\nfont_size = 12.5",
         )
         .unwrap();
         let loaded = load(env_in(home.path(), &[]), None).unwrap();
         assert_eq!(loaded.config.nvim.as_deref(), Some("~/bin/nvim"));
         assert_eq!(loaded.dirs.home, home.path());
         let info = loaded.info;
-        assert_eq!(info.ui.font_size, 16);
+        assert_eq!(info.ui, config::UiConfig { font_size: 12.5 });
         assert_eq!(info.working_dir, "~/work");
         assert_eq!(info.working_dir_source, WorkingDirSource::Config);
         assert!(home.path().join("work").is_dir());
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(json["workingDirPath"], "/home/u/w");
         assert_eq!(json["workingDirSource"], "env");
         assert_eq!(json["configFile"], "~/c");
-        assert_eq!(json["ui"]["fontSize"], 13);
+        assert_eq!(json["ui"]["fontSize"], 9.75);
         assert_eq!(json["problems"][0], "p");
     }
 }

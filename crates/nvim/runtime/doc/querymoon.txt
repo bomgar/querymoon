@@ -112,7 +112,7 @@ Example with custom paths and colors, otherwise showing defaults: >toml
     max_entries = 10000
 
     [ui]
-    font_size = 13
+    font_size = 9.75
 
     [theme]
     accent = "#c4a7e7"
@@ -443,9 +443,11 @@ Nerd Fonts supply missing icons automatically. Example for init.lua: >lua
 <
                                                         *querymoon-font-size*
 Set font_size in [ui] to change the text outside the editor: the tree,
-results, headings, dialogs and status bar. It takes whole pixels from 10 to
-24 (default 13). Rows and controls grow with it. The editor keeps the size
-from 'guifont'. Restart the app to apply a change.
+results, headings, dialogs and status bar. It takes points from 7.5 to 18
+(default 9.75). Rows and controls grow with it. The editor keeps the size
+from 'guifont', also in points: font_size = 13 gives the tree the text size
+of an editor with h13. Results and toolbars are slightly smaller. Restart
+the app to apply a change.
 
 Shape and blinking follow 'guicursor'. Set blinkwait, blinkon and blinkoff
 to nonzero values for a blinking mode. The cursor stays steady while typing

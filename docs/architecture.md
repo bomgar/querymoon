@@ -454,8 +454,8 @@ and `--control-height`. Borders, outlines, icons, tree indentation, cell padding
 Neovim cells keep their own dimensions.
 
 Text sizes (`--text-xs` to `--text-lg`) and those heights scale with `--ui-scale`,
-`font_size` in `[ui]` relative to its default of 13 px. Spacing does not. `App` takes the
-setting from `WorkspaceInfo`, and `uiSizes.ts` derives the scale and the whole-pixel row
+`font_size` in `[ui]` (points, like `guifont`) relative to its default of 9.75 pt (13 px).
+Spacing does not. `App` takes the setting from `WorkspaceInfo`, and `uiSizes.ts` derives the scale and the whole-pixel row
 height. It sets both as CSS variables and provides them to the virtualizer and the column
 widths through `UiSizesContext`, so code and CSS use the same row height
 ([ADR 0041](decisions/0041-virtual-rows.md)). Use the tokens instead of literal font sizes.
