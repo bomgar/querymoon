@@ -1439,6 +1439,39 @@ describe("ResultsPane", () => {
       expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     });
 
+    it.each([
+      {
+        outcome: "a failure",
+        event: { type: "editsFailed", id: 1, runId: 1, index: 0, row: 0, message: "conflict" },
+        shown: "conflict",
+      },
+      {
+        outcome: "a save",
+        event: {
+          type: "editsApplied",
+          id: 1,
+          runId: 1,
+          index: 0,
+          committed: true,
+          message: "pg: saved 1 row",
+        },
+        shown: "pg: saved 1 row",
+      },
+    ] satisfies { outcome: string; event: QueryEvent; shown: string }[])(
+      "shows $outcome instead of why a cell was locked meanwhile",
+      async ({ event, shown }) => {
+        const { fake, grid } = await editable();
+        await saveFirst(grid);
+        fake.push({ type: "editsApplying", id: 1, runId: 1, index: 0 });
+        fireEvent.click(screen.getByText("b"));
+        fireEvent.keyDown(grid, { key: "i" });
+        expect(screen.getByText("The changes are being saved")).toBeInTheDocument();
+        fake.push(event);
+        expect(await screen.findByText(shown)).toBeInTheDocument();
+        expect(screen.queryByText("The changes are being saved")).toBeNull();
+      },
+    );
+
     it("reloads in the current sort and tells a failed reload from a failed save", async () => {
       const { fake, grid } = await editable();
       const sorted: SingleResult = {

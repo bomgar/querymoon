@@ -115,11 +115,16 @@ function RowsView({
       ?.focus({ preventScroll: true });
   };
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
-  const [notice, setNotice] = useState<string | null>(null);
   const columns = statement.columns ?? [];
   const [order, setOrder] = useState<number[]>(() => columns.map((_, i) => i));
   const { loadEditability, editCell, revertCell } = results;
-  const { editability, changes, failedRow } = statement.edit;
+  const { editability, changes, phase, failedRow, message } = statement.edit;
+  // A notice (copied, why a cell is locked) holds for the state it was given in:
+  // once that moves on, it must not hide how saving went.
+  const [given, setGiven] = useState<{ text: string; during: unknown[] } | null>(null);
+  const during = [editability, phase, message, statement.sorting];
+  const notice = given?.during.every((value, i) => value === during[i]) ? given.text : null;
+  const setNotice = (text: string | null) => setGiven(text === null ? null : { text, during });
   const loaded = selected === null ? undefined : statement.rows[selected];
   // The detail view shows what the grid shows: edited values where cells changed.
   const row = loaded && selected !== null ? editedRow(loaded, changes[selected]) : undefined;
