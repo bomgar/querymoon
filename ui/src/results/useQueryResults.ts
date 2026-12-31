@@ -231,12 +231,12 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
 
   const loadMore = useCallback(
     (runId: number, index: number, connectionId: string, resultId: number) => {
-      dispatch({ type: "loadingMore", runId, index });
+      dispatch({ type: "loadingMore", runId, index, resultId });
       source
         .fetch(connectionId, resultId)
-        .then((page) => dispatch({ type: "pageLoaded", runId, index, page }))
+        .then((page) => dispatch({ type: "pageLoaded", runId, index, resultId, page }))
         .catch((err: unknown) =>
-          dispatch({ type: "pageFailed", runId, index, message: String(err) }),
+          dispatch({ type: "pageFailed", runId, index, resultId, message: String(err) }),
         );
     },
     [source],
@@ -249,24 +249,31 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
     [source],
   );
 
+  // Loads and saves return full snapshots. Only the newest request may replace the UI choice.
+  const settingsRequest = useRef(0);
   const [settings, setSettings] = useState<ResultSettings>(DEFAULT_SETTINGS);
   useEffect(() => {
-    let active = true;
+    const request = ++settingsRequest.current;
     source
       .getSettings()
-      .then((loaded) => active && setSettings(loaded))
+      .then((loaded) => {
+        if (request === settingsRequest.current) setSettings(loaded);
+      })
       .catch(() => {});
     return () => {
-      active = false;
+      settingsRequest.current++;
     };
   }, [source]);
 
   const changeSettings = useCallback(
     (change: Partial<ResultSettings>) => {
+      const request = ++settingsRequest.current;
       setSettings((current) => ({ ...current, ...change }));
       source
         .setSettings(change)
-        .then(setSettings)
+        .then((saved) => {
+          if (request === settingsRequest.current) setSettings(saved);
+        })
         .catch(() => {});
     },
     [source],

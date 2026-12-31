@@ -262,9 +262,9 @@ type Action =
   | { type: "messages"; runId: number; messages: DatabaseMessage[] }
   | { type: "select"; path: string | null; index: number | "messages" }
   | { type: "dismissRejection"; path: string | null }
-  | { type: "loadingMore"; runId: number; index: number }
-  | { type: "pageLoaded"; runId: number; index: number; page: Page }
-  | { type: "pageFailed"; runId: number; index: number; message: string }
+  | { type: "loadingMore"; resultId: number; runId: number; index: number }
+  | { type: "pageLoaded"; resultId: number; runId: number; index: number; page: Page }
+  | { type: "pageFailed"; resultId: number; runId: number; index: number; message: string }
   | { type: "sortStarted"; runId: number; index: number }
   | {
       type: "sorted";
@@ -296,9 +296,11 @@ function updateStatement(
   update: (
     statement: StatementState,
     run: RunState,
-  ) => Partial<RunState> & {
-    statement: StatementState;
-  },
+  ) =>
+    | null
+    | (Partial<RunState> & {
+        statement: StatementState;
+      }),
 ): ResultsState {
   const key = state.runs[runId];
   if (key === undefined) {
@@ -312,7 +314,9 @@ function updateStatement(
   if (!statement) {
     return state;
   }
-  const { statement: next, ...runChanges } = update(statement, shown.run);
+  const changes = update(statement, shown.run);
+  if (!changes) return state;
+  const { statement: next, ...runChanges } = changes;
   const statements = shown.run.statements.map((s, i) => (i === index ? next : s));
   return {
     ...state,
@@ -624,30 +628,36 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
       };
     }
     case "loadingMore":
-      return updateStatement(state, action.runId, action.index, (statement) => ({
-        statement: { ...statement, loadingMore: true, message: null },
-      }));
     case "pageLoaded":
-      return updateStatement(state, action.runId, action.index, (statement) => ({
-        statement: {
-          ...statement,
-          rows: statement.rows.concat(action.page.rows),
-          // A result the backend closed meanwhile stays complete as loaded.
-          more: action.page.more && statement.resultId !== null,
-          resultId: action.page.more ? statement.resultId : null,
-          loadingMore: false,
-        },
-      }));
     case "pageFailed":
-      return updateStatement(state, action.runId, action.index, (statement) => ({
-        statement: {
-          ...statement,
-          loadingMore: false,
-          more: false,
-          resultId: null,
-          message: action.message,
-        },
-      }));
+      return updateStatement(state, action.runId, action.index, (statement) => {
+        // Sorting replaces the result without changing the run or statement.
+        if (statement.resultId !== action.resultId) return null;
+        switch (action.type) {
+          case "loadingMore":
+            return { statement: { ...statement, loadingMore: true, message: null } };
+          case "pageLoaded":
+            return {
+              statement: {
+                ...statement,
+                rows: statement.rows.concat(action.page.rows),
+                more: action.page.more,
+                resultId: action.page.more ? action.resultId : null,
+                loadingMore: false,
+              },
+            };
+          case "pageFailed":
+            return {
+              statement: {
+                ...statement,
+                loadingMore: false,
+                more: false,
+                resultId: null,
+                message: action.message,
+              },
+            };
+        }
+      });
   }
 }
 

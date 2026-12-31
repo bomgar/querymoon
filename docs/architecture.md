@@ -297,6 +297,8 @@ The Lua picker inserts the chosen SQL with one Neovim buffer edit.
    for one run over 32 ms, flushing before another event. The pane keeps the
    latest 500 messages and counts older entries omitted (ADR 0010).
 4. The first page of a result arrives at once; more pages are fetched on scroll.
+   The UI matches page responses and errors by run, statement and result ID.
+   A sorted rerun keeps the run and statement but replaces the result ID.
    PostgreSQL uses the simple query protocol with client backpressure (values
    arrive as text); MySQL the text protocol, its execution connection owned by a
    task that keeps the open result between commands (`driver/my_exec.rs`; closed

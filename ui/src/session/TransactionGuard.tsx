@@ -101,6 +101,7 @@ export function TransactionPrompt({
 }
 
 type Pending = {
+  id: number;
   sessions: SessionState[];
   action: string;
   resolve: (proceed: boolean) => void;
@@ -115,6 +116,7 @@ export function TransactionGuardProvider({
   children: ReactNode;
 }) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const nextId = useRef(0);
   const current = useRef<Pending | null>(null);
   // A newer question replaces an unanswered one (which then does not go ahead).
   const show = useCallback((next: Pending | null) => {
@@ -134,18 +136,21 @@ export function TransactionGuardProvider({
       if (sessions.length === 0) {
         return true;
       }
-      return new Promise<boolean>((resolve) => show({ sessions, action, resolve }));
+      return new Promise<boolean>((resolve) =>
+        show({ id: nextId.current++, sessions, action, resolve }),
+      );
     },
     [backend, show],
   );
   const finish = (go: boolean) => {
-    const answered = current.current;
+    if (!pending || current.current !== pending) return;
     current.current = null;
     setPending(null);
-    answered?.resolve(go);
+    pending.resolve(go);
   };
   const endAll = async (end: TransactionEnd) => {
     for (const session of pending?.sessions ?? []) {
+      if (current.current !== pending) return;
       await backend.end(session.connectionId, end);
     }
     finish(true);
@@ -155,6 +160,7 @@ export function TransactionGuardProvider({
       {children}
       {pending && (
         <TransactionPrompt
+          key={pending.id}
           sessions={pending.sessions}
           action={pending.action}
           onEnd={endAll}
