@@ -1,4 +1,4 @@
-import { createContext, useLayoutEffect, useMemo } from "react";
+import { createContext, useInsertionEffect, useMemo } from "react";
 import { DEFAULT_FONT } from "./editor/font";
 
 /** The text size that the stylesheets are written for, in points and in pixels. */
@@ -41,7 +41,8 @@ export function useUiSizes(
   root: HTMLElement = document.documentElement,
 ): UiSizes {
   const sizes = useMemo(() => uiSizes(fontSize, monoSize), [fontSize, monoSize]);
-  useLayoutEffect(() => {
+  // Before every layout effect: the rows' effects scroll, which needs the new heights.
+  useInsertionEffect(() => {
     root.style.setProperty("--ui-scale", String(sizes.scale));
     root.style.setProperty("--row-height", `${sizes.rowHeight}px`);
     root.style.setProperty("--mono-size", `${monoSize}px`);
