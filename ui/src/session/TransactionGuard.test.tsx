@@ -107,6 +107,21 @@ describe("transaction guard", () => {
     },
   );
 
+  it("skips remaining sessions when cancelled during the first commit", async () => {
+    const pg = sessionState({ transaction: "active" });
+    const fake = fakeSessionBackend([pg, { ...pg, connectionId: "lite", label: "Lite" }]);
+    const commit = deferred<typeof pg>();
+    const end = vi.spyOn(fake.backend, "end").mockReturnValueOnce(commit.promise);
+    const ask = setup(fake.backend);
+    const { answer } = await ask(["pg", "lite"], "quitting");
+    fireEvent.click(screen.getByRole("button", { name: "Commit" }));
+    expect(end).toHaveBeenCalledWith("pg", "commit");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => commit.resolve({ ...pg, transaction: "idle" }));
+    await expect(answer).resolves.toBe(false);
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
   it("calls the action off when cancelled", async () => {
     const fake = fakeSessionBackend([sessionState({ transaction: "active" })]);
     const ask = setup(fake.backend);

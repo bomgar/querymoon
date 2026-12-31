@@ -394,7 +394,7 @@ describe("results reducer", () => {
     });
     expect(summarize(run(state).statements[0] as StatementState)).toBe("3 rows · 12 ms");
     expect(run(state).statements[1]).toMatchObject({ more: true, resultId: 10 });
-    // A page that was on its way when the result closed does not offer more.
+    // Discard late pages so the closed result keeps only the rows already displayed.
     state = resultsReducer(state, {
       type: "pageLoaded",
       resultId: 9,
@@ -402,7 +402,11 @@ describe("results reducer", () => {
       index: 0,
       page: { rows: numberRows(4, 4), more: true },
     });
-    expect(run(state).statements[0]).toMatchObject({ more: false, resultId: null });
+    expect(run(state).statements[0]).toMatchObject({
+      rows: numberRows(1, 3),
+      more: false,
+      resultId: null,
+    });
   });
 
   it("cycles sorting ascending, descending, off", () => {
