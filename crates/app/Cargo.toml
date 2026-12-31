@@ -32,6 +32,7 @@ tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["local-offset", "parsing"] }
 tokio = { version = "1.54.2", features = ["io-util", "process", "sync"] }
 toml = "1.2.3"
+toml_edit = "0.25.21"
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-log = "0.2.0"

@@ -1,6 +1,6 @@
 .bar {
   flex: none;
-  /* At least the log button's icons: small text is lower than they are. */
+  /* At least the buttons' icons: small text is lower than they are. */
   min-height: 12px;
   display: flex;
   gap: var(--gap-control);
@@ -13,17 +13,24 @@
   color: var(--color-muted);
 }
 
-.log {
+.actions {
   display: flex;
   gap: var(--gap-control);
+  margin-left: auto;
+}
+
+.action {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-control);
   /* Take back the border's height: the bar must not grow, and resize the
-     editor, when the button appears. */
-  margin: -1px 0 -1px auto;
+     editor, when the log button appears. */
+  margin: -1px 0;
   border-color: transparent;
   padding: 0 var(--space-1);
 }
 
-.log span {
+.action span {
   display: inline-flex;
   align-items: center;
   gap: var(--gap-icon);

@@ -1,7 +1,7 @@
 //! Copy/export settings of the result panel: defaults from `config.toml`
 //! `[results]`, overridden by the choices made in the toolbar, which are
-//! remembered app-wide in `$XDG_STATE_HOME/querymoon/state.toml` (the app
-//! never writes `config.toml`).
+//! remembered app-wide in `$XDG_STATE_HOME/querymoon/state.toml` (not in
+//! `config.toml`).
 
 use querymoon_db::export::Format;
 use serde::{Deserialize, Serialize};

@@ -23,11 +23,14 @@ connections and SQL files that users can edit and version.
   CLI flag.
 - App settings live in `config.toml` (`[keymaps]`, `[results]`, `[theme]`), one
   place for everything.
-- **The app never writes `config.toml`.** Settings remembered from the UI (copy
+- **The app never writes `config.toml`** (changed by the note below). Settings remembered from the UI (copy
   format, header row) go to `$XDG_STATE_HOME/querymoon/state.toml`, with defaults
   from `config.toml`.
 
 ## Consequences
 
-- Users edit `config.toml` by hand; there is no settings UI.
+- Users edit `config.toml` by hand; there is no settings UI (see the note below).
 - Tauri's webview data lives separately in `$XDG_DATA_HOME/dev.querymoon.app`.
+
+**2026-12-31:** [0054](0054-settings-dialog.md) adds a settings dialog that writes
+`config.toml`. The rest of this record still applies.

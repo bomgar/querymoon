@@ -504,7 +504,15 @@ excluded even when their target matches an application crate.
 | Secrets | OS keychain (service `querymoon`, account = connection directory), an env var, or memory only (`prompt`, tokens of a `command`). `QUERYMOON_SECRETS=memory` requires a new workspace and state directory under the private runtime directory and bypasses the keychain. |
 | Webview data | `$XDG_DATA_HOME/dev.querymoon.app` |
 
-XDG paths are used on Linux **and** macOS. The app never writes `config.toml`.
+XDG paths are used on Linux **and** macOS.
+
+Only the settings dialog writes `config.toml` ([ADR 0054](decisions/0054-settings-dialog.md)).
+`ui/src/settings/` shows what `crates/app/src/settings.rs` reads from the file each time
+the dialog opens and sends back the changed settings with the text it was given. The
+backend checks the values, refuses to save if the file's text is different by then, and
+edits only the changed keys. The running app keeps the config from startup. The
+`:QuerymoonSettings` command is registered with `:QuerymoonLog` and reaches the
+frontend as a `settings-open` event.
 
 ## Testing
 

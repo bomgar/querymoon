@@ -17,6 +17,7 @@ pub type EventSink = Arc<dyn Fn(PluginEvent) + Send + Sync>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginEvent {
     OpenLog,
+    OpenSettings,
     /// The current buffer changed.
     BufEnter {
         /// File path; `None` for unnamed buffers.
@@ -47,6 +48,7 @@ impl PluginEvent {
         };
         match get("event")?.as_str() {
             "open_log" => Some(Self::OpenLog),
+            "open_settings" => Some(Self::OpenSettings),
             "buf_enter" => Some(Self::BufEnter {
                 path: get("path")
                     .filter(|p| !p.is_empty())

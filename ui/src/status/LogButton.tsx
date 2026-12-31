@@ -48,7 +48,7 @@ export function LogButton({ report }: { report: (failure: string) => void }) {
     );
   }
   return (
-    <button type="button" className={styles.log} aria-label={label} title={label} onClick={show}>
+    <button type="button" className={styles.action} aria-label={label} title={label} onClick={show}>
       {errors > 0 && (
         <span className={styles.errors}>
           <IconCircleX size={12} aria-hidden />

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { WorkingDirSource } from "../backend";
+import { SettingsButton } from "../settings/SettingsButton";
 import type { WorkspaceState } from "../workspace/useWorkspace";
 import { LogButton } from "./LogButton";
 import { ProblemsBanner } from "./ProblemsBanner";
@@ -27,7 +28,10 @@ export function StatusBar({ workspace }: { workspace: WorkspaceState }) {
             <span className={styles.muted}>{sourceLabels[workspace.info.workingDirSource]}</span>
           </>
         )}
-        <LogButton report={report} />
+        <div className={styles.actions}>
+          <LogButton report={report} />
+          <SettingsButton />
+        </div>
       </footer>
     </>
   );
