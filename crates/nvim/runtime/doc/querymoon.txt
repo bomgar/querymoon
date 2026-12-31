@@ -807,8 +807,10 @@ Sorting                                                       *querymoon-sort*
 
 Click a column header to cycle ascending, descending and original order.
 This runs the query again with database ordering across the full result.
-Data can change between runs. Modifying statements including writes in
-WITH cannot be sorted or exported. Copy their loaded rows instead.
+You can sort while a page loads. Once the sorted result appears, the grid
+ignores late pages from the previous result. Data can change between runs.
+Modifying statements including writes in WITH cannot be sorted or exported.
+Copy their loaded rows instead.
 
 ==============================================================================
 Grid navigation and search            *querymoon-grid* *querymoon-grid-search*

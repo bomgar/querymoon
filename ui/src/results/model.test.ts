@@ -276,10 +276,11 @@ describe("results reducer", () => {
 
   it("appends loaded pages and stops when the result is exhausted", () => {
     let state = apply(started, rowsFinished);
-    state = resultsReducer(state, { type: "loadingMore", runId: 1, index: 0 });
+    state = resultsReducer(state, { type: "loadingMore", resultId: 9, runId: 1, index: 0 });
     expect(run(state).statements[0]?.loadingMore).toBe(true);
     state = resultsReducer(state, {
       type: "pageLoaded",
+      resultId: 9,
       runId: 1,
       index: 0,
       page: { rows: numberRows(4, 5), more: true },
@@ -291,6 +292,7 @@ describe("results reducer", () => {
     });
     state = resultsReducer(state, {
       type: "pageLoaded",
+      resultId: 9,
       runId: 1,
       index: 0,
       page: { rows: numberRows(6, 6), more: false },
@@ -306,6 +308,7 @@ describe("results reducer", () => {
   it("stops paging when loading fails", () => {
     const state = resultsReducer(apply(started, rowsFinished), {
       type: "pageFailed",
+      resultId: 9,
       runId: 1,
       index: 0,
       message: "this result is closed",
@@ -394,6 +397,7 @@ describe("results reducer", () => {
     // A page that was on its way when the result closed does not offer more.
     state = resultsReducer(state, {
       type: "pageLoaded",
+      resultId: 9,
       runId: 1,
       index: 0,
       page: { rows: numberRows(4, 4), more: true },

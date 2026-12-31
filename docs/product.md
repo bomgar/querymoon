@@ -50,6 +50,7 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   completion, hover, go to definition and whitespace-only formatting.
 - **Results:** a paged, virtualized grid with sorting, Vim-like navigation, row
   details, cell editing for single-table results with a key, copy and full export.
+  Sorting replaces the grid with a new result that pages independently.
   A Messages tab keeps the latest 500 messages per run, including progress
   notices during PostgreSQL execution and output before errors or cancellation.
 - **Pane focus:** configurable shortcuts move between the connection tree, editor

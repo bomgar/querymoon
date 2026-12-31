@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { deferred } from "../test/deferred";
 import { fakeSessionBackend, sessionState } from "../test/sessionBackend";
 import { LOST_HINT } from "./ConnectionHeader";
 import {
@@ -82,6 +83,29 @@ describe("transaction guard", () => {
     await expect(rolledBack).resolves.toBe(true);
     expect(fake.calls).toEqual(["commit pg", "rollback pg"]);
   });
+
+  it.each(["success", "failure"])(
+    "keeps the replacement prompt independent of a late commit %s",
+    async (outcome) => {
+      const pg = sessionState({ transaction: "active" });
+      const fake = fakeSessionBackend([pg, { ...pg, connectionId: "lite", label: "Lite" }]);
+      const commit = deferred<typeof pg>();
+      const ask = setup({ ...fake.backend, end: () => commit.promise });
+      const first = await ask(["pg"]);
+      fireEvent.click(screen.getByRole("button", { name: "Commit" }));
+      const second = await ask(["lite"], "quitting");
+      await expect(first.answer).resolves.toBe(false);
+      await act(async () => {
+        if (outcome === "success") commit.resolve({ ...pg, transaction: "idle" });
+        else commit.reject("database is locked");
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("dialog")).toHaveTextContent("Before quitting");
+      expect(screen.getByRole("button", { name: "Rollback" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await expect(second.answer).resolves.toBe(false);
+    },
+  );
 
   it("calls the action off when cancelled", async () => {
     const fake = fakeSessionBackend([sessionState({ transaction: "active" })]);

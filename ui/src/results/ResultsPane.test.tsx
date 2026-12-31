@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ActiveBuffer, Cell, QueryEvent } from "../backend";
+import type { ActiveBuffer, Cell, Page, QueryEvent, ResultSettings } from "../backend";
 import { FOCUS_EDITOR_EVENT } from "../editor/focus";
+import { deferred } from "../test/deferred";
 import { fakeResultsSource, NUMBER_COLUMN, numberRows, TEXT_COLUMN } from "../test/resultsSource";
 import { UiSizesContext, uiSizes } from "../uiSizes";
 import { MESSAGE_LIMIT } from "./model";
@@ -599,6 +600,41 @@ describe("ResultsPane", () => {
     expect(numberWidth(row)).toBe(before);
   });
 
+  it.each(["success", "failure"])("ignores an old page %s after sorting", async (outcome) => {
+    const { fake } = await setup();
+    const page = deferred<Page>();
+    const fetch = vi.spyOn(fake.source, "fetch").mockReturnValueOnce(page.promise);
+    fake.push(startRun(["select n from t"]), rows(0, numberRows(1, 30), true), {
+      type: "runFinished",
+      runId: 1,
+      status: "completed",
+    });
+    expect(fetch).toHaveBeenCalledWith("pg", 42);
+    fake.queueSorts({
+      outcome: {
+        type: "rows",
+        columns: [NUMBER_COLUMN, TEXT_COLUMN],
+        page: { rows: numberRows(1, 200), more: true },
+      },
+      resultId: 43,
+      elapsedMs: 3,
+    });
+    await userEvent.click(screen.getByRole("columnheader", { name: "n" }));
+    const summary = "200 rows loaded, more available · 3 ms";
+    await screen.findByText(summary);
+    await act(async () => {
+      if (outcome === "success") page.resolve({ rows: [["old"]], more: false });
+      else page.reject("closed");
+    });
+    expect(screen.getByText(summary)).toBeInTheDocument();
+    const grid = screen.getByRole("table").parentElement as HTMLElement;
+    grid.scrollTop = 160 * 22;
+    await act(async () => {
+      fireEvent.scroll(grid);
+    });
+    expect(fetch).toHaveBeenLastCalledWith("pg", 43);
+  });
+
   it("sorts by re-running when a header is clicked", async () => {
     const { fake } = await setup();
     fake.push(
@@ -805,6 +841,38 @@ describe("ResultsPane", () => {
     fireEvent.keyDown(grid, { key: "ArrowUp", shiftKey: true });
     expect(screen.getByText("2 rows selected")).toBeInTheDocument();
   });
+
+  it.each(["load", "save"])(
+    "keeps the latest copy choice after a late settings %s",
+    async (late) => {
+      const fake = fakeResultsSource();
+      const pending = deferred<ResultSettings>();
+      if (late === "load") {
+        fake.source.getSettings = () => pending.promise;
+      } else {
+        const save = fake.source.setSettings;
+        vi.spyOn(fake.source, "setSettings").mockImplementationOnce((change) => {
+          // Persist the first change immediately, delaying only its reply.
+          void save(change);
+          return pending.promise;
+        });
+      }
+      render(<Harness source={fake.source} active={FILE} />);
+      fake.push(startRun(["select n from t"]), rows(0, [["1", "a"]]));
+      const format = screen.getByRole("combobox", { name: "Copy format" });
+      const header = screen.getByRole("checkbox", { name: "Header row" });
+      await userEvent.selectOptions(format, "csv");
+      if (late === "save") await userEvent.click(header);
+      await act(async () =>
+        pending.resolve({ copyFormat: late === "load" ? "tsv" : "csv", header: true }),
+      );
+      expect(format).toHaveValue("csv");
+      expect(header).toHaveProperty("checked", late === "load");
+      await userEvent.click(screen.getAllByRole("rowheader")[0] as HTMLElement);
+      await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(fake.copied[0]).toMatchObject({ format: "csv", header: late === "load" });
+    },
+  );
 
   it("changes and remembers the copy format and header choice", async () => {
     const { fake } = await setup();

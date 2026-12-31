@@ -643,7 +643,8 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   `ROW_COUNT()` or `FOUND_ROWS()` reports. SQLite has no message stream.
 - **Sorting:** click a column header (ascending → descending → off). The statement
   runs again on the database as `select * from (<statement>) order by <column>`,
-  so the whole result is sorted, not just the loaded rows. Statements that change
+  so the whole result is sorted. You can sort while a page is loading. Pages from
+  the previous run are discarded once the sorted result appears. Statements that change
   data (`insert`/`update`/`delete ... returning`, data-modifying `with`) are not
   run again, so their results cannot be sorted or exported; copy the rows instead.
 - **PostgreSQL `COPY`:** `COPY ... FROM STDIN` and `COPY ... TO STDOUT` (and
