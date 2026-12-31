@@ -14,9 +14,14 @@ keep this file in dotfiles repositories, with comments and their own order.
 - A dialog edits common settings in `config.toml`. The file stays the only place for
   them. A second file for values from the dialog was rejected, since two places
   would have to be compared to know which value applies.
-- **Only changed keys are written,** with `toml_edit` for positions in the text, so
-  comments, order and formatting stay. Reset removes the key, and the setting
-  follows the default again, also when a later version changes it.
+- **Only changed keys are written.** Other settings always keep their values. In
+  `[section]` tables, the notation of our documentation, comments, order and
+  formatting stay too. Inline tables and dotted keys are left to `toml_edit`: their
+  layout may shift, and a comment next to a removed key can be lost. Editing the
+  text ourselves in every notation was rejected, since handling commas, comments
+  and braces is what `toml_edit` is there for.
+- Reset removes the key, and the setting follows the default again, also when a
+  later version changes it.
 - The dialog reads the file each time it opens. Saving sends back the text it was
   given and is refused if the file is different by then. Merging was rejected as
   too complex for a file that is rarely edited in two places at once.

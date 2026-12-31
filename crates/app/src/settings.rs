@@ -352,28 +352,21 @@ fn set(text: &str, section: &str, key: &str, value: toml_edit::Value) -> Result<
     })
 }
 
-/// `text` without `key` in `section`. Comments above it stay.
+/// `text` without `key` in `section`. In a `[section]` table, comments above it stay.
 fn unset(text: &str, section: &str, key: &str) -> Result<String, String> {
     let doc = document(text)?;
     let Some(table) = doc.get(section) else {
         return Ok(text.to_owned());
     };
-    let inline = table.is_inline_table();
+    // Not in an inline table, which may have more on the line.
     let found = table
-        .as_table_like()
+        .as_table()
         .and_then(|table| table.get_key_value(key))
         .and_then(|(key, item)| Some((key.span()?.start, item.span()?.end)));
     if let Some((start, end)) = found {
         let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
         let next = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
-        // An inline table may have more on the line, such as its braces.
-        let after = text[end..next].trim_start();
-        let after = after.strip_prefix(',').unwrap_or(after).trim_start();
-        let alone =
-            text[line..start].trim().is_empty() && (after.is_empty() || after.starts_with('#'));
-        if !inline || alone {
-            return Ok(format!("{}{}", &text[..line], &text[next..]));
-        }
+        return Ok(format!("{}{}", &text[..line], &text[next..]));
     }
     edit_section(text, section, |table| {
         table.remove(key);
@@ -394,6 +387,8 @@ fn with_style_of(original: &str, text: &str) -> String {
     text
 }
 
+/// Edits through `toml_edit`, which keeps all values but may change the layout
+/// of dotted keys and inline tables (decision record 0054).
 fn edit_section(
     text: &str,
     section: &str,
@@ -569,19 +564,24 @@ mod tests {
     }
 
     #[test]
-    fn reset_in_a_multi_line_inline_table_keeps_comments() {
-        let change = [reset(SettingName::FontSize)];
-        assert_eq!(
-            saved("ui = {\n  # text\n  font_size = 13, # big\n}\n", &change),
-            "ui = {\n  # text\n}\n"
-        );
-        assert_eq!(
-            saved(
-                "history = {\n  enabled = true,\n  # many\n  max_entries = 5\n}\n",
-                &[reset(SettingName::HistoryMaxEntries)]
-            ),
-            "history = {\n  enabled = true,\n  # many\n}\n"
-        );
+    fn other_values_survive_in_unusual_layouts() {
+        let four = |text: &str| config::parse(text).unwrap().history.max_entries.get();
+        for text in [
+            "history = {\n  enabled = false\n  , max_entries = 4\n}\n",
+            "history = {\n  # keep\n  enabled = false, max_entries = 4\n}\n",
+            "history = {\n  max_entries = 4,\n  # off\n  enabled = false, # x\n}\n",
+            "history = { max_entries = 4, enabled = false }\n",
+        ] {
+            let result = saved(text, &[reset(SettingName::HistoryEnabled)]);
+            assert_eq!(four(&result), 4, "{result}");
+            assert!(config::parse(&result).unwrap().history.enabled, "{result}");
+        }
+        // Dotted keys of different sections, mixed.
+        let text = "history.enabled = false\nui.font_size = 12\nhistory.max_entries = 4\n[results]\nheader=false";
+        let result = saved(text, &[number(SettingName::PageSize, 100.0)]);
+        let mut expected = config::parse(text).unwrap();
+        expected.results.page_size = 100;
+        assert_eq!(config::parse(&result), Ok(expected), "{result}");
     }
 
     #[test]

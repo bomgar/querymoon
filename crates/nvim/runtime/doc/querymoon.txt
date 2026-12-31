@@ -97,8 +97,9 @@ Settings dialog                       *querymoon-settings* *:QuerymoonSettings*
 
 :QuerymoonSettings or the gear at the top right of the window opens a dialog
 for [ui], [editor], [history] and the page_size and idle_close_secs settings
-of [results]. Save writes only what you changed to config.toml and keeps
-comments. Reset removes a setting from the file, so it follows the default
+of [results]. Save writes only what you changed to config.toml and keeps the
+comments and layout of [section] tables. Inline tables and dotted keys may
+be laid out differently. Reset removes a setting from the file, so it follows the default
 again. If the file changed in the meantime, nothing is saved until you reload
 it. An invalid file has to be fixed by hand; Open file shows it in Neovim.
 Restart the app to apply changes. No key is mapped by default. To add one: >lua
