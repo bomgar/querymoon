@@ -268,11 +268,12 @@ impl Execution {
         let (id, run_id, index) = (pending.id, pending.run_id, pending.index);
         self.emit(QueryEvent::EditsApplying { id, run_id, index });
         match self.apply(pending).await {
-            Ok(message) => {
+            Ok((message, committed)) => {
                 self.emit(QueryEvent::EditsApplied {
                     id,
                     run_id,
                     index,
+                    committed,
                     message: message.clone(),
                 });
                 Ok(message)
@@ -291,7 +292,9 @@ impl Execution {
         }
     }
 
-    async fn apply(&self, pending: &PendingEdits) -> Result<String, Failure> {
+    /// Returns the message for the user and whether the changes are committed
+    /// (else they are part of the open transaction).
+    async fn apply(&self, pending: &PendingEdits) -> Result<(String, bool), Failure> {
         let connection = &pending.connection;
         let busy = || {
             Failure::new(format!(
@@ -324,14 +327,15 @@ impl Execution {
         let own = result?;
         let label = self.sessions.label(connection);
         let rows = plural(pending.updates.len(), "row");
-        Ok(if own {
+        let message = if own {
             format!("{label}: saved {rows} of {}", pending.table)
         } else {
             format!(
                 "{label}: changed {rows} of {} in the open transaction (commit to keep them)",
                 pending.table
             )
-        })
+        };
+        Ok((message, own))
     }
 }
 

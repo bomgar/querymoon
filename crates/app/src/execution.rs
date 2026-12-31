@@ -186,10 +186,12 @@ pub enum QueryEvent {
         index: usize,
     },
     /// Edits of a result were saved (the panel runs the statement again).
+    /// Unless `committed`, they are part of the open transaction.
     EditsApplied {
         id: u64,
         run_id: u64,
         index: usize,
+        committed: bool,
         message: String,
     },
     /// Saving edits of a result failed; nothing was saved. `row` is the loaded
@@ -3215,6 +3217,7 @@ mod tests {
                 id: preview.id,
                 run_id: run,
                 index: 0,
+                committed: true,
                 message,
             }
         );
@@ -3469,6 +3472,13 @@ mod tests {
         let preview = preview_edits(&f, run, 0, &first).await.unwrap();
         let message = f.execution.apply_edits(preview.id).await.unwrap();
         assert!(message.contains("in the open transaction"), "{message}");
+        assert!(matches!(
+            last_event(&f),
+            QueryEvent::EditsApplied {
+                committed: false,
+                ..
+            }
+        ));
         assert_eq!(
             f.execution.session_state(&id("db")).transaction,
             TransactionState::Active
@@ -3803,6 +3813,7 @@ mod tests {
             id: preview.id,
             run_id: run,
             index: 0,
+            committed: true,
             message: "db: saved 1 row of people".into(),
         };
         eventually(|| f.events.lock().unwrap().contains(&applied)).await;

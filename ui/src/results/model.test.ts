@@ -641,7 +641,10 @@ describe("editing cells", () => {
   const preparing = act(changed, { type: "prepareStarted", ...at, request: 1 });
   const reviewing = act(preparing, { type: "reviewStarted", ...at, request: 1, id: 7 });
   const applying = act(reviewing, event({ type: "editsApplying", id: 7, ...at }));
-  const refreshing = act(applying, event({ type: "editsApplied", id: 7, ...at, message: "saved" }));
+  const refreshing = act(
+    applying,
+    event({ type: "editsApplied", id: 7, ...at, committed: true, message: "saved" }),
+  );
   const blocker = (state: ResultsState) =>
     editBlocker(run(state).statements[0] as StatementState, 0, 1);
 
@@ -650,7 +653,7 @@ describe("editing cells", () => {
     expect(edit(reviewing).phase).toEqual({ type: "reviewing", id: 7 });
     expect(edit(applying).phase).toEqual({ type: "applying", id: 7 });
     expect(edit(refreshing)).toMatchObject({
-      phase: { type: "refreshing" },
+      phase: { type: "refreshing", committed: true },
       changes: {},
       message: "saved",
     });
@@ -700,7 +703,6 @@ describe("editing cells", () => {
   it("ignores answers and events of another review", () => {
     for (const stale of [
       event({ type: "editsApplying", id: 6, ...at }),
-      event({ type: "editsApplied", id: 6, ...at, message: "old" }),
       event({ type: "editsFailed", id: 6, ...at, row: 0, message: "old" }),
       event({ type: "editsAborted", id: 6, ...at }),
       { type: "reviewFailed", ...at, id: 6, message: "old" } as const,
@@ -717,8 +719,22 @@ describe("editing cells", () => {
     const quiet = act(discarded, event({ type: "editsAborted", id: 7, ...at }));
     expect(edit(quiet)).toEqual(edit(discarded));
     // Cancelled too late: they are saved, so the rows are loaded again.
-    const late = act(discarded, event({ type: "editsApplied", id: 7, ...at, message: "saved" }));
-    expect(edit(late)).toMatchObject({ phase: { type: "refreshing" }, message: "saved" });
+    const late = act(
+      discarded,
+      event({ type: "editsApplied", id: 7, ...at, committed: true, message: "saved" }),
+    );
+    expect(edit(late)).toMatchObject({
+      phase: { type: "refreshing", committed: true },
+      message: "saved",
+    });
+    // With new changes since, they are not reloaded away, but the save is reported.
+    for (const state of [changed, preparing, reviewing]) {
+      const told = act(
+        state,
+        event({ type: "editsApplied", id: 6, ...at, committed: true, message: "saved" }),
+      );
+      expect(edit(told)).toEqual({ ...edit(state), message: "saved" });
+    }
   });
 
   it("tells a failed reload after saving from a failed save", () => {
@@ -731,6 +747,16 @@ describe("editing cells", () => {
       message: "saved",
     });
     expect(run(failed).statements[0]?.message).toMatch(/^The changes are saved, but .*: timeout$/);
+    // In an open transaction the failed query may have undone them: nothing is "saved".
+    const open = act(
+      applying,
+      event({ type: "editsApplied", id: 7, ...at, committed: false, message: "commit to keep" }),
+      { type: "sortStarted", ...at },
+      { type: "sortFailed", ...at, message: "timeout" },
+    );
+    expect(edit(open)).toMatchObject({ phase: { type: "editing" }, message: null });
+    expect(run(open).statements[0]?.message).toMatch(/open transaction and are not committed/);
+    expect(run(open).statements[0]?.message).not.toMatch(/saved/);
     const sorting = act(withEditability, { type: "sortStarted", ...at });
     expect(blocker(sorting)).toMatch(/loaded again/);
     const plain = act(sorting, { type: "sortFailed", ...at, message: "timeout" });

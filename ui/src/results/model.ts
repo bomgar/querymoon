@@ -42,8 +42,11 @@ export type EditPhase =
   | { type: "reviewing"; id: number }
   /** They run; too late to cancel. */
   | { type: "applying"; id: number }
-  /** They are saved; the statement runs again to show what was stored. */
-  | { type: "refreshing" };
+  /**
+   * They are saved (unless `committed`, in the open transaction); the statement
+   * runs again to show what was stored.
+   */
+  | { type: "refreshing"; committed: boolean };
 
 /** Editing a result's cells (decision record 0032). */
 export type EditState = {
@@ -519,16 +522,17 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
     case "editsApplied":
       return updateEdit(state, event.runId, event.index, (edit, statement) => {
         // Cancelled just as they were applied: the rows are outdated all the
-        // same, but changes made since are not lost to a reload.
+        // same. Changes made since are not lost to a reload, but the user must
+        // learn that the cancelled ones went through.
         const idle =
           edit.phase.type === "editing" && changedCells(edit) === 0 && !statement.sorting;
         if (!awaits(edit, event.id) && !idle) {
-          return edit;
+          return { ...edit, message: event.message };
         }
         return {
           ...edit,
           changes: {},
-          phase: { type: "refreshing" },
+          phase: { type: "refreshing", committed: event.committed },
           failedRow: null,
           message: event.message,
         };
@@ -604,17 +608,26 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
         },
       }));
     case "sortFailed":
-      return updateStatement(state, action.runId, action.index, (statement) => ({
-        statement: {
-          ...statement,
-          sorting: false,
-          edit: refreshed(statement.edit),
-          message:
-            statement.edit.phase.type === "refreshing"
-              ? `The changes are saved, but the rows could not be loaded again (they show the values from before): ${action.message}`
-              : action.message,
-        },
-      }));
+      return updateStatement(state, action.runId, action.index, (statement) => {
+        const { phase } = statement.edit;
+        if (phase.type !== "refreshing") {
+          return { statement: { ...statement, sorting: false, message: action.message } };
+        }
+        const edit = refreshed(statement.edit);
+        const outdated = `the rows could not be loaded again (they show the values from before): ${action.message}`;
+        return {
+          statement: {
+            ...statement,
+            sorting: false,
+            // The failed query may have failed the transaction (PostgreSQL), so
+            // do not go on promising that a commit keeps the changes.
+            edit: phase.committed ? edit : { ...edit, message: null },
+            message: phase.committed
+              ? `The changes are saved, but ${outdated}`
+              : `The changes were made in the open transaction and are not committed (if it failed, they are lost), but ${outdated}`,
+          },
+        };
+      });
     case "messages":
       return appendMessages(state, action.runId, action.messages);
     case "event":

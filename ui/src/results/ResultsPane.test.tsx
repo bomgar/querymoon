@@ -1216,6 +1216,7 @@ describe("ResultsPane", () => {
       fake.push({
         type: "editsApplied",
         id: 1,
+        committed: true,
         runId: 1,
         index: 0,
         message: "pg: saved 1 row of public.t",
@@ -1455,7 +1456,14 @@ describe("ResultsPane", () => {
       await saveFirst(grid);
       fake.push(
         { type: "editsApplying", id: 1, runId: 1, index: 0 },
-        { type: "editsApplied", id: 1, runId: 1, index: 0, message: "pg: saved 1 row" },
+        {
+          type: "editsApplied",
+          id: 1,
+          committed: true,
+          runId: 1,
+          index: 0,
+          message: "pg: saved 1 row",
+        },
       );
       expect(
         await screen.findByText(/^The changes are saved, but the rows could not be loaded again/),

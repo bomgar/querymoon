@@ -40,7 +40,10 @@ failed sort (#247).
 - **Applying is a step of its own** (`EditsApplying`): Cancel is off, since it
   could no longer keep the changes from being saved.
 - **A failed reload says the changes are saved** and that the rows show the
-  values from before. The changes are not offered again.
+  values from before. The changes are not offered again. In an open transaction
+  (`EditsApplied` with `committed: false`) it says that they are not committed
+  instead: on PostgreSQL the failed query fails the transaction and they are lost.
+- **A save is always reported**, also when Cancel came too late to stop it.
 - **No editing while rows are loaded again** (after saving or for a sort): changes
   are kept by row position and would land in another row.
 

@@ -887,8 +887,10 @@ Each update must match exactly one row using the key and loaded values
 of edited columns. On conflict the row is marked and nothing is saved.
 Reload and compare before retrying. With auto-commit on, changes commit
 together. Inside a transaction they join it. Successful application reruns
-the query. If only that fails, the panel says so: the updates are saved and
-the rows shown are outdated. See |querymoon-transactions|.
+the query. If only that fails, the rows shown are outdated, and the panel
+says whether the updates are committed. On PostgreSQL the failed query also
+fails an open transaction, and its updates with it. See
+|querymoon-transactions|.
 
 ==============================================================================
 Troubleshooting                    *querymoon-troubleshooting* *querymoon-health*
