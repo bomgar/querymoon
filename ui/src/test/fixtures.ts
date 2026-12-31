@@ -7,6 +7,7 @@ export function workspaceInfo(overrides: Partial<WorkspaceInfo> = {}): Workspace
     workingDirSource: "default",
     configFile: "~/.config/querymoon/config.toml",
     panes: { left: "Alt+H", down: "Alt+J", up: "Alt+K", right: "Alt+L", previous: "Alt+P" },
+    ui: { fontSize: 9.75 },
     problems: [],
     ...overrides,
   };

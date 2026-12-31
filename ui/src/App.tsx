@@ -1,3 +1,4 @@
+import { useState } from "react";
 import styles from "./App.module.css";
 import { getWorkspaceInfo, type WorkspaceInfo } from "./backend";
 import type { ConnectionBackend } from "./connections/ConnectionDialog";
@@ -18,6 +19,7 @@ import { ProblemsBanner } from "./status/ProblemsBanner";
 import { StatusBar } from "./status/StatusBar";
 import { type ThemeSource, useTheme } from "./theme/useTheme";
 import type { TreeBackend } from "./tree/useConnectionTree";
+import { UiSizesContext, useUiSizes } from "./uiSizes";
 import { useWorkspace, type WorkspaceState } from "./workspace/useWorkspace";
 
 export type AppProps = {
@@ -68,6 +70,11 @@ export function App({
 }: AppProps) {
   useTheme(themeSource);
   const workspace = useWorkspace(loadWorkspace);
+  const [editorFontSize, setEditorFontSize] = useState<number>();
+  const sizes = useUiSizes(
+    workspace.status === "ready" ? workspace.info.ui.fontSize : undefined,
+    editorFontSize,
+  );
   const editor = useEditorStatus(editorStatus);
   const active = useActiveBuffer(activeBuffer);
   const results = useQueryResults(resultsSource);
@@ -82,18 +89,27 @@ export function App({
           className={styles.main}
           bindings={workspace.status === "ready" ? workspace.info.panes : undefined}
         >
-          <AppLayout
-            tree={
-              <ConnectionsPane
-                treeBackend={treeBackend}
-                connectionBackend={connectionBackend}
-                fileBackend={fileBackend}
-                active={active}
-              />
-            }
-            editor={<EditorPane status={editor} active={active} sessionBackend={sessionBackend} />}
-            results={<ResultsPane results={results} active={active} />}
-          />
+          <UiSizesContext value={sizes}>
+            <AppLayout
+              tree={
+                <ConnectionsPane
+                  treeBackend={treeBackend}
+                  connectionBackend={connectionBackend}
+                  fileBackend={fileBackend}
+                  active={active}
+                />
+              }
+              editor={
+                <EditorPane
+                  status={editor}
+                  active={active}
+                  sessionBackend={sessionBackend}
+                  onFontSize={setEditorFontSize}
+                />
+              }
+              results={<ResultsPane results={results} active={active} />}
+            />
+          </UiSizesContext>
         </PaneNavigation>
         <StatusBar workspace={workspace} />
       </div>

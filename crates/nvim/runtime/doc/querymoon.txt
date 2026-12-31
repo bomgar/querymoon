@@ -111,13 +111,16 @@ Example with custom paths and colors, otherwise showing defaults: >toml
     enabled = true
     max_entries = 10000
 
+    [ui]
+    font_size = 11
+
     [theme]
     accent = "#c4a7e7"
 <
 Omit nvim to search PATH and common locations including Homebrew, MacPorts,
 Nix and ~/.local/bin. An explicit path must work. See |querymoon-keymaps|
-for [keymaps], |querymoon-editor| for paste and |querymoon-theme| for colors
-and motion. See |querymoon-results| for page limits, |querymoon-copy| for
+for [keymaps], |querymoon-editor| for paste and |querymoon-theme| for colors,
+text size and motion. See |querymoon-results| for page limits, |querymoon-copy| for
 format and header preferences and |querymoon-history| for retention.
 
 QUERYMOON_WORKING_DIR overrides working_dir for one launch. QUERYMOON_LOG
@@ -430,14 +433,23 @@ Cmd+Option+H, Cmd+M and Ctrl+Cmd+F. On Linux, Alt acts as Meta.
 ==============================================================================
 Fonts, cursor and theme                    *querymoon-theme* *querymoon-fonts*
 
-The editor defaults to bundled JetBrains Mono. Set comma-separated fallback
-fonts in 'guifont'. The grid uses the same family at its own size. Installed
-Nerd Fonts supply missing icons automatically. Example for init.lua: >lua
+The editor defaults to bundled JetBrains Mono at 12 points. Set
+comma-separated fallback fonts in 'guifont'. Result cells, row details,
+messages and plans use the same font and size. Installed Nerd Fonts supply
+missing icons automatically.
+Example for init.lua: >lua
     if vim.g.querymoon then
       vim.o.guifont = "JetBrains Mono:h12"  -- points
       vim.o.linespace = 2                   -- extra pixels
     end
 <
+                                                        *querymoon-font-size*
+Set font_size in [ui] to change the rest of the UI: the tree, headings,
+toolbars, dialogs and status bar. It takes points from 7.5 to 18 (default 11).
+Rows and controls grow with it. The editor and result cells keep the size from
+'guifont', also in points: the same number gives the same text size.
+Only dialog titles are larger. Restart the app to apply a change.
+
 Shape and blinking follow 'guicursor'. Set blinkwait, blinkon and blinkoff
 to nonzero values for a blinking mode. The cursor stays steady while typing
 and becomes hollow on focus loss. Set cursor_animation = "none" in [editor]

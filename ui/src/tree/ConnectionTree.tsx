@@ -1,9 +1,18 @@
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
-import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ActiveBuffer, DdlObject } from "../backend";
 import { keys, panelKey } from "../panelKeys";
 import { isMac as onMac } from "../platform";
-import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
+import { UiSizesContext } from "../uiSizes";
+import { useVirtualRows } from "../useVirtualRows";
 import styles from "./ConnectionTree.module.css";
 import { ContextMenu, type MenuGroup, type MenuItem } from "./ContextMenu";
 import { RowIcon } from "./icons";
@@ -193,6 +202,7 @@ export function ConnectionTree({
   onHelp?: () => void;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null);
+  const { rowHeight } = useContext(UiSizesContext);
   const treeRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const expanding = useRef<string | null>(null);
@@ -202,6 +212,7 @@ export function ConnectionTree({
   const virtual = useVirtualRows(
     treeRef,
     entries.length,
+    rowHeight,
     selected ? indices.get(selected) : undefined,
   );
   const index = useMemo(() => rows.findIndex((r) => r.key === selected), [rows, selected]);
@@ -261,18 +272,18 @@ export function ConnectionTree({
     }
     // A tall subtree only needs its first viewport to determine the scroll.
     const { clientHeight, scrollTop } = container;
-    const top = at * ROW_HEIGHT;
+    const top = at * rowHeight;
     const level = entries[at].level;
     let end = at + 1;
-    while ((entries[end]?.level ?? 0) > level && (end - at) * ROW_HEIGHT < clientHeight) {
+    while ((entries[end]?.level ?? 0) > level && (end - at) * rowHeight < clientHeight) {
       end++;
     }
     const delta = subtreeScroll(
       { top: scrollTop, bottom: scrollTop + clientHeight },
-      { top, bottom: end * ROW_HEIGHT },
+      { top, bottom: end * rowHeight },
     );
     if (delta !== 0) container.scrollTop += delta;
-  }, [entries, indices]);
+  }, [entries, indices, rowHeight]);
 
   /** Expands a row and scrolls what it shows into view. */
   const expand = (row: Row) => {
@@ -508,7 +519,7 @@ export function ConnectionTree({
         break;
       case keys.down:
       case keys.up: {
-        const half = Math.max(1, Math.floor(event.currentTarget.clientHeight / (2 * ROW_HEIGHT)));
+        const half = Math.max(1, Math.floor(event.currentTarget.clientHeight / (2 * rowHeight)));
         move(index + (key === keys.down ? half : -half));
         break;
       }

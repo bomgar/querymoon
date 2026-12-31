@@ -25,7 +25,7 @@ pub enum WorkingDirSource {
 }
 
 /// The resolved workspace, as sent to the frontend.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
@@ -39,6 +39,7 @@ pub struct WorkspaceInfo {
     /// Human-readable problems found while resolving; empty when all is well.
     pub problems: Vec<String>,
     pub panes: config::PaneShortcuts,
+    pub ui: config::UiConfig,
 }
 
 impl WorkspaceInfo {
@@ -95,7 +96,7 @@ pub fn ensure_dir(dir: &Path, problems: &mut Vec<String>) {
 }
 
 /// Everything resolved at startup.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
     pub info: WorkspaceInfo,
     /// The config in effect (defaults if the file was missing or invalid).
@@ -147,6 +148,7 @@ pub fn load(
         config_file: paths::display_path(&config_file, &dirs.home),
         problems,
         panes: loaded.config.panes.clone(),
+        ui: loaded.config.ui.clone(),
     };
     Ok(Loaded {
         info,
@@ -239,6 +241,7 @@ mod tests {
             working_dir_source: WorkingDirSource::Config,
             config_file: "~/.config/querymoon/config.toml".into(),
             panes: crate::config::PaneShortcuts::default(),
+            ui: crate::config::UiConfig::default(),
             problems: vec![],
         };
         assert_eq!(info.window_title(), "querymoon — ~/dbs");
@@ -282,13 +285,14 @@ mod tests {
         std::fs::create_dir_all(&cfg).unwrap();
         std::fs::write(
             cfg.join("config.toml"),
-            "working_dir = \"~/work\"\nnvim = \"~/bin/nvim\"",
+            "working_dir = \"~/work\"\nnvim = \"~/bin/nvim\"\n[ui]\nfont_size = 12.5",
         )
         .unwrap();
         let loaded = load(env_in(home.path(), &[]), None).unwrap();
         assert_eq!(loaded.config.nvim.as_deref(), Some("~/bin/nvim"));
         assert_eq!(loaded.dirs.home, home.path());
         let info = loaded.info;
+        assert_eq!(info.ui, config::UiConfig { font_size: 12.5 });
         assert_eq!(info.working_dir, "~/work");
         assert_eq!(info.working_dir_source, WorkingDirSource::Config);
         assert!(home.path().join("work").is_dir());
@@ -378,6 +382,7 @@ mod tests {
             working_dir_source: WorkingDirSource::Env,
             config_file: "~/c".into(),
             panes: crate::config::PaneShortcuts::default(),
+            ui: crate::config::UiConfig::default(),
             problems: vec!["p".into()],
         };
         let json = serde_json::to_value(&info).unwrap();
@@ -385,6 +390,7 @@ mod tests {
         assert_eq!(json["workingDirPath"], "/home/u/w");
         assert_eq!(json["workingDirSource"], "env");
         assert_eq!(json["configFile"], "~/c");
+        assert_eq!(json["ui"]["fontSize"], 11.0);
         assert_eq!(json["problems"][0], "p");
     }
 }

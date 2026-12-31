@@ -1,9 +1,10 @@
 .bar {
   flex: none;
+  /* At least the log button's icons: small text is lower than they are. */
+  min-height: 12px;
   display: flex;
   gap: var(--gap-control);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 11px;
   border-top: 1px solid var(--color-border);
   background: var(--color-surface);
 }

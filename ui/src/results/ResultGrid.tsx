@@ -1,9 +1,11 @@
 import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
 import { keys, panelKey } from "../panelKeys";
+import { isInView, keepPosition, scrollToSpan, startOf } from "../scrollSpan";
 import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu";
-import { ROW_HEIGHT, useVirtualRows } from "../useVirtualRows";
+import { UiSizesContext } from "../uiSizes";
+import { useVirtualRows } from "../useVirtualRows";
 import {
   type Cursor,
   cellKind,
@@ -13,7 +15,6 @@ import {
   moveColumn,
   resizedWidth,
   rowNumberWidth,
-  scrollToSpan,
   shouldFetchMore,
 } from "./grid";
 import { editedRows, type SortOrder } from "./model";
@@ -118,6 +119,7 @@ export function ResultGrid({
   onOrder,
   editing,
 }: ResultGridProps) {
+  const { scale, monoScale, gridRowHeight: rowHeight } = useContext(UiSizesContext);
   const scroller = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   // Widths the user dragged, by column index (in `columns`).
@@ -156,7 +158,10 @@ export function ResultGrid({
       window.removeEventListener("blur", stop);
     };
   }, []);
-  const fitted = useMemo(() => columnWidths(columns, rows), [columns, rows]);
+  const fitted = useMemo(
+    () => columnWidths(columns, rows, scale, monoScale),
+    [columns, rows, scale, monoScale],
+  );
   const widths = fitted.map((w, i) => resized[i] ?? w);
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -170,7 +175,7 @@ export function ResultGrid({
   // The row-number column grows with the row count unless the user resized it.
   // Cap the displayed width so the pinned column cannot cover all the data.
   const numberWidth = Math.min(
-    resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length),
+    resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length, monoScale),
     viewportWidth > 0 ? Math.floor(viewportWidth / 2) : Infinity,
   );
   const shown = order.filter((i) => i < columns.length);
@@ -185,7 +190,43 @@ export function ResultGrid({
   const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
   const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
-  const virtual = useVirtualRows(scroller, rows.length, inline?.row, ROW_HEIGHT);
+  const virtual = useVirtualRows(
+    scroller,
+    rows.length,
+    rowHeight,
+    inline?.row,
+    rowHeight,
+    selected ?? undefined,
+  );
+  // The same for the columns: a new text size changes the fitted widths, so keep
+  // the same columns in view, and the cursor's if it was.
+  const scrolledLeft = useRef(0);
+  const laidOut = useRef<{ scale: number; monoScale: number; widths: number[]; number: number }>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    const before = laidOut.current;
+    const shownWidths = shown.map((i) => widths[i] ?? 0);
+    laidOut.current = { scale, monoScale, widths: shownWidths, number: numberWidth };
+    const element = scroller.current;
+    if (!element || !before || (before.scale === scale && before.monoScale === monoScale)) {
+      return;
+    }
+    const old = scrolledLeft.current;
+    let left = keepPosition(before.widths, shownWidths, old);
+    const start = startOf(before.widths, cursorCol);
+    const width = before.widths[cursorCol] ?? 0;
+    if (selected !== null && isInView(start, width, old, element.clientWidth - before.number)) {
+      left = scrollToSpan(
+        startOf(shownWidths, cursorCol),
+        shownWidths[cursorCol] ?? 0,
+        left,
+        element.clientWidth - numberWidth,
+      );
+    }
+    element.scrollLeft = left;
+    scrolledLeft.current = element.scrollLeft;
+  });
   const items = virtual.getVirtualItems();
   // Prefetch from the viewport, ignoring any off-screen editor.
   const end = virtual.range ? virtual.range.endIndex + 1 + virtual.options.overscan : 0;
@@ -302,7 +343,7 @@ export function ResultGrid({
         row: selected,
         col: cursorCol,
         x: rect?.left ?? header?.getBoundingClientRect().left ?? bounds.left,
-        y: rect?.bottom ?? bounds.top + (selected + 2) * ROW_HEIGHT - grid.scrollTop,
+        y: rect?.bottom ?? bounds.top + (selected + 2) * rowHeight - grid.scrollTop,
       });
       return;
     }
@@ -358,7 +399,7 @@ export function ResultGrid({
       return;
     }
     const cursor = selected === null ? null : { row: selected, col: cursorCol };
-    const pageRows = Math.floor(e.currentTarget.clientHeight / ROW_HEIGHT);
+    const pageRows = Math.floor(e.currentTarget.clientHeight / rowHeight);
     const action = keyAction(e, cursor, rows.length, shown.length, pageRows, pending);
     pendingG.current = action.type === "pending";
     switch (action.type) {
@@ -447,6 +488,9 @@ export function ResultGrid({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so it can take those keys.
       tabIndex={0}
       onKeyDown={onKeyDown}
+      onScroll={(e) => {
+        scrolledLeft.current = e.currentTarget.scrollLeft;
+      }}
       onBlur={() => {
         pendingG.current = false;
       }}
@@ -523,7 +567,7 @@ export function ResultGrid({
                 data-highlighted={highlighted || undefined}
                 aria-rowindex={rowIndex + 2}
                 aria-selected={rowSelected || rowIndex === selected}
-                style={{ top: start - ROW_HEIGHT, gridTemplateColumns: template }}
+                style={{ top: start - rowHeight, gridTemplateColumns: template }}
                 onClick={(e) => {
                   const target = e.target as HTMLElement;
                   const col = target.closest("td")?.dataset.col;

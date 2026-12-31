@@ -65,6 +65,7 @@ export function EditorPane({
   backend,
   sessionBackend,
   onRestart = restartEditor,
+  onFontSize,
 }: {
   status: EditorStatus;
   /** The buffer shown in Neovim, to display its connection. */
@@ -73,6 +74,7 @@ export function EditorPane({
   /** Session states for the connection header above the editor. */
   sessionBackend?: SessionBackend;
   onRestart?: () => Promise<void>;
+  onFontSize?: (px: number) => void;
 }) {
   return (
     <Pane
@@ -114,7 +116,7 @@ export function EditorPane({
             backend={sessionBackend}
           />
           <div className={styles.stackBody}>
-            <EditorCanvas backend={backend} />
+            <EditorCanvas backend={backend} onFontSize={onFontSize} />
           </div>
         </div>
       )}

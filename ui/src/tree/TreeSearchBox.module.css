@@ -32,7 +32,6 @@
 
 .status {
   flex: none;
-  font-size: 11px;
   color: var(--color-muted);
   white-space: nowrap;
 }

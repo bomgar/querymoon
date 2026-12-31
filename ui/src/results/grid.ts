@@ -9,35 +9,49 @@ export function shouldFetchMore(end: number, total: number, prefetch = PREFETCH_
   return total - end <= prefetch;
 }
 
-const CHAR_WIDTH = 7.5;
-const PADDING = 16;
-const MIN_WIDTH = 48;
-const MAX_WIDTH = 360;
+/** Text widths at the stylesheet size. The scales below adapt them (see uiSizes.ts). */
+const CHAR_WIDTH = 8.1;
+/** The bundled font's own width. With hinting it is rounded to whole pixels. */
+const CHAR_ADVANCE = 7.8;
+/** The cell's padding and border. */
+const PADDING = 17;
+/** Limits of the text's width; the padding comes on top and does not scale. */
+const MIN_CONTENT = 35;
+const MAX_CONTENT = 373;
 /** Rows sampled to size columns. */
 const SAMPLE = 200;
 
-/** Column widths in pixels, from the header and a sample of the rows. */
 /** Header names are bold UI text, a little wider per character than the cells. */
-const HEADER_CHAR_WIDTH = 8.5;
+const HEADER_CHAR_WIDTH = 9.2;
 /** Room for the sort indicator and gap next to a header name. */
 export const SORT_INDICATOR_WIDTH = 16;
 
-export function columnWidths(columns: ResultColumn[], rows: Cell[][]): number[] {
+/** Column widths in pixels, from the header and a sample of the rows. Headers are
+ * UI text (`scale`), cells have the editor's font (`monoScale`). */
+export function columnWidths(
+  columns: ResultColumn[],
+  rows: Cell[][],
+  scale = 1,
+  monoScale = scale,
+): number[] {
+  const charWidth = Math.max(CHAR_WIDTH * monoScale, Math.round(CHAR_ADVANCE * monoScale));
   return columns.map((column, i) => {
-    const header = column.name.length * HEADER_CHAR_WIDTH + SORT_INDICATOR_WIDTH;
+    const header = column.name.length * HEADER_CHAR_WIDTH * scale + SORT_INDICATOR_WIDTH;
     let longest = 0;
     for (const row of rows.slice(0, SAMPLE)) {
       longest = Math.max(longest, display(row[i] ?? null).length);
     }
-    const content = Math.max(header, longest * CHAR_WIDTH);
-    return Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, content + PADDING)));
+    const content = Math.max(header, longest * charWidth);
+    return Math.round(
+      Math.min(MAX_CONTENT * monoScale, Math.max(MIN_CONTENT * monoScale, content)) + PADDING,
+    );
   });
 }
 
 /** Width of the row-number column for `total` rows (generous: digits in the UI
  * font can be wider than in the grid's monospace font). */
-export function rowNumberWidth(total: number): number {
-  return Math.round(Math.max(3, String(Math.max(1, total)).length) * 9 + 24);
+export function rowNumberWidth(total: number, scale = 1): number {
+  return Math.round(Math.max(3, String(Math.max(1, total)).length) * 9.75 * scale + 24);
 }
 
 /** A cell's text in the grid: one line (line breaks shown as ↵). */
@@ -152,20 +166,4 @@ export function moveColumn(order: number[], from: number, to: number): number[] 
   const [moved] = next.splice(from, 1);
   next.splice(to, 0, moved as number);
   return next;
-}
-
-/** The horizontal scroll position that shows the span `[left, left + width)`. */
-export function scrollToSpan(
-  left: number,
-  width: number,
-  scrollLeft: number,
-  viewport: number,
-): number {
-  if (left < scrollLeft) {
-    return left;
-  }
-  if (left + width > scrollLeft + viewport) {
-    return Math.max(0, left + width - viewport);
-  }
-  return scrollLeft;
 }

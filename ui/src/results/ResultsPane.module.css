@@ -18,7 +18,6 @@
   /* Off the scale: with 4 px the strip would cost a result row. */
   padding: 2px var(--space-2);
   font: inherit;
-  font-size: 12px;
   white-space: nowrap;
   color: var(--color-muted);
   background: none;
@@ -61,6 +60,7 @@
   padding: var(--space-2);
   white-space: pre-wrap;
   font-family: var(--font-mono);
+  font-size: var(--mono-size);
   color: var(--color-error);
   border: 1px solid var(--color-error);
   border-radius: 4px;
@@ -71,7 +71,6 @@
   display: flex;
   gap: var(--gap-group);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 12px;
   color: var(--color-muted);
   border-top: 1px solid var(--color-border);
 }
@@ -86,7 +85,6 @@
   align-items: center;
   gap: var(--gap-group);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 12px;
   color: var(--color-error);
   border-bottom: 1px solid var(--color-border);
 }
@@ -138,7 +136,6 @@
   align-content: center;
   gap: var(--space-1) var(--gap-group);
   padding: var(--space-1) var(--pane-inset);
-  font-size: 12px;
   color: var(--color-muted);
   border-bottom: 1px solid var(--color-border);
 }
@@ -183,8 +180,8 @@
 }
 
 .rows {
-  /* At least the grid's header and one row, 22 px each. */
-  flex: 1 0 44px;
+  /* At least the grid's header and one row. */
+  flex: 1 0 calc(2 * var(--grid-row-height));
   min-height: 0;
   display: flex;
 }
@@ -210,5 +207,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
+  font-size: var(--mono-size);
   user-select: text;
 }

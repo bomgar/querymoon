@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ActiveBuffer, Cell, QueryEvent } from "../backend";
 import { FOCUS_EDITOR_EVENT } from "../editor/focus";
 import { fakeResultsSource, NUMBER_COLUMN, numberRows, TEXT_COLUMN } from "../test/resultsSource";
+import { UiSizesContext, uiSizes } from "../uiSizes";
 import { MESSAGE_LIMIT } from "./model";
 import { exportName, REJECTION_NOTICE_MS, ResultsPane } from "./ResultsPane";
 import styles from "./ResultsPane.module.css";
@@ -125,6 +126,105 @@ describe("ResultsPane", () => {
     fireEvent.scroll(grid);
     expect(screen.getByText("5001", { selector: 'th[scope="row"]' })).toBeInTheDocument();
     expect(screen.queryByText("1", { selector: 'th[scope="row"]' })).not.toBeInTheDocument();
+  });
+
+  it.each([10, 24])(
+    "pages and scrolls by the row height with an editor font of %d px",
+    async (mono) => {
+      const sizes = uiSizes(7.5, mono);
+      const height = sizes.gridRowHeight;
+      const fake = fakeResultsSource();
+      render(
+        <UiSizesContext value={sizes}>
+          <Harness source={fake.source} active={FILE} />
+        </UiSizesContext>,
+      );
+      await screen.findByText("Run a query to see results");
+      fake.push(startRun(["select n from big"]), rows(0, numberRows(1, 10_000)));
+      const grid = screen.getByRole("table").parentElement as HTMLElement;
+      Object.defineProperty(grid, "scrollHeight", { value: 10_001 * height });
+      const top = (row: string) =>
+        screen.getByText(row, { selector: 'th[scope="row"]' }).closest("tr")?.style.top;
+      expect(top("2")).toBe(`${height}px`);
+      fireEvent.keyDown(grid, { key: "g" });
+      fireEvent.keyDown(grid, { key: "g" });
+      fireEvent.keyDown(grid, { key: "d", ctrlKey: true });
+      const half = Math.floor(Math.floor(400 / height) / 2);
+      expect(grid.querySelector("[data-cursor]")?.closest("tr")).toHaveAttribute(
+        "aria-rowindex",
+        String(half + 2),
+      );
+      fireEvent.keyDown(grid, { key: "G" });
+      expect(grid.scrollTop).toBe(10_001 * height - 400);
+      fireEvent.scroll(grid);
+      expect(top("10000")).toBe(`${9_999 * height}px`);
+    },
+  );
+
+  it("keeps the same rows in view when the editor's font size changes", async () => {
+    const fake = fakeResultsSource();
+    const pane = (mono: number) => (
+      <UiSizesContext value={uiSizes(9.75, mono)}>
+        <Harness source={fake.source} active={FILE} />
+      </UiSizesContext>
+    );
+    const { rerender } = render(pane(13));
+    await screen.findByText("Run a query to see results");
+    fake.push(startRun(["select n from big"]), rows(0, numberRows(1, 10_000)));
+    const grid = screen.getByRole("table").parentElement as HTMLElement;
+    const body = grid.querySelector("tbody") as HTMLElement;
+    // Like a browser, never past the content, also when the content shrinks.
+    let offset = 0;
+    const limit = (top: number) => Math.min(top, Number.parseFloat(body.style.height) + 22 - 400);
+    Object.defineProperty(grid, "scrollTop", {
+      get: () => {
+        offset = limit(offset);
+        return offset;
+      },
+      set: (top: number) => {
+        offset = limit(top);
+      },
+    });
+    grid.scrollTop = 9_900 * 22;
+    fireEvent.scroll(grid);
+    rerender(pane(26));
+    expect(grid.scrollTop).toBe(9_900 * 44);
+    fireEvent.scroll(grid);
+    expect(screen.getByText("9901", { selector: 'th[scope="row"]' }).closest("tr")?.style.top).toBe(
+      `${9_900 * 44}px`,
+    );
+    rerender(pane(13));
+    expect(grid.scrollTop).toBe(9_900 * 22);
+  });
+
+  it("keeps the cursor and the same columns in view when the editor's font size changes", async () => {
+    const viewport = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    const fake = fakeResultsSource();
+    const pane = (mono: number) => (
+      <UiSizesContext value={uiSizes(9.75, mono)}>
+        <Harness source={fake.source} active={FILE} />
+      </UiSizesContext>
+    );
+    const { rerender } = render(pane(13));
+    await screen.findByText("Run a query to see results");
+    fake.push(startRun(["select n from big"]), rows(0, numberRows(1, 100)));
+    const grid = screen.getByRole("table").parentElement as HTMLElement;
+    const widths = () =>
+      (grid.querySelector("tr") as HTMLElement).style.gridTemplateColumns
+        .split(" ")
+        .map(Number.parseFloat);
+    // Row 17 is the last one that fits below the header.
+    fireEvent.keyDown(grid, { key: "g" });
+    fireEvent.keyDown(grid, { key: "g" });
+    for (let i = 0; i < 16; i++) fireEvent.keyDown(grid, { key: "j" });
+    grid.scrollTop = 0;
+    // Half way into the first column.
+    grid.scrollLeft = (widths()[1] ?? 0) / 2;
+    fireEvent.scroll(grid);
+    rerender(pane(26));
+    expect(grid.scrollLeft).toBeCloseTo((widths()[1] ?? 0) / 2);
+    expect(grid.scrollTop).toBe(17 * 44 - (400 - 44));
+    viewport.mockRestore();
   });
 
   it("keeps the scroll offset when appending a page and resets it after a sort", async () => {
