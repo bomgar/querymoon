@@ -27,7 +27,9 @@ keep this file in dotfiles repositories, with comments and their own order.
   parser stays lenient, because one invalid value makes the app ignore the file.
 - The copy format and header row are left to the results toolbar, whose remembered
   choices win over `config.toml`.
-- A status bar button and `:QuerymoonSettings` open it. There is no default shortcut,
+- A button at the right end of the editor header, the window's top right corner, and
+  `:QuerymoonSettings` open it. An icon in the status bar was too easy to miss, and a
+  menu bar would take a row of height for few entries. There is no default shortcut,
   which would take a key away from Neovim.
 
 ## Consequences

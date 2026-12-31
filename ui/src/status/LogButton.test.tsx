@@ -9,10 +9,6 @@ vi.mock("../backend", () => ({
   getLogCounts: vi.fn(),
   onLogCounts: vi.fn(),
   openLog: vi.fn(),
-  loadSettings: vi.fn(),
-  saveSettings: vi.fn(),
-  openSettingsFile: vi.fn(),
-  onOpenSettings: vi.fn(() => Promise.resolve(vi.fn())),
 }));
 
 it("shows startup counts, opens from the keyboard, and tracks command resets", async () => {
@@ -37,7 +33,7 @@ it("shows startup counts, opens from the keyboard, and tracks command resets", a
   act(() => update({ errors: 0, warnings: 1 }));
   expect(button).toHaveAccessibleName("1 warning in the log. Open log");
   act(() => update({ errors: 0, warnings: 0 }));
-  expect(screen.queryByRole("button", { name: /log/ })).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
   view.unmount();
   expect(stop).toHaveBeenCalledOnce();
 });
@@ -50,9 +46,7 @@ it("keeps a newer event over the initial snapshot", async () => {
   vi.mocked(getLogCounts).mockResolvedValue({ errors: 0, warnings: 0 });
   render(<StatusBar workspace={{ status: "loading" }} />);
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: /log/ })).toHaveAccessibleName(
-      "2 errors in the log. Open log",
-    ),
+    expect(screen.getByRole("button")).toHaveAccessibleName("2 errors in the log. Open log"),
   );
 });
 
@@ -66,7 +60,7 @@ it("announces an open failure outside the bar, retains focus and clears the aler
     .mockRejectedValueOnce("Neovim is not running. Log: /state/app.log")
     .mockResolvedValue();
   render(<StatusBar workspace={{ status: "loading" }} />);
-  const button = await screen.findByRole("button", { name: /log/ });
+  const button = await screen.findByRole("button");
   await user.tab();
   await user.keyboard("{Enter}");
   const alert = await screen.findByRole("alert");

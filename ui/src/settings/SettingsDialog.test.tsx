@@ -202,7 +202,7 @@ describe("SettingsButton", () => {
     vi.mocked(loadSettings).mockResolvedValue(ready());
     const user = userEvent.setup();
     const view = render(<SettingsButton />);
-    const button = screen.getByRole("button", { name: "Settings" });
+    const button = screen.getByRole("button", { name: "querymoon settings" });
     await user.click(button);
     expect(await size()).toHaveValue("11");
     await user.keyboard("{Escape}");

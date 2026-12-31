@@ -59,6 +59,7 @@
 /* The ratio is huge because a fraction of a pixel would cut the title. */
 .detail {
   flex: 0 1000000 auto;
+  margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

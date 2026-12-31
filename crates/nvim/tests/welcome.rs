@@ -207,6 +207,7 @@ async fn welcome_page_replaces_the_blank_start_buffer() {
         "{text}"
     );
     assert!(text.contains(":QuerymoonRun"), "{text}");
+    assert!(text.contains(":QuerymoonSettings"), "{text}");
     assert!(text.contains(":QuerymoonCommit"), "{text}");
     assert!(text.contains("vim.g.querymoon_welcome = false"), "{text}");
     assert!(text.contains(":help querymoon"), "{text}");

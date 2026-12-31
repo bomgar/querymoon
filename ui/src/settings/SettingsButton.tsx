@@ -1,7 +1,6 @@
 import { IconSettings } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { onOpenSettings } from "../backend";
-import styles from "../status/StatusBar.module.css";
 import { SettingsDialog } from "./SettingsDialog";
 
 /** Opens the settings, as does `:QuerymoonSettings`. */
@@ -31,12 +30,12 @@ export function SettingsButton() {
     <>
       <button
         type="button"
-        className={styles.action}
-        aria-label="Settings"
-        title="Settings"
+        className="pane-button"
+        aria-label="querymoon settings"
+        title="querymoon settings"
         onClick={() => setOpen(true)}
       >
-        <IconSettings size={12} aria-hidden />
+        <IconSettings size={16} aria-hidden />
       </button>
       {open && <SettingsDialog onClose={() => setOpen(false)} />}
     </>

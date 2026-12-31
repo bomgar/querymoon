@@ -125,7 +125,7 @@ accent = "#c4a7e7"
 The config is read at startup. A broken file does not stop the app: the defaults
 are used and the problem is shown at the top of the window.
 
-The gear at the right of the status bar or `:QuerymoonSettings` opens a dialog for
+The gear at the top right of the window or `:QuerymoonSettings` opens a dialog for
 the settings in `[ui]`, `[editor]` and `[history]`, and for `page_size` and
 `idle_close_secs`. It writes only what you change to the file and keeps your comments.
 Reset removes a setting from the file, so it follows the default again. Restart
