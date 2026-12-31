@@ -11,7 +11,10 @@ export function shouldFetchMore(end: number, total: number, prefetch = PREFETCH_
 
 /** Text widths at the stylesheet size. The scales below adapt them (see uiSizes.ts). */
 const CHAR_WIDTH = 8.1;
-const PADDING = 16;
+/** The bundled font's own width. With hinting it is rounded to whole pixels. */
+const CHAR_ADVANCE = 7.8;
+/** The cell's padding and border. */
+const PADDING = 17;
 /** Limits of the text's width; the padding comes on top and does not scale. */
 const MIN_CONTENT = 35;
 const MAX_CONTENT = 373;
@@ -31,13 +34,14 @@ export function columnWidths(
   scale = 1,
   monoScale = scale,
 ): number[] {
+  const charWidth = Math.max(CHAR_WIDTH * monoScale, Math.round(CHAR_ADVANCE * monoScale));
   return columns.map((column, i) => {
     const header = column.name.length * HEADER_CHAR_WIDTH * scale + SORT_INDICATOR_WIDTH;
     let longest = 0;
     for (const row of rows.slice(0, SAMPLE)) {
       longest = Math.max(longest, display(row[i] ?? null).length);
     }
-    const content = Math.max(header, longest * CHAR_WIDTH * monoScale);
+    const content = Math.max(header, longest * charWidth);
     return Math.round(
       Math.min(MAX_CONTENT * monoScale, Math.max(MIN_CONTENT * monoScale, content)) + PADDING,
     );

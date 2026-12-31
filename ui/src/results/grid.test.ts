@@ -26,13 +26,13 @@ describe("grid helpers", () => {
       [NUMBER_COLUMN, TEXT_COLUMN, { ...TEXT_COLUMN, name: "long" }],
       [["1", "Ada Lovelace", "x".repeat(500)]],
     );
-    expect(widths[0]).toBe(35 + 16);
-    expect(widths[1]).toBe(Math.round(12 * 8.1 + 16));
-    expect(widths[2]).toBe(373 + 16);
-    expect(columnWidths([{ ...TEXT_COLUMN, name: "c" }], [[null]])[0]).toBe(35 + 16);
+    expect(widths[0]).toBe(35 + 17);
+    expect(widths[1]).toBe(Math.round(12 * 8.1 + 17));
+    expect(widths[2]).toBe(373 + 17);
+    expect(columnWidths([{ ...TEXT_COLUMN, name: "c" }], [[null]])[0]).toBe(35 + 17);
     // A long header with short values still leaves room for the sort indicator.
     const header = columnWidths([{ ...TEXT_COLUMN, name: "customer_id" }], [["7"]])[0] ?? 0;
-    expect(header).toBe(Math.round(11 * 9.2 + SORT_INDICATOR_WIDTH + 16));
+    expect(header).toBe(Math.round(11 * 9.2 + SORT_INDICATOR_WIDTH + 17));
     expect(rowNumberWidth(0)).toBe(rowNumberWidth(9));
     expect(rowNumberWidth(200_000)).toBe(Math.round(6 * 9.75 + 24));
     expect(rowNumberWidth(1000)).toBeGreaterThan(rowNumberWidth(9));
@@ -42,15 +42,17 @@ describe("grid helpers", () => {
     const columns = [NUMBER_COLUMN, TEXT_COLUMN, { ...TEXT_COLUMN, name: "customer_id" }];
     const cells = [["1", "x".repeat(500), "7"]];
     expect(columnWidths(columns, cells, 2)).toEqual([
-      2 * 35 + 16,
-      2 * 373 + 16,
-      Math.round(11 * 18.4 + SORT_INDICATOR_WIDTH + 16),
+      2 * 35 + 17,
+      2 * 373 + 17,
+      Math.round(11 * 18.4 + SORT_INDICATOR_WIDTH + 17),
     ]);
+    // 16 px text: 9.6 px per character, but 10 px when hinting rounds it.
+    expect(columnWidths([NUMBER_COLUMN], [["x".repeat(10)]], 1, 16 / 13)).toEqual([10 * 10 + 17]);
     // Headers follow the UI's size, cells the editor's.
     expect(columnWidths([columns[2] ?? TEXT_COLUMN], [["7"]], 1, 2)).toEqual([
-      Math.round(11 * 9.2 + SORT_INDICATOR_WIDTH + 16),
+      Math.round(11 * 9.2 + SORT_INDICATOR_WIDTH + 17),
     ]);
-    expect(columnWidths([NUMBER_COLUMN], [["x".repeat(20)]], 1, 2)).toEqual([20 * 16.2 + 16]);
+    expect(columnWidths([NUMBER_COLUMN], [["x".repeat(20)]], 1, 2)).toEqual([20 * 16.2 + 17]);
     expect(rowNumberWidth(200_000, 2)).toBe(6 * 19.5 + 24);
   });
 
