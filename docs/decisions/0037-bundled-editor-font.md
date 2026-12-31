@@ -24,6 +24,10 @@ used `ui-monospace, monospace`, which can be a different font from the editor's
   icon fallbacks, then the bundled JetBrains Mono, then the generic families. The
   old named defaults (`DejaVu Sans Mono`, `Menlo`) are gone: the bundled font
   is always there.
+  2026-12-31 (#284): Neovim 0.13 has a built-in `guifont` list, which looked like
+  the user's choice. The app clears the option before the user's config runs.
+  Rejected: comparing values (overrides a user who sets the same list) and
+  `was_set` (not in the UI event, needs an extra query).
 - The face is named `JetBrains Mono`, so it also answers a `guifont` naming
   JetBrains Mono (an installed copy is shadowed by the same font).
 - A canvas does not load web fonts by itself: the editor loads the four faces

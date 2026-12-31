@@ -85,6 +85,56 @@ async fn user_config_sees_flag() {
     session.kill().await;
 }
 
+/// The font families of every frame that carries font settings, up to the end of
+/// startup, and Neovim's built-in `guifont` default.
+async fn startup_fonts(init_lua: &str) -> (Vec<Vec<String>>, String) {
+    let sandbox = tempfile::tempdir().unwrap();
+    let opts = isolated(sandbox.path(), init_lua);
+    let fonts: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+    let store = Arc::clone(&fonts);
+    let handler = RedrawHandler::new(Arc::new(move |frame| {
+        if let Some(font) = frame.font {
+            store.lock().unwrap().push(font.families);
+        }
+    }));
+    let mut session = Session::start(&opts, handler).await.unwrap();
+    session.info().await.unwrap();
+    let default = session
+        .nvim
+        .exec_lua(
+            "return vim.api.nvim_get_option_info2('guifont', {}).default",
+            vec![],
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while fonts.lock().unwrap().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no font settings seen"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    session.kill().await;
+    let seen = fonts.lock().unwrap().clone();
+    (seen, default.as_str().unwrap().to_owned())
+}
+
+#[tokio::test]
+async fn the_built_in_guifont_default_never_reaches_a_frame() {
+    let (fonts, _) = startup_fonts("").await;
+    assert!(fonts.iter().all(Vec::is_empty), "{fonts:?}");
+}
+
+#[tokio::test]
+async fn a_guifont_equal_to_the_built_in_default_is_kept() {
+    let (fonts, default) =
+        startup_fonts("vim.o.guifont = vim.api.nvim_get_option_info2('guifont', {}).default").await;
+    let (families, _) = querymoon_nvim::style::parse_guifont(&default);
+    assert_ne!(families, Vec::<String>::new());
+    assert_eq!(fonts.last(), Some(&families));
+}
+
 /// A config that prints more lines than fit in the grid: Neovim waits at
 /// "-- More --" during startup (#126).
 const MORE_PROMPT_CONFIG: &str = r#"for i = 1, 200 do print("line " .. i) end"#;
