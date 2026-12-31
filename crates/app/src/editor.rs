@@ -2819,35 +2819,88 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
         nvim.command("QuerymoonAbortEdits").await.unwrap();
         wait_for_lua(&nvim, &messages("no changes are waiting")).await;
 
-        // A stopped client leaves no LSP route, even for :close. Each review
-        // ends through the app channel, including an attempted apply.
         let (sent, mut closed) = tokio::sync::mpsc::unbounded_channel();
         editor.on_preview_closed(Arc::new(move |id| sent.send(id).unwrap()));
-        editor.preview_edits(&preview(9)).await.unwrap();
-        wait_for_lua(&nvim, shown).await;
-        nvim.exec_lua(
-            "vim.lsp.get_clients({ name = 'querymoon' })[1]:stop(true)",
-            vec![],
-        )
-        .await
-        .unwrap();
-        wait_for_lua(
-            &nvim,
-            "return #vim.lsp.get_clients({ name = 'querymoon' }) == 0",
-        )
-        .await;
-        for (id, keys) in [(9, "q"), (10, ":close<CR>"), (11, "<CR>")] {
-            if id != 9 {
-                editor.preview_edits(&preview(id)).await.unwrap();
-                wait_for_lua(&nvim, shown).await;
-            }
-            nvim.input(keys).await.unwrap();
+        let mut expect_closed = async |id| {
             assert_eq!(
                 tokio::time::timeout(std::time::Duration::from_secs(5), closed.recv())
                     .await
                     .unwrap(),
                 Some(id)
             );
+        };
+
+        let answer = async |id, lua: &str| {
+            editor.preview_edits(&preview(id)).await.unwrap();
+            wait_for_lua(&nvim, shown).await;
+            nvim.exec_lua(lua, vec![]).await.unwrap();
+        };
+
+        // During restart a stopping client can precede a working one.
+        answer(
+            9,
+            r"
+            local clients = vim.lsp.get_clients
+            vim.lsp.get_clients = function(filter)
+              local result = clients(filter)
+              table.insert(result, 1, { is_stopped = function() return true end })
+              return result
+            end
+            require('querymoon').abort_edits()
+            vim.lsp.get_clients = clients
+            ",
+        )
+        .await;
+        wait_for_lua(&nvim, &messages("aborted 9")).await;
+
+        // A request accepted by the transport can still get an LSP error.
+        answer(
+            10,
+            r"
+            local client = vim.lsp.get_clients({ name = 'querymoon' })[1]
+            local request = client.request
+            client.request = function(_, _, _, reply)
+              vim.schedule(function() reply({ code = -32600 }) end)
+              return true
+            end
+            require('querymoon').apply_edits()
+            client.request = request
+            ",
+        )
+        .await;
+        expect_closed(10).await;
+
+        // No reply at all before exit. Also close another preview during
+        // graceful shutdown, while the transport may still accept requests.
+        answer(
+            11,
+            r"
+            local client = vim.lsp.get_clients({ name = 'querymoon' })[1]
+            client.request = function() return true end
+            require('querymoon').apply_edits()
+            ",
+        )
+        .await;
+        answer(
+            12,
+            r"
+            vim.lsp.get_clients({ name = 'querymoon' })[1]:stop()
+            require('querymoon').abort_edits()
+            ",
+        )
+        .await;
+        expect_closed(12).await;
+        expect_closed(11).await;
+        wait_for_lua(
+            &nvim,
+            "return #vim.lsp.get_clients({ name = 'querymoon' }) == 0",
+        )
+        .await;
+        for (id, keys) in [(13, "q"), (14, ":close<CR>"), (15, "<CR>")] {
+            editor.preview_edits(&preview(id)).await.unwrap();
+            wait_for_lua(&nvim, shown).await;
+            nvim.input(keys).await.unwrap();
+            expect_closed(id).await;
         }
         wait_for_lua(&nvim, &messages("Changes are still in the grid")).await;
         drop(nvim);

@@ -421,9 +421,10 @@ exported.
   an open one), requires one matched row each, and reports `edits*` query
   events with that id; after `editsApplied` the panel re-runs the statement. The
   grid's `EditPhase` (`model.ts`) and the transitions across the three sides are
-  in ADR 0055. If the client cannot send the answer, Lua reports the closed
-  preview and its id over Neovim RPC. The app can only abort that review
-  through this channel, so the grid keeps the changes for another attempt.
+  in ADR 0055. Lua tracks each answer by review and client id until
+  LSP replies. If dispatch fails, LSP rejects the request or the client exits
+  before replying, Lua reports the closed preview over Neovim RPC. This can
+  only abort a still-waiting review with that id.
 
 The webview runs under a strict content security policy (`tauri.conf.json`:
 only the app's own scripts, styles, images and fonts, `connect-src` only Tauri

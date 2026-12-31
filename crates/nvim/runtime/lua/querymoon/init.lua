@@ -292,12 +292,10 @@ function M.toggle_auto_commit()
   connection_command("querymoon.toggleAutoCommit")
 end
 
--- Edited result cells (decision record 0032): the app shows the statements
--- that save them in a floating window; applying or aborting goes through the
--- language server to the app, which owns the waiting edits (0055). This side
--- owns only the window: it opens for an id, and closing it answers for that id
--- exactly once, unless the app closed or replaced it. Ids only grow, and the
--- app's requests can arrive out of order, so `edits_over` keeps old ones out.
+-- Edited result cells (0032, 0055): the app owns the waiting edits. Neovim
+-- owns the preview and answers through LSP. If delivery fails, the app channel
+-- reports only that the preview closed (edit_preview_closed), never an apply.
+-- Ids only grow, so edits_over keeps out old requests arriving late.
 
 --- Closes the preview window (without answering the app); returns what it showed.
 local function close_preview()
@@ -309,15 +307,43 @@ local function close_preview()
   return preview
 end
 
+-- Review id -> client id until the answer gets a reply. On disconnect there
+-- may be no callback. The app ignores a close once it has taken the review.
+local pending_answers = {}
+
+local function preview_closed(id)
+  pending_answers[id] = nil
+  notify_app("edit_preview_closed", { id = id })
+end
+
+local function client_exited(_, _, client_id)
+  for id, owner in pairs(pending_answers) do
+    if owner == client_id then
+      preview_closed(id)
+    end
+  end
+end
+
 --- Tells the server to apply or abort the previewed edits.
 local function answer_edits(command, preview)
-  local client = vim.lsp.get_clients({ name = "querymoon" })[1]
-  local params = { command = command, arguments = { { id = preview.id } } }
-  if client and client:request("workspace/executeCommand", params, function() end) then
-    return
+  local id = preview.id
+  local params = { command = command, arguments = { { id = id } } }
+  for _, client in ipairs(vim.lsp.get_clients({ name = "querymoon" })) do
+    if not client:is_stopped() then
+      pending_answers[id] = client.id
+      local sent = client:request("workspace/executeCommand", params, function(err)
+        if err and pending_answers[id] then
+          preview_closed(id)
+        else
+          pending_answers[id] = nil
+        end
+      end)
+      if sent then
+        return
+      end
+    end
   end
-  -- The window is already gone. Release this review even if the client stopped.
-  notify_app("edit_preview_closed", { id = preview.id })
+  preview_closed(id)
   if command == "querymoon.applyEdits" then
     vim.notify(
       "querymoon: the language server is not running. Changes are still in the grid",
@@ -592,6 +618,7 @@ local function start_client(buf)
     name = "querymoon",
     cmd = vim.lsp.rpc.connect(state.socket),
     root_dir = state.working_dir,
+    on_exit = client_exited,
     handlers = { ["querymoon/runState"] = signs.handler },
     commands = { ["querymoon.format"] = M.format_command, ["querymoon.run"] = M.run_command },
     on_attach = function(client, bufnr)
