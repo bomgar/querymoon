@@ -26,6 +26,11 @@ pub const SET_FLAG_CMD: &str = "lua vim.g.querymoon = true";
 pub const RUNTIME_PATH_CMD: &str =
     "lua if vim.env.QUERYMOON_RUNTIME then vim.opt.rtp:prepend(vim.env.QUERYMOON_RUNTIME) end";
 
+/// Ex command run via `--cmd`: clears Neovim's built-in `guifont` list, which the UI
+/// cannot tell from the user's choice, so the bundled font applies (ADR 0037). A value
+/// set in the user's config comes later and wins.
+pub const CLEAR_GUIFONT_CMD: &str = "set guifont=";
+
 /// Environment variable naming the app's runtime directory.
 pub const RUNTIME_ENV: &str = "QUERYMOON_RUNTIME";
 
@@ -66,6 +71,8 @@ pub fn command(opts: &LaunchOptions) -> Command {
         .arg(SET_FLAG_CMD)
         .arg("--cmd")
         .arg(RUNTIME_PATH_CMD)
+        .arg("--cmd")
+        .arg(CLEAR_GUIFONT_CMD)
         .current_dir(&opts.cwd)
         .envs(opts.env.iter().map(|(k, v)| (k, v)))
         .kill_on_drop(true);
@@ -852,7 +859,15 @@ mod tests {
         let args: Vec<_> = std.get_args().collect();
         assert_eq!(
             args,
-            ["--embed", "--cmd", SET_FLAG_CMD, "--cmd", RUNTIME_PATH_CMD]
+            [
+                "--embed",
+                "--cmd",
+                SET_FLAG_CMD,
+                "--cmd",
+                RUNTIME_PATH_CMD,
+                "--cmd",
+                CLEAR_GUIFONT_CMD
+            ]
         );
         assert_eq!(std.get_current_dir(), Some(std::path::Path::new("/work")));
         let envs: Vec<_> = std.get_envs().collect();
