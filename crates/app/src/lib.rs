@@ -371,7 +371,8 @@ register_commands! {
     theme_current,
     result_sort,
     result_editability,
-    result_preview_edits,
+    result_prepare_edits,
+    result_show_edits,
     result_abort_edits,
     result_settings,
     result_settings_set,
@@ -611,10 +612,7 @@ fn start_editor(
     editor.configure(
         input,
         Arc::new(move |status| {
-            // A preview of edited cells goes with the Neovim that showed it.
-            if !matches!(status, editor::EditorStatus::Ready { .. }) {
-                execution.abort_all_edits();
-            }
+            execution.editor_changed(status);
             if let Err(err) = emitter.emit(editor::STATUS_EVENT, status) {
                 tracing::error!("cannot publish editor status: {err}");
             }

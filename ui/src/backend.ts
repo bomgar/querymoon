@@ -452,17 +452,22 @@ export function resultEditability(runId: number, index: number): Promise<Editabi
   return invoke<Editability>("result_editability", { runId, index });
 }
 
-/**
- * Shows the statements that save edited cells in Neovim, where they are applied
- * or aborted; the outcome arrives as an `edits*` query event.
- */
-export function previewEdits(runId: number, index: number, edits: RowEdit[]): Promise<void> {
-  return invoke<void>("result_preview_edits", { runId, index, edits });
+/** Prepares the statements that save edited cells; returns the id of their review. */
+export function prepareEdits(runId: number, index: number, edits: RowEdit[]): Promise<number> {
+  return invoke<number>("result_prepare_edits", { runId, index, edits });
 }
 
-/** Drops the edits of a result waiting in Neovim's preview and closes it. */
-export function abortEdits(runId: number, index: number): Promise<void> {
-  return invoke<void>("result_abort_edits", { runId, index });
+/**
+ * Shows prepared edits in Neovim, where they are applied or aborted; the outcome
+ * arrives as an `edits*` query event with their id.
+ */
+export function showEdits(id: number): Promise<void> {
+  return invoke<void>("result_show_edits", { id });
+}
+
+/** Drops edits that wait to be applied and closes their preview in Neovim. */
+export function abortEdits(id: number): Promise<void> {
+  return invoke<void>("result_abort_edits", { id });
 }
 
 export function getResultSettings(): Promise<ResultSettings> {

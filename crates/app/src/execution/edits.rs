@@ -1,14 +1,25 @@
 //! Saving edited result cells (decision record 0032): whether a result can be
 //! edited, the statements shown in Neovim for review, and applying them in the
 //! connection's session, all or nothing.
+//!
+//! A review (decision record 0055) is identified by its `id` in Rust, Neovim and
+//! the webview. Rust owns it: it *waits* in `pending_edits` (at most one) until
+//! it is taken out, once, by whoever comes first:
+//!
+//! - `apply_edits`: `EditsApplying`, then `EditsApplied` or `EditsFailed`;
+//! - `abort_edits`, a newer review or Neovim's end: `EditsAborted`;
+//! - `drop_edits`, when Neovim could not show it: no event, the panel's request
+//!   fails instead.
+//!
+//! An id that is not waiting does nothing.
 
 use super::{Execution, QueryEvent, lock};
 use crate::editing::{self, EditTarget, Editability, RowEdit, RowUpdate};
+use crate::editor::EditorStatus;
 use querymoon_db::config::ConnectionId;
 use querymoon_db::driver::{
     FAILED_TRANSACTION, LOST_TRANSACTION, ResultColumn, Session, TransactionState,
 };
-use serde::Serialize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -37,8 +48,7 @@ pub(super) struct PendingEdits {
 }
 
 /// The statements to show for review; applying or aborting refers to `id`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditPreview {
     pub id: u64,
     /// What is changed, e.g. `2 rows of public.users on local-pg`.
@@ -124,18 +134,20 @@ impl Execution {
     }
 
     /// Turns edited rows of a result into the statements that save them and
-    /// keeps them until they are applied or aborted. Edits waiting from before
-    /// are aborted (one preview at a time).
+    /// keeps them until they are applied or aborted, under the returned id. It
+    /// is ready to be shown (see [`Execution::edit_preview`]). Edits waiting
+    /// from before are aborted (one review at a time).
     ///
     /// # Errors
     ///
-    /// The result cannot be edited, an edit does not fit it, or nothing changes.
-    pub async fn preview_edits(
+    /// The result cannot be edited, an edit does not fit it, or nothing changes;
+    /// edits waiting from before then keep waiting.
+    pub async fn prepare_edits(
         &self,
         run_id: u64,
         index: usize,
         edits: &[RowEdit],
-    ) -> Result<EditPreview, String> {
+    ) -> Result<u64, String> {
         let target = self.edit_target(run_id, index).await??;
         let updates = target.updates(edits)?;
         if updates.is_empty() {
@@ -143,16 +155,39 @@ impl Execution {
         }
         let connection = self.statement(run_id, index)?.connection;
         let table = target.qualified_name();
-        let pending = PendingEdits {
-            id: self.id(),
-            run_id,
-            index,
-            connection,
-            table,
-            updates,
+        let (id, replaced) = {
+            let mut waiting = lock(&self.pending_edits);
+            // Taken under the lock: a later review always has the higher id.
+            let id = self.id();
+            let replaced = waiting.replace(PendingEdits {
+                id,
+                run_id,
+                index,
+                connection,
+                table,
+                updates,
+            });
+            (id, replaced)
         };
-        let preview = EditPreview {
-            id: pending.id,
+        if let Some(old) = replaced {
+            self.emit_aborted(&old);
+        }
+        Ok(id)
+    }
+
+    /// What to show for the waiting edits with this id.
+    ///
+    /// # Errors
+    ///
+    /// They are not waiting (any more).
+    pub fn edit_preview(&self, id: u64) -> Result<EditPreview, String> {
+        let waiting = lock(&self.pending_edits);
+        let pending = waiting
+            .as_ref()
+            .filter(|p| p.id == id)
+            .ok_or(NOTHING_PENDING)?;
+        Ok(EditPreview {
+            id,
             title: format!(
                 "{} of {} on {}",
                 plural(pending.updates.len(), "row"),
@@ -164,74 +199,50 @@ impl Execution {
                 .iter()
                 .map(|u| format!("{};", u.sql))
                 .collect(),
-        };
-        let replaced = lock(&self.pending_edits).replace(pending);
-        if let Some(old) = replaced {
-            self.emit(QueryEvent::EditsAborted {
-                run_id: old.run_id,
-                index: old.index,
-            });
-        }
-        Ok(preview)
+        })
     }
 
     /// Takes the waiting edits with this id.
     fn take_pending(&self, id: u64) -> Option<PendingEdits> {
-        let mut pending = lock(&self.pending_edits);
-        if pending.as_ref().is_some_and(|p| p.id == id) {
-            pending.take()
-        } else {
-            None
-        }
+        lock(&self.pending_edits).take_if(|p| p.id == id)
     }
 
-    /// Drops the waiting edits with this id (their preview was closed).
+    fn emit_aborted(&self, pending: &PendingEdits) {
+        self.emit(QueryEvent::EditsAborted {
+            id: pending.id,
+            run_id: pending.run_id,
+            index: pending.index,
+        });
+    }
+
+    /// Drops the waiting edits with this id (their preview was closed, or the
+    /// panel cancelled them).
     ///
     /// # Errors
     ///
     /// They are not waiting (any more).
     pub fn abort_edits(&self, id: u64) -> Result<String, String> {
         let pending = self.take_pending(id).ok_or(NOTHING_PENDING)?;
-        self.emit(QueryEvent::EditsAborted {
-            run_id: pending.run_id,
-            index: pending.index,
-        });
+        self.emit_aborted(&pending);
         Ok("Changes not applied; they are still in the grid".to_owned())
     }
 
-    /// Drops the waiting edits of a statement's result, if there are any (the
-    /// panel's Cancel while they are shown); returns whether there were.
-    pub fn abort_edits_of(&self, run_id: u64, index: usize) -> bool {
-        let pending = {
-            let mut pending = lock(&self.pending_edits);
-            if pending
-                .as_ref()
-                .is_some_and(|p| p.run_id == run_id && p.index == index)
-            {
-                pending.take()
-            } else {
-                None
-            }
-        };
-        let Some(pending) = pending else {
-            return false;
-        };
-        self.emit(QueryEvent::EditsAborted {
-            run_id: pending.run_id,
-            index: pending.index,
-        });
-        true
+    /// Drops the waiting edits with this id without an event: they could not be
+    /// shown, and the panel learns that from its failed request.
+    pub fn drop_edits(&self, id: u64) {
+        self.take_pending(id);
     }
 
-    /// Drops whatever edits are waiting: their preview is gone with Neovim
-    /// (restarted, exited or crashed), so no answer will come.
-    pub fn abort_all_edits(&self) {
+    /// Neovim's status changed. Unless it is ready, a preview is gone with it
+    /// (restarted, exited or crashed) and no answer will come: whatever edits
+    /// are waiting are dropped.
+    pub fn editor_changed(&self, status: &EditorStatus) {
+        if matches!(status, EditorStatus::Ready { .. }) {
+            return;
+        }
         let pending = lock(&self.pending_edits).take();
         if let Some(pending) = pending {
-            self.emit(QueryEvent::EditsAborted {
-                run_id: pending.run_id,
-                index: pending.index,
-            });
+            self.emit_aborted(&pending);
         }
     }
 
@@ -254,10 +265,12 @@ impl Execution {
 
     /// Applies edits and tells the result panel how it went.
     async fn apply_and_report(&self, pending: &PendingEdits) -> Result<String, String> {
-        let (run_id, index) = (pending.run_id, pending.index);
+        let (id, run_id, index) = (pending.id, pending.run_id, pending.index);
+        self.emit(QueryEvent::EditsApplying { id, run_id, index });
         match self.apply(pending).await {
             Ok(message) => {
                 self.emit(QueryEvent::EditsApplied {
+                    id,
                     run_id,
                     index,
                     message: message.clone(),
@@ -267,6 +280,7 @@ impl Execution {
             Err(failure) => {
                 let message = format!("Nothing saved: {}", failure.message);
                 self.emit(QueryEvent::EditsFailed {
+                    id,
                     run_id,
                     index,
                     row: failure.row,
@@ -620,8 +634,8 @@ pub(super) mod tests {
         run_id: u64,
         edits: &[RowEdit],
     ) -> Result<String, String> {
-        let preview = f.execution.preview_edits(run_id, 0, edits).await?;
-        f.execution.apply_edits(preview.id).await
+        let id = f.execution.prepare_edits(run_id, 0, edits).await?;
+        f.execution.apply_edits(id).await
     }
 
     async fn round_trip(f: &Fixture, select: &str, values: &[&str], same: &[&str]) {

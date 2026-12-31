@@ -1,6 +1,6 @@
 import type { ExportFormat } from "../backend";
 import { FormSelect } from "../connections/Field";
-import { changedCells, editedRows, type RunState, type StatementState } from "./model";
+import { changedCells, editedRows, isSaving, type RunState, type StatementState } from "./model";
 import styles from "./ResultsPane.module.css";
 import { type CopyPayload, copyPayload, describeSelection, type Selection } from "./selection";
 import { exportKey, type QueryResults } from "./useQueryResults";
@@ -48,7 +48,9 @@ function EditControls({
   index: number;
   results: QueryResults;
 }) {
-  const { editability, previewing } = statement.edit;
+  const { editability, phase } = statement.edit;
+  const saving = isSaving(statement.edit);
+  const applying = phase.type === "applying";
   if (editability === null) {
     return null;
   }
@@ -62,7 +64,7 @@ function EditControls({
     );
   }
   const changed = changedCells(statement.edit);
-  if (changed === 0 && !previewing) {
+  if (changed === 0 && !saving) {
     return (
       <div className="toolbar-group">
         <span className={styles.editState} title={`${editability.table}: ${EDIT_HELP}`}>
@@ -74,14 +76,16 @@ function EditControls({
   return (
     <div className="toolbar-group">
       <span className={`${styles.editState} ${styles.editStateChanged}`}>
-        {previewing
-          ? "Review the changes in the editor"
-          : `${changed} changed cell${changed === 1 ? "" : "s"}`}
+        {applying
+          ? "Saving the changes…"
+          : saving
+            ? "Review the changes in the editor"
+            : `${changed} changed cell${changed === 1 ? "" : "s"}`}
       </span>
       <button
         type="button"
         className="toolbar-button"
-        disabled={previewing}
+        disabled={saving}
         title={`Show the statements that save the changes to ${editability.table} in the editor, to apply or abort them there`}
         onClick={() => results.saveEdits(run.runId, index)}
       >
@@ -90,8 +94,9 @@ function EditControls({
       <button
         type="button"
         className="toolbar-button"
+        disabled={applying}
         title={
-          previewing ? "Undo all changes and close their preview in the editor" : "Undo all changes"
+          saving ? "Undo all changes and close their preview in the editor" : "Undo all changes"
         }
         onClick={() => results.discardEdits(run.runId, index)}
       >

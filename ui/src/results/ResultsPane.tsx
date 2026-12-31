@@ -9,6 +9,7 @@ import {
   editBlocker,
   editedRow,
   formatDuration,
+  isSaving,
   nextSort,
   type RunState,
   type StatementState,
@@ -118,7 +119,7 @@ function RowsView({
   const columns = statement.columns ?? [];
   const [order, setOrder] = useState<number[]>(() => columns.map((_, i) => i));
   const { loadEditability, editCell, revertCell } = results;
-  const { editability, changes, previewing, failedRow } = statement.edit;
+  const { editability, changes, failedRow } = statement.edit;
   const loaded = selected === null ? undefined : statement.rows[selected];
   // The detail view shows what the grid shows: edited values where cells changed.
   const row = loaded && selected !== null ? editedRow(loaded, changes[selected]) : undefined;
@@ -140,7 +141,7 @@ function RowsView({
           failedRow,
         };
   const help = useShortcutHelp("Result grid", { editable: !!editing?.editable });
-  const pending = changedCells(statement.edit) > 0 || previewing;
+  const pending = changedCells(statement.edit) > 0 || isSaving(statement.edit);
   const copy = (payload: CopyPayload) => {
     results.copy(payload).then(
       () => setNotice("Copied"),
@@ -418,7 +419,9 @@ function RunView({
         <div className={styles.status}>
           <span>{summarize(statement)}</span>
           {statement.loadingMore && <span>Loading more…</span>}
-          {statement.sorting && <span>Sorting…</span>}
+          {statement.sorting && (
+            <span>{statement.edit.phase.type === "refreshing" ? "Reloading…" : "Sorting…"}</span>
+          )}
           {statement.status === "done" && statement.message && (
             <span className={styles.statusError}>{statement.message}</span>
           )}

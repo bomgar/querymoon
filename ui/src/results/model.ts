@@ -22,14 +22,37 @@ export function nextSort(current: SortOrder | null, column: number): SortOrder |
   return current.descending ? null : { column, descending: true };
 }
 
+/**
+ * Where the edits of a result are on their way to the database (decision
+ * record 0055). The panel owns the changes; from `reviewing` on the backend owns
+ * the statements made from them, under `id`. Every way out of a review leads
+ * back to `editing`, and only success drops the changes:
+ *
+ *     editing → preparing → reviewing → applying → refreshing → editing
+ *
+ * Answers and events that name another request or id than the phase are stale
+ * and change nothing.
+ */
+export type EditPhase =
+  /** Cells can be changed. */
+  | { type: "editing" }
+  /** The backend writes the statements; nothing is shown yet. */
+  | { type: "preparing"; request: number }
+  /** They are shown in Neovim, to apply or abort. */
+  | { type: "reviewing"; id: number }
+  /** They run; too late to cancel. */
+  | { type: "applying"; id: number }
+  /** They are saved; the statement runs again to show what was stored. */
+  | { type: "refreshing" };
+
 /** Editing a result's cells (decision record 0032). */
 export type EditState = {
   /** Whether cells can be edited; `null` until the backend has answered. */
   editability: Editability | null;
   /** New values by loaded row, then column. */
   changes: Record<number, Record<number, Cell>>;
-  /** The changes are shown in Neovim for review; the grid is locked meanwhile. */
-  previewing: boolean;
+  /** The grid is locked unless this is `editing`. */
+  phase: EditPhase;
   /** The loaded row that conflicted or failed when saving. */
   failedRow: number | null;
   /** How saving went, or why it did not start. */
@@ -39,10 +62,20 @@ export type EditState = {
 export const NO_EDITS: EditState = {
   editability: null,
   changes: {},
-  previewing: false,
+  phase: { type: "editing" },
   failedRow: null,
   message: null,
 };
+
+/** The changes are with the backend: being prepared, reviewed or applied. */
+export function isSaving(edit: EditState): boolean {
+  return ["preparing", "reviewing", "applying"].includes(edit.phase.type);
+}
+
+/** The backend's edits `id` are the ones this result waits for. */
+function awaits({ phase }: EditState, id: number): boolean {
+  return (phase.type === "reviewing" || phase.type === "applying") && phase.id === id;
+}
 
 /** Longest value the grid shows uncut (`MAX_CELL_CHARS` in the backend). */
 export const MAX_CELL_CHARS = 10_000;
@@ -93,15 +126,22 @@ export function editedRows(rows: Cell[][], changes: EditState["changes"]): Cell[
 
 /** Why a cell cannot be edited now, or `null` if it can. */
 export function editBlocker(statement: StatementState, row: number, column: number): string | null {
-  const { editability, previewing } = statement.edit;
+  const { editability, phase } = statement.edit;
   if (editability === null) {
     return "Checking whether this result can be edited…";
   }
   if (editability.type === "readOnly") {
     return editability.reason;
   }
-  if (previewing) {
+  if (phase.type === "applying") {
+    return "The changes are being saved";
+  }
+  if (isSaving(statement.edit)) {
     return "The changes are shown in the editor: apply or abort them there first";
+  }
+  // New rows are on their way; a change would end up in whichever row takes its place.
+  if (phase.type === "refreshing" || statement.sorting) {
+    return "The rows are being loaded again";
   }
   const locked = editability.locked[column];
   if (locked) {
@@ -285,8 +325,10 @@ type Action =
     }
   | { type: "revertCell"; runId: number; index: number; row: number; column: number }
   | { type: "discardEdits"; runId: number; index: number }
-  | { type: "previewStarted"; runId: number; index: number }
-  | { type: "previewFailed"; runId: number; index: number; message: string };
+  | { type: "prepareStarted"; runId: number; index: number; request: number }
+  | { type: "prepareFailed"; runId: number; index: number; request: number; message: string }
+  | { type: "reviewStarted"; runId: number; index: number; request: number; id: number }
+  | { type: "reviewFailed"; runId: number; index: number; id: number; message: string };
 
 /** Applies `update` to a statement of a run, if that run is still shown. */
 function updateStatement(
@@ -385,6 +427,11 @@ function updateEdit(
   }));
 }
 
+/** The statement ran again, or failed to: a refresh after saving is over. */
+function refreshed(edit: EditState): EditState {
+  return edit.phase.type === "refreshing" ? { ...edit, phase: { type: "editing" } } : edit;
+}
+
 /** `changes` with a cell's new value set, or removed when it is the loaded one. */
 function withValue(
   changes: EditState["changes"],
@@ -465,27 +512,48 @@ function applyEvent(state: ResultsState, event: QueryEvent, at: number): Results
       }));
     case "resultClosed":
       return closeResult(state, event.resultId, event.message);
+    case "editsApplying":
+      return updateEdit(state, event.runId, event.index, (edit) =>
+        awaits(edit, event.id) ? { ...edit, phase: { type: "applying", id: event.id } } : edit,
+      );
     case "editsApplied":
-      return updateEdit(state, event.runId, event.index, (edit) => ({
-        ...edit,
-        changes: {},
-        previewing: false,
-        failedRow: null,
-        message: event.message,
-      }));
+      return updateEdit(state, event.runId, event.index, (edit, statement) => {
+        // Cancelled just as they were applied: the rows are outdated all the
+        // same, but changes made since are not lost to a reload.
+        const idle =
+          edit.phase.type === "editing" && changedCells(edit) === 0 && !statement.sorting;
+        if (!awaits(edit, event.id) && !idle) {
+          return edit;
+        }
+        return {
+          ...edit,
+          changes: {},
+          phase: { type: "refreshing" },
+          failedRow: null,
+          message: event.message,
+        };
+      });
     case "editsFailed":
-      return updateEdit(state, event.runId, event.index, (edit) => ({
-        ...edit,
-        previewing: false,
-        failedRow: event.row,
-        message: event.message,
-      }));
+      return updateEdit(state, event.runId, event.index, (edit) =>
+        awaits(edit, event.id)
+          ? {
+              ...edit,
+              phase: { type: "editing" },
+              failedRow: event.row,
+              message: event.message,
+            }
+          : edit,
+      );
     case "editsAborted":
-      return updateEdit(state, event.runId, event.index, (edit) => ({
-        ...edit,
-        previewing: false,
-        message: changedCells(edit) > 0 ? "Not applied; the changes are still here" : null,
-      }));
+      return updateEdit(state, event.runId, event.index, (edit) =>
+        awaits(edit, event.id)
+          ? {
+              ...edit,
+              phase: { type: "editing" },
+              message: "Not applied; the changes are still here",
+            }
+          : edit,
+      );
     case "runRejected": {
       const key = bufferKey(event.path);
       const shown = state.buffers[key];
@@ -532,11 +600,20 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
           message: null,
           sort: action.sort,
           sorting: false,
+          edit: refreshed(statement.edit),
         },
       }));
     case "sortFailed":
       return updateStatement(state, action.runId, action.index, (statement) => ({
-        statement: { ...statement, sorting: false, message: action.message },
+        statement: {
+          ...statement,
+          sorting: false,
+          edit: refreshed(statement.edit),
+          message:
+            statement.edit.phase.type === "refreshing"
+              ? `The changes are saved, but the rows could not be loaded again (they show the values from before): ${action.message}`
+              : action.message,
+        },
       }));
     case "messages":
       return appendMessages(state, action.runId, action.messages);
@@ -562,31 +639,46 @@ export function resultsReducer(state: ResultsState, action: Action): ResultsStat
       });
     case "revertCell":
       return updateEdit(state, action.runId, action.index, (edit) =>
-        edit.previewing
-          ? edit
-          : { ...edit, changes: withValue(edit.changes, action.row, action.column, undefined) },
+        edit.phase.type === "editing"
+          ? { ...edit, changes: withValue(edit.changes, action.row, action.column, undefined) }
+          : edit,
       );
     case "discardEdits":
-      return updateEdit(state, action.runId, action.index, (edit) => ({
-        ...edit,
-        changes: {},
-        previewing: false,
-        failedRow: null,
-        message: null,
-      }));
-    case "previewStarted":
-      return updateEdit(state, action.runId, action.index, (edit) => ({
-        ...edit,
-        previewing: true,
-        failedRow: null,
-        message: null,
-      }));
-    case "previewFailed":
-      return updateEdit(state, action.runId, action.index, (edit) => ({
-        ...edit,
-        previewing: false,
-        message: action.message,
-      }));
+      return updateEdit(state, action.runId, action.index, (edit) =>
+        // Being saved, or saved: nothing left to take back.
+        edit.phase.type === "applying" || edit.phase.type === "refreshing"
+          ? edit
+          : { ...NO_EDITS, editability: edit.editability },
+      );
+    case "prepareStarted":
+      return updateEdit(state, action.runId, action.index, (edit) =>
+        edit.phase.type === "editing"
+          ? {
+              ...edit,
+              phase: { type: "preparing", request: action.request },
+              failedRow: null,
+              message: null,
+            }
+          : edit,
+      );
+    case "prepareFailed":
+      return updateEdit(state, action.runId, action.index, (edit) =>
+        edit.phase.type === "preparing" && edit.phase.request === action.request
+          ? { ...edit, phase: { type: "editing" }, message: action.message }
+          : edit,
+      );
+    case "reviewStarted":
+      return updateEdit(state, action.runId, action.index, (edit) =>
+        edit.phase.type === "preparing" && edit.phase.request === action.request
+          ? { ...edit, phase: { type: "reviewing", id: action.id } }
+          : edit,
+      );
+    case "reviewFailed":
+      return updateEdit(state, action.runId, action.index, (edit) =>
+        awaits(edit, action.id)
+          ? { ...edit, phase: { type: "editing" }, message: action.message }
+          : edit,
+      );
     case "select": {
       const key = bufferKey(action.path);
       const shown = state.buffers[key];

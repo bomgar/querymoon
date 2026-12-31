@@ -178,8 +178,16 @@ pub enum QueryEvent {
         connection_id: String,
         message: String,
     },
+    /// The reviewed edits of a result are being applied: they can no longer be
+    /// aborted. `EditsApplied` or `EditsFailed` with the same `id` follows.
+    EditsApplying {
+        id: u64,
+        run_id: u64,
+        index: usize,
+    },
     /// Edits of a result were saved (the panel runs the statement again).
     EditsApplied {
+        id: u64,
         run_id: u64,
         index: usize,
         message: String,
@@ -187,13 +195,15 @@ pub enum QueryEvent {
     /// Saving edits of a result failed; nothing was saved. `row` is the loaded
     /// row that conflicted or failed, if one did.
     EditsFailed {
+        id: u64,
         run_id: u64,
         index: usize,
         row: Option<usize>,
         message: String,
     },
-    /// The preview of a result's edits was closed without applying them.
+    /// The review of a result's edits ended without applying them.
     EditsAborted {
+        id: u64,
         run_id: u64,
         index: usize,
     },
@@ -3102,6 +3112,17 @@ mod tests {
         }
     }
 
+    /// Prepares edits and returns what Neovim shows for them.
+    async fn preview_edits(
+        f: &Fixture,
+        run: u64,
+        index: usize,
+        edits: &[RowEdit],
+    ) -> Result<EditPreview, String> {
+        let id = f.execution.prepare_edits(run, index, edits).await?;
+        f.execution.edit_preview(id)
+    }
+
     async fn names(f: &Fixture) -> Vec<Option<String>> {
         let session = f.execution.sessions.session(&id("db")).await.unwrap();
         match session
@@ -3119,6 +3140,7 @@ mod tests {
     }
 
     use crate::editing::{Editability, RowEdit};
+    use crate::editor::EditorStatus;
 
     #[tokio::test]
     async fn tells_which_results_can_be_edited() {
@@ -3176,7 +3198,7 @@ mod tests {
             change(1, [Some("2"), Some("bob"), None], 1, Some("bobby")),
             change(0, [Some("1"), Some("ann"), Some("30")], 2, Some("31")),
         ];
-        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &edits).await.unwrap();
         assert_eq!(preview.title, "2 rows of people on db");
         assert_eq!(
             preview.statements,
@@ -3190,6 +3212,7 @@ mod tests {
         assert_eq!(
             last_event(&f),
             QueryEvent::EditsApplied {
+                id: preview.id,
                 run_id: run,
                 index: 0,
                 message,
@@ -3228,7 +3251,7 @@ mod tests {
             ),
             change(1, [Some("\\x"), Some("bob"), None], 1, Some("bobby")),
         ];
-        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &edits).await.unwrap();
         assert_eq!(
             preview.statements,
             [
@@ -3253,18 +3276,14 @@ mod tests {
         };
         let key = page.rows[0][0].clone();
         let edit = change(0, [key.as_deref(), Some("cy"), Some("1")], 1, Some("x"));
-        let err = f
-            .execution
-            .preview_edits(run, 0, &[edit])
-            .await
-            .unwrap_err();
+        let err = preview_edits(&f, run, 0, &[edit]).await.unwrap_err();
         assert!(err.contains("its key id is cut"), "{err}");
     }
 
     /// Edits column 1 of a table `t (id, v, note)` and returns `typeof(v):v` per row.
     async fn edit_untyped(f: &Fixture, edits: &[RowEdit]) -> Vec<Option<String>> {
         let run = run_ok(f, &["select id, v, note from t order by id"]).await;
-        let preview = f.execution.preview_edits(run, 0, edits).await.unwrap();
+        let preview = preview_edits(f, run, 0, edits).await.unwrap();
         f.execution.apply_edits(preview.id).await.unwrap();
         column(&probe(f), "select typeof(v) || ':' || v from t order by id")
     }
@@ -3304,18 +3323,17 @@ mod tests {
         );
         // What the preview shows: each row matches whichever type it has.
         let run = run_ok(&f, &["select id, v, note from t order by id"]).await;
-        let preview = f
-            .execution
-            .preview_edits(
-                run,
-                0,
-                &[
-                    change(0, [Some("1"), Some("9"), None], 1, Some("10")),
-                    change(2, [Some("3"), Some("8"), None], 1, Some("y")),
-                ],
-            )
-            .await
-            .unwrap();
+        let preview = preview_edits(
+            &f,
+            run,
+            0,
+            &[
+                change(0, [Some("1"), Some("9"), None], 1, Some("10")),
+                change(2, [Some("3"), Some("8"), None], 1, Some("y")),
+            ],
+        )
+        .await
+        .unwrap();
         assert_eq!(
             preview.statements,
             [
@@ -3397,7 +3415,7 @@ mod tests {
         ] {
             let run = run_ok(&f, &[select]).await;
             let edit = change(0, [Some(key), Some("b"), None], 1, Some("c"));
-            let preview = f.execution.preview_edits(run, 0, &[edit]).await.unwrap();
+            let preview = preview_edits(&f, run, 0, &[edit]).await.unwrap();
             assert!(
                 preview.statements[0].contains(&format!("where {condition} and v = 'b'")),
                 "{:?}",
@@ -3415,7 +3433,7 @@ mod tests {
             change(0, [Some("1"), Some("ann"), Some("30")], 1, Some("anna")),
             change(1, [Some("2"), Some("bob"), None], 1, Some("bobby")),
         ];
-        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &edits).await.unwrap();
         // Someone changed bob meanwhile.
         run_ok(&f, &["update people set name = 'robert' where id = 2"]).await;
         let err = f.execution.apply_edits(preview.id).await.unwrap_err();
@@ -3423,6 +3441,7 @@ mod tests {
         assert_eq!(
             last_event(&f),
             QueryEvent::EditsFailed {
+                id: preview.id,
                 run_id: run,
                 index: 0,
                 row: Some(1),
@@ -3447,7 +3466,7 @@ mod tests {
             1,
             Some("anna"),
         )];
-        let preview = f.execution.preview_edits(run, 0, &first).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &first).await.unwrap();
         let message = f.execution.apply_edits(preview.id).await.unwrap();
         assert!(message.contains("in the open transaction"), "{message}");
         assert_eq!(
@@ -3456,7 +3475,7 @@ mod tests {
         );
         // A conflict undoes only its own changes; the transaction stays.
         let second = [change(1, [Some("2"), Some("gone"), None], 1, Some("x"))];
-        let preview = f.execution.preview_edits(run, 0, &second).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &second).await.unwrap();
         assert!(f.execution.apply_edits(preview.id).await.is_err());
         assert_eq!(
             f.execution.session_state(&id("db")).transaction,
@@ -3475,50 +3494,57 @@ mod tests {
         let f = fixture(10);
         let run = people(&f).await;
         let edits = [change(0, [Some("1"), Some("ann"), Some("30")], 1, None)];
-        let first = f.execution.preview_edits(run, 0, &edits).await.unwrap();
-        let second = f.execution.preview_edits(run, 0, &edits).await.unwrap();
-        assert_eq!(
-            last_event(&f),
-            QueryEvent::EditsAborted {
-                run_id: run,
-                index: 0
-            }
-        );
-        assert_eq!(
-            f.execution.apply_edits(first.id).await,
-            Err(NOTHING_PENDING.into())
-        );
-        // Cancel in the panel: only the result's own edits.
-        assert!(!f.execution.abort_edits_of(run, 1));
-        assert!(f.execution.abort_edits_of(run, 0));
-        assert!(!f.execution.abort_edits_of(run, 0));
-        assert_eq!(
-            f.execution.apply_edits(second.id).await,
-            Err(NOTHING_PENDING.into())
-        );
-        // Neovim went away: whatever waits is dropped and the panel told.
-        let third = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        let aborted = |id, run_id| QueryEvent::EditsAborted {
+            id,
+            run_id,
+            index: 0,
+        };
+        let gone = || Err(NOTHING_PENDING.to_owned());
+        let first = f.execution.prepare_edits(run, 0, &edits).await.unwrap();
+        // Another grid's review replaces it: the first grid is released.
+        let other = run_ok(&f, &["select id, name, age from people order by id"]).await;
         f.events.lock().unwrap().clear();
-        f.execution.abort_all_edits();
-        assert_eq!(
-            *f.events.lock().unwrap(),
-            [QueryEvent::EditsAborted {
-                run_id: run,
-                index: 0
-            }]
-        );
-        f.execution.abort_all_edits();
+        let second = f.execution.prepare_edits(run, 0, &edits).await;
+        assert!(second.is_err(), "the run was replaced in its buffer");
+        assert!(f.events.lock().unwrap().is_empty());
+        let second = f.execution.prepare_edits(other, 0, &edits).await.unwrap();
+        assert!(second > first);
+        assert_eq!(*f.events.lock().unwrap(), [aborted(first, run)]);
+        // The stale id neither applies, aborts nor drops the newer review.
+        assert_eq!(f.execution.apply_edits(first).await, gone());
+        assert_eq!(f.execution.abort_edits(first), gone());
+        f.execution.drop_edits(first);
+        assert!(f.execution.edit_preview(first).is_err());
+        assert_eq!(f.execution.edit_preview(second).unwrap().id, second);
         assert_eq!(f.events.lock().unwrap().len(), 1);
-        assert_eq!(
-            f.execution.abort_edits(third.id),
-            Err(NOTHING_PENDING.into())
-        );
-        let second = f.execution.preview_edits(run, 0, &edits).await.unwrap();
-        f.execution.abort_edits(second.id).unwrap();
-        assert_eq!(
-            f.execution.abort_edits(second.id),
-            Err(NOTHING_PENDING.into())
-        );
+        // Closed or cancelled: over, once.
+        f.execution.abort_edits(second).unwrap();
+        assert_eq!(last_event(&f), aborted(second, other));
+        assert_eq!(f.execution.abort_edits(second), gone());
+        assert_eq!(f.execution.apply_edits(second).await, gone());
+        // Neovim went away: whatever waits is dropped and the panel told.
+        let third = f.execution.prepare_edits(other, 0, &edits).await.unwrap();
+        f.events.lock().unwrap().clear();
+        f.execution.editor_changed(&EditorStatus::Ready {
+            version: String::new(),
+            nvim_path: String::new(),
+            cwd: String::new(),
+            querymoon_flag: None,
+        });
+        assert!(f.events.lock().unwrap().is_empty());
+        f.execution.editor_changed(&EditorStatus::Exited {
+            message: String::new(),
+            crashed: false,
+        });
+        f.execution.editor_changed(&EditorStatus::Starting);
+        assert_eq!(*f.events.lock().unwrap(), [aborted(third, other)]);
+        assert_eq!(f.execution.apply_edits(third).await, gone());
+        // It could not be shown: the request's answer says so, not an event.
+        let fourth = f.execution.prepare_edits(other, 0, &edits).await.unwrap();
+        f.execution.drop_edits(fourth);
+        assert_eq!(f.events.lock().unwrap().len(), 1);
+        assert_eq!(f.execution.apply_edits(fourth).await, gone());
+        let run = other;
         assert_eq!(names(&f).await, [Some("ann".into()), Some("bob".into())]);
         // Nothing to save, or edits that do not fit, give no preview.
         let same = [change(
@@ -3528,7 +3554,7 @@ mod tests {
             Some("ann"),
         )];
         assert_eq!(
-            f.execution.preview_edits(run, 0, &same).await,
+            preview_edits(&f, run, 0, &same).await,
             Err("Nothing changed".into())
         );
         let key = [change(
@@ -3537,7 +3563,7 @@ mod tests {
             0,
             Some("9"),
         )];
-        assert!(f.execution.preview_edits(run, 0, &key).await.is_err());
+        assert!(preview_edits(&f, run, 0, &key).await.is_err());
     }
 
     #[tokio::test]
@@ -3561,7 +3587,7 @@ mod tests {
                 value: Some("abc".into()),
             }],
         }];
-        let preview = f.execution.preview_edits(strict, 0, &bad).await.unwrap();
+        let preview = preview_edits(&f, strict, 0, &bad).await.unwrap();
         let err = f.execution.apply_edits(preview.id).await.unwrap_err();
         assert!(err.starts_with("Nothing saved: row 1: "), "{err}");
         let run = people(&f).await;
@@ -3572,7 +3598,7 @@ mod tests {
             Some("x"),
         )];
         // A busy connection refuses.
-        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &edits).await.unwrap();
         let canceller = f
             .execution
             .sessions
@@ -3756,7 +3782,7 @@ mod tests {
             1,
             Some("anna"),
         )];
-        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &edits).await.unwrap();
         // A reader keeps the apply's commit waiting for its lock, after its
         // transaction began and the row was updated.
         let reader = rusqlite::Connection::open(f.dir.path().join("x.db")).unwrap();
@@ -3768,13 +3794,19 @@ mod tests {
         let apply = f.execution.apply_edits(preview.id);
         drop_when(apply, || commit_waits(&probe)).await;
         reader.execute_batch("commit").unwrap();
+        let applying = QueryEvent::EditsApplying {
+            id: preview.id,
+            run_id: run,
+            index: 0,
+        };
         let applied = QueryEvent::EditsApplied {
+            id: preview.id,
             run_id: run,
             index: 0,
             message: "db: saved 1 row of people".into(),
         };
         eventually(|| f.events.lock().unwrap().contains(&applied)).await;
-        assert_eq!(*f.events.lock().unwrap(), [applied]);
+        assert_eq!(*f.events.lock().unwrap(), [applying, applied]);
         assert!(!lock(&f.execution.running).contains_key(&db));
         assert_eq!(transaction(&f), TransactionState::Idle);
         assert_eq!(
@@ -3785,7 +3817,7 @@ mod tests {
         // Applying works again too.
         let run = run_ok(&f, &["select id, name, age from people order by id"]).await;
         let edits = [change(1, [Some("2"), Some("bob"), None], 1, Some("bobby"))];
-        let preview = f.execution.preview_edits(run, 0, &edits).await.unwrap();
+        let preview = preview_edits(&f, run, 0, &edits).await.unwrap();
         f.execution.apply_edits(preview.id).await.unwrap();
         assert_eq!(
             column(&probe, "select name from people order by id"),

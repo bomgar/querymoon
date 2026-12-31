@@ -42,7 +42,7 @@ import {
   type PasswordCommandEvent,
   type PasswordRequest,
   pendingPasswordRequests,
-  previewEdits,
+  prepareEdits,
   type QueryEvent,
   quitApp,
   type RevealTarget,
@@ -58,6 +58,7 @@ import {
   sendEditorInput,
   sendEditorMouse,
   setAutoCommit,
+  showEdits,
   sqlFileModified,
   switchDatabase,
   type Theme,
@@ -269,16 +270,19 @@ describe("backend", () => {
     const calls: unknown[] = [];
     mockIPC((cmd, payload) => {
       calls.push({ cmd, payload });
+      if (cmd === "result_prepare_edits") return 7;
       return cmd === "result_editability" ? { type: "readOnly", reason: "no" } : undefined;
     });
     await expect(resultEditability(3, 1)).resolves.toEqual({ type: "readOnly", reason: "no" });
     const edits = [{ row: 0, original: ["1", "a"], changes: [{ column: 1, value: null }] }];
-    await previewEdits(3, 1, edits);
-    await abortEdits(3, 1);
+    await expect(prepareEdits(3, 1, edits)).resolves.toBe(7);
+    await showEdits(7);
+    await abortEdits(7);
     expect(calls).toEqual([
       { cmd: "result_editability", payload: { runId: 3, index: 1 } },
-      { cmd: "result_preview_edits", payload: { runId: 3, index: 1, edits } },
-      { cmd: "result_abort_edits", payload: { runId: 3, index: 1 } },
+      { cmd: "result_prepare_edits", payload: { runId: 3, index: 1, edits } },
+      { cmd: "result_show_edits", payload: { id: 7 } },
+      { cmd: "result_abort_edits", payload: { id: 7 } },
     ]);
   });
 
