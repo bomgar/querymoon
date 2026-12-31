@@ -434,8 +434,9 @@ Cmd+Option+H, Cmd+M and Ctrl+Cmd+F. On Linux, Alt acts as Meta.
 Fonts, cursor and theme                    *querymoon-theme* *querymoon-fonts*
 
 The editor defaults to bundled JetBrains Mono at 12 points. Set
-comma-separated fallback fonts in 'guifont'. The grid uses the same family at
-its own size. Installed Nerd Fonts supply missing icons automatically.
+comma-separated fallback fonts in 'guifont'. Result cells, row details,
+messages and plans use the same font and size. Installed Nerd Fonts supply
+missing icons automatically.
 Example for init.lua: >lua
     if vim.g.querymoon then
       vim.o.guifont = "JetBrains Mono:h12"  -- points
@@ -443,10 +444,10 @@ Example for init.lua: >lua
     end
 <
                                                         *querymoon-font-size*
-Set font_size in [ui] to change the text outside the editor: the tree,
-results, headings, dialogs and status bar. It takes points from 7.5 to 18
-(default 11). Rows and controls grow with it. The editor keeps the size
-from 'guifont', also in points: the same number gives the same text size.
+Set font_size in [ui] to change the rest of the UI: the tree, headings,
+toolbars, dialogs and status bar. It takes points from 7.5 to 18 (default 11).
+Rows and controls grow with it. The editor and result cells keep the size from
+'guifont', also in points: the same number gives the same text size.
 Only dialog titles are larger. Restart the app to apply a change.
 
 Shape and blinking follow 'guicursor'. Set blinkwait, blinkon and blinkoff

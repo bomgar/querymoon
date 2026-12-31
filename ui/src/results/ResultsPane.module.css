@@ -60,6 +60,7 @@
   padding: var(--space-2);
   white-space: pre-wrap;
   font-family: var(--font-mono);
+  font-size: var(--mono-size);
   color: var(--color-error);
   border: 1px solid var(--color-error);
   border-radius: 4px;
@@ -180,7 +181,7 @@
 
 .rows {
   /* At least the grid's header and one row. */
-  flex: 1 0 calc(2 * var(--row-height));
+  flex: 1 0 calc(2 * var(--grid-row-height));
   min-height: 0;
   display: flex;
 }
@@ -206,5 +207,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
+  font-size: var(--mono-size);
   user-select: text;
 }

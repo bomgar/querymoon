@@ -1,15 +1,14 @@
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
-import { type RefObject, useCallback, useContext, useLayoutEffect } from "react";
-import { UiSizesContext } from "./uiSizes";
+import { type RefObject, useCallback, useLayoutEffect } from "react";
 
 /** Keep one extra row mounted for aria-activedescendant or a focused cell editor. */
 export function useVirtualRows(
   scroller: RefObject<HTMLDivElement | null>,
   count: number,
+  rowHeight: number,
   pinned?: number,
   header = 0,
 ) {
-  const { rowHeight } = useContext(UiSizesContext);
   const rangeExtractor = useCallback(
     (range: Range) => {
       const indices = defaultRangeExtractor(range);
@@ -36,8 +35,8 @@ export function useVirtualRows(
     scrollMargin: header,
     scrollPaddingStart: header,
   });
-  // The configured size arrives after the first render, and the virtualizer
-  // keeps the row positions it has already calculated.
+  // The configured size arrives after the first render and the editor's font can
+  // change at any time, but the virtualizer keeps the row positions it has already calculated.
   useLayoutEffect(() => {
     void rowHeight; // Runs when the height changes.
     virtualizer.measure();

@@ -13,7 +13,7 @@
   justify-content: space-between;
   align-items: center;
   box-sizing: border-box;
-  height: var(--row-height);
+  height: var(--grid-row-height);
   padding: 0 var(--pane-inset);
   font-weight: 600;
   border-bottom: 1px solid var(--color-border);
@@ -21,7 +21,7 @@
 
 /* The regular button is taller than the row. */
 .header button {
-  height: calc(var(--row-height) - 4px);
+  height: calc(var(--grid-row-height) - 4px);
   /* Lines the icon, not its invisible box, up with the inset. */
   margin-right: calc((12px - var(--control-height)) / 2);
 }
@@ -59,6 +59,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
+  font-size: var(--mono-size);
 }
 
 .field [data-kind="null"] {

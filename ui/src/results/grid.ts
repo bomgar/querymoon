@@ -9,7 +9,7 @@ export function shouldFetchMore(end: number, total: number, prefetch = PREFETCH_
   return total - end <= prefetch;
 }
 
-/** Text widths at the default font size; `scale` below adapts them (see uiSizes.ts). */
+/** Text widths at the stylesheet size. The scales below adapt them (see uiSizes.ts). */
 const CHAR_WIDTH = 8.1;
 const PADDING = 16;
 /** Limits of the text's width; the padding comes on top and does not scale. */
@@ -23,17 +23,23 @@ const HEADER_CHAR_WIDTH = 9.2;
 /** Room for the sort indicator and gap next to a header name. */
 export const SORT_INDICATOR_WIDTH = 16;
 
-/** Column widths in pixels, from the header and a sample of the rows. */
-export function columnWidths(columns: ResultColumn[], rows: Cell[][], scale = 1): number[] {
+/** Column widths in pixels, from the header and a sample of the rows. Headers are
+ * UI text (`scale`), cells have the editor's font (`monoScale`). */
+export function columnWidths(
+  columns: ResultColumn[],
+  rows: Cell[][],
+  scale = 1,
+  monoScale = scale,
+): number[] {
   return columns.map((column, i) => {
     const header = column.name.length * HEADER_CHAR_WIDTH * scale + SORT_INDICATOR_WIDTH;
     let longest = 0;
     for (const row of rows.slice(0, SAMPLE)) {
       longest = Math.max(longest, display(row[i] ?? null).length);
     }
-    const content = Math.max(header, longest * CHAR_WIDTH * scale);
+    const content = Math.max(header, longest * CHAR_WIDTH * monoScale);
     return Math.round(
-      Math.min(MAX_CONTENT * scale, Math.max(MIN_CONTENT * scale, content)) + PADDING,
+      Math.min(MAX_CONTENT * monoScale, Math.max(MIN_CONTENT * monoScale, content)) + PADDING,
     );
   });
 }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import styles from "./App.module.css";
 import { getWorkspaceInfo, type WorkspaceInfo } from "./backend";
 import type { ConnectionBackend } from "./connections/ConnectionDialog";
@@ -69,7 +70,11 @@ export function App({
 }: AppProps) {
   useTheme(themeSource);
   const workspace = useWorkspace(loadWorkspace);
-  const sizes = useUiSizes(workspace.status === "ready" ? workspace.info.ui.fontSize : undefined);
+  const [editorFontSize, setEditorFontSize] = useState<number>();
+  const sizes = useUiSizes(
+    workspace.status === "ready" ? workspace.info.ui.fontSize : undefined,
+    editorFontSize,
+  );
   const editor = useEditorStatus(editorStatus);
   const active = useActiveBuffer(activeBuffer);
   const results = useQueryResults(resultsSource);
@@ -95,7 +100,12 @@ export function App({
                 />
               }
               editor={
-                <EditorPane status={editor} active={active} sessionBackend={sessionBackend} />
+                <EditorPane
+                  status={editor}
+                  active={active}
+                  sessionBackend={sessionBackend}
+                  onFontSize={setEditorFontSize}
+                />
               }
               results={<ResultsPane results={results} active={active} />}
             />

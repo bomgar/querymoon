@@ -231,12 +231,15 @@ describe("EditorCanvas", () => {
 
     it("shares the editor's font list, following guifont", async () => {
       const fake = fakeBackend();
-      render(<EditorCanvas backend={fake.backend} />);
+      const onFontSize = vi.fn();
+      render(<EditorCanvas backend={fake.backend} onFontSize={onFontSize} />);
+      expect(onFontSize).toHaveBeenLastCalledWith(16);
       const mono = () => document.documentElement.style.getPropertyValue("--font-mono");
       expect(mono()).toBe('"JetBrains Mono", ui-monospace, monospace');
       act(() =>
-        fake.push(textFrame(["x"], { font: { families: ["Fira Code"], size: 12, linespace: 0 } })),
+        fake.push(textFrame(["x"], { font: { families: ["Fira Code"], size: 15, linespace: 0 } })),
       );
+      expect(onFontSize).toHaveBeenLastCalledWith(20);
       expect(mono()).toBe('"Fira Code", "JetBrains Mono", ui-monospace, monospace');
       await act(async () => fake.fallbacks(["Symbols Nerd Font Mono"]));
       expect(mono()).toBe(

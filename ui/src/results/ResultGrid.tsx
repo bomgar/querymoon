@@ -119,7 +119,7 @@ export function ResultGrid({
   onOrder,
   editing,
 }: ResultGridProps) {
-  const { scale, rowHeight } = useContext(UiSizesContext);
+  const { scale, monoScale, gridRowHeight: rowHeight } = useContext(UiSizesContext);
   const scroller = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   // Widths the user dragged, by column index (in `columns`).
@@ -158,7 +158,10 @@ export function ResultGrid({
       window.removeEventListener("blur", stop);
     };
   }, []);
-  const fitted = useMemo(() => columnWidths(columns, rows, scale), [columns, rows, scale]);
+  const fitted = useMemo(
+    () => columnWidths(columns, rows, scale, monoScale),
+    [columns, rows, scale, monoScale],
+  );
   const widths = fitted.map((w, i) => resized[i] ?? w);
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -172,7 +175,7 @@ export function ResultGrid({
   // The row-number column grows with the row count unless the user resized it.
   // Cap the displayed width so the pinned column cannot cover all the data.
   const numberWidth = Math.min(
-    resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length, scale),
+    resized[NUMBER_COLUMN] ?? rowNumberWidth(rows.length, monoScale),
     viewportWidth > 0 ? Math.floor(viewportWidth / 2) : Infinity,
   );
   const shown = order.filter((i) => i < columns.length);
@@ -187,7 +190,7 @@ export function ResultGrid({
   const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
   const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
-  const virtual = useVirtualRows(scroller, rows.length, inline?.row, rowHeight);
+  const virtual = useVirtualRows(scroller, rows.length, rowHeight, inline?.row, rowHeight);
   const items = virtual.getVirtualItems();
   // Prefetch from the viewport, ignoring any off-screen editor.
   const end = virtual.range ? virtual.range.endIndex + 1 + virtual.options.overscan : 0;

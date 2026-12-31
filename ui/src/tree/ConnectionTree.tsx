@@ -212,6 +212,7 @@ export function ConnectionTree({
   const virtual = useVirtualRows(
     treeRef,
     entries.length,
+    rowHeight,
     selected ? indices.get(selected) : undefined,
   );
   const index = useMemo(() => rows.findIndex((r) => r.key === selected), [rows, selected]);

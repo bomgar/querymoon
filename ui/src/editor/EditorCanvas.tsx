@@ -111,9 +111,12 @@ const reporter = (onError: (message: string) => void) => (what: string) => (err:
 export function EditorCanvas({
   backend = defaultBackend,
   onError = logError,
+  onFontSize,
 }: {
   backend?: EditorBackend;
   onError?: (message: string) => void;
+  /** Gets the font size in pixels. Must be stable, like `onError`. */
+  onFontSize?: (px: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -147,6 +150,7 @@ export function EditorCanvas({
     let metrics = measureCell(ctx, DEFAULT_FONT);
     metricsRef.current = metrics;
     applyMonoFont(DEFAULT_FONT.family);
+    onFontSize?.(DEFAULT_FONT.size);
     let fontSettings: FontSettings | null = null;
     let iconFallbacks: string[] = [];
     const colors = themeColors(canvas);
@@ -167,8 +171,9 @@ export function EditorCanvas({
       const font = fontSpecFrom(fontSettings, iconFallbacks);
       metrics = measureCell(ctx, font);
       metricsRef.current = metrics;
-      // The result grid and other monospace text use the editor's font list.
+      // The result grid and other monospace text use the editor's font.
       applyMonoFont(font.family);
+      onFontSize?.(font.size);
     };
 
     // Cursor blinking and the hollow unfocused cursor. Blink phase changes and
@@ -351,7 +356,7 @@ export function EditorCanvas({
       reducedMotion?.removeEventListener("change", updateBlink);
       window.removeEventListener(FOCUS_EDITOR_EVENT, focus);
     };
-  }, [backend, onError]);
+  }, [backend, onError, onFontSize]);
 
   const send = (keys: string) => {
     // Keep the cursor solid while typing.

@@ -53,12 +53,15 @@
   --pane-inset: var(--space-3);
   --section-inset: var(--space-2);
 
-  /* `font_size` in [ui] relative to the 13 px used here, and the
-     height of tree and result rows. The app sets both (ui/src/uiSizes.ts). */
+  /* `font_size` in [ui] relative to the 13 px used here, the height of tree
+     rows, the editor's text size for monospace text in the results, and the
+     height of result rows. The app sets them (ui/src/uiSizes.ts). */
   --ui-scale: 1;
   --row-height: 22px;
+  --mono-size: 13px;
+  --grid-row-height: 22px;
 
-  /* One size for all text, so rules inherit it. Only dialog titles are larger. */
+  /* One size for all UI text, so rules inherit it. Only dialog titles are larger. */
   --text-size: calc(13px * var(--ui-scale));
   --title-size: calc(15px * var(--ui-scale));
 
@@ -104,6 +107,13 @@ body,
   margin: 0;
   padding: var(--pane-inset);
   color: var(--color-muted);
+}
+
+/* The editor's font, like all monospace text. */
+code,
+kbd,
+pre {
+  font-family: var(--font-mono);
 }
 
 /* ---- Buttons ---- */

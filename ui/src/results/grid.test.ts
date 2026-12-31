@@ -47,6 +47,11 @@ describe("grid helpers", () => {
       2 * 373 + 16,
       Math.round(11 * 18.4 + SORT_INDICATOR_WIDTH + 16),
     ]);
+    // Headers follow the UI's size, cells the editor's.
+    expect(columnWidths([columns[2] ?? TEXT_COLUMN], [["7"]], 1, 2)).toEqual([
+      Math.round(11 * 9.2 + SORT_INDICATOR_WIDTH + 16),
+    ]);
+    expect(columnWidths([NUMBER_COLUMN], [["x".repeat(20)]], 1, 2)).toEqual([20 * 16.2 + 16]);
     expect(rowNumberWidth(200_000, 2)).toBe(6 * 19.5 + 24);
   });
 

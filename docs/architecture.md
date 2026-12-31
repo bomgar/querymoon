@@ -106,7 +106,8 @@ through a hidden textarea (keys, IME) and pointer events (mouse). The frontend
 measures the pane and asks Neovim to resize the grid when the cell count changes.
 The font comes from `guifont`, else the bundled JetBrains Mono (`ui/src/fonts.css`,
 loaded before measuring); the editor's font list is also the CSS variable
-`--font-mono` that the result grid uses (ADR 0037).
+`--font-mono` that the result grid uses, and its size reaches the grid through
+`onFontSize` and `uiSizes.ts` (ADR 0037).
 Keys, pastes, mouse and resize enter one ordered queue per Neovim session that a
 single task drains, so they arrive in the order they were sent. The terminal paste
 shortcuts and (Linux) middle click are caught in the frontend (`keys.ts`,
@@ -453,8 +454,9 @@ components are separate: `--heading-height`, `--toolbar-height`
 and `--control-height`. Borders, outlines, icons, tree indentation, cell padding and
 Neovim cells keep their own dimensions.
 
-All text has one size, `--text-size`, which rules inherit. Only dialog titles are
-larger (`--title-size`). Both and those heights scale with `--ui-scale`,
+UI text has one size, `--text-size`, which rules inherit. Only dialog titles are
+larger (`--title-size`). Result cells, row details, messages and plans use the editor's
+size, `--mono-size`, and result rows have their own height, `--grid-row-height`. The UI sizes and those heights scale with `--ui-scale`,
 `font_size` in `[ui]` (points, like `guifont`) relative to
 the 9.75 pt (13 px) the stylesheets are written for. The default is 11 pt. Spacing does not
 scale. `App` takes the setting from `WorkspaceInfo`, and `uiSizes.ts` derives the scale and
