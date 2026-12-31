@@ -4,6 +4,7 @@ import { describeError } from "../errorForwarding";
 import { Pane } from "../layout/Pane";
 import { ConnectionHeader } from "../session/ConnectionHeader";
 import type { SessionBackend } from "../session/useSessionState";
+import { SettingsButton } from "../settings/SettingsButton";
 import { type EditorBackend, EditorCanvas } from "./EditorCanvas";
 import styles from "./EditorPane.module.css";
 
@@ -80,6 +81,7 @@ export function EditorPane({
     <Pane
       pane="editor"
       title="Editor"
+      actions={<SettingsButton />}
       detail={
         status.state === "ready"
           ? readyDetail(status, active)

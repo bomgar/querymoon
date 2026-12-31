@@ -11,6 +11,7 @@ use crate::execution::{Execution, SessionState, TransactionEnd};
 use crate::fonts::IconFonts;
 use crate::passwords::PasswordRequest;
 use crate::search::CatalogOutline;
+use crate::settings::{LoadedSettings, SaveOutcome, SettingChange, SettingsFile};
 use crate::tokens::PasswordCommand;
 use crate::workspace::WorkspaceInfo;
 use querymoon_db::config::{ConnectionConfig, ConnectionId};
@@ -983,6 +984,45 @@ pub fn result_settings_set(
     header: Option<bool>,
 ) -> Result<crate::result_settings::ResultSettings, String> {
     settings.update(copy_format, header)
+}
+
+/// The settings dialog's content, read from `config.toml` now.
+#[tauri::command]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State by value.
+pub fn settings_load(file: tauri::State<'_, SettingsFile>) -> LoadedSettings {
+    file.load()
+}
+
+/// Writes changed settings to `config.toml` if it still has the `loaded` text.
+///
+/// # Errors
+///
+/// The file cannot be read or written.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes State and arguments by value.
+pub fn settings_save(
+    file: tauri::State<'_, SettingsFile>,
+    loaded: Option<String>,
+    changes: Vec<SettingChange>,
+) -> Result<SaveOutcome, String> {
+    file.save(loaded.as_deref(), &changes)
+}
+
+/// Opens `config.toml` in Neovim.
+///
+/// # Errors
+///
+/// Neovim cannot open it; the message has the path.
+#[tauri::command]
+pub async fn settings_open_file(
+    editor: tauri::State<'_, Arc<Editor>>,
+    file: tauri::State<'_, SettingsFile>,
+) -> Result<(), String> {
+    editor
+        .open_file(file.path())
+        .await
+        .map_err(|err| format!("{err}. File: {}", file.display()))
 }
 
 /// The connection tree's remembered expanded and selected nodes.

@@ -25,6 +25,7 @@ pub mod result_settings;
 pub mod runtime_dir;
 pub mod search;
 pub mod secret_store;
+pub mod settings;
 pub mod sql_files;
 pub mod theme;
 pub mod tokens;
@@ -56,6 +57,8 @@ pub fn run() {
         tracing::warn!("workspace configuration problem; see startup banner");
     }
     let title = workspace.window_title();
+    let settings_file =
+        settings::SettingsFile::new(loaded.dirs.config_file(), workspace.config_file.clone());
     let runtime_path = runtime.as_ref().map(|dir| dir.path().to_path_buf());
     let documents = querymoon_lsp::Documents::new(&workspace.working_dir_path);
     let tree_state = tree_state::TreeStateStore::new(&workspace.working_dir_path);
@@ -98,6 +101,7 @@ pub fn run() {
             Arc::clone(&connections) as Arc<dyn execution::Sessions>
         )))
         .manage(loaded.config.editor.clone())
+        .manage(settings_file)
         .manage(tree_state)
         .manage(result_settings_store(
             &loaded.dirs.state,
@@ -387,6 +391,9 @@ register_commands! {
     log_frontend,
     log_counts,
     log_open,
+    settings_load,
+    settings_save,
+    settings_open_file,
 }
 
 /// How to start Neovim, with the querymoon plugin if there is a runtime directory.
@@ -591,6 +598,12 @@ fn start_editor(
     editor.on_active_buffer(Arc::new(move |active| {
         if let Err(err) = buffers.emit(editor::ACTIVE_BUFFER_EVENT, active) {
             tracing::error!("cannot publish the active buffer: {err}");
+        }
+    }));
+    let settings = handle.clone();
+    editor.on_open_settings(Arc::new(move || {
+        if let Err(err) = settings.emit("settings-open", ()) {
+            tracing::error!("cannot open the settings: {err}");
         }
     }));
     let emitter = handle.clone();

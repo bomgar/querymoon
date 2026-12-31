@@ -248,12 +248,12 @@ async fn rpc_channel(nvim: &Nvim) -> Result<i64, String> {
         .ok_or_else(|| "nvim did not report its channel id".to_owned())
 }
 
-/// Install the command even if the embedded language server and Lua plugin
+/// Install the commands even if the embedded language server and Lua plugin
 /// are unavailable.
 ///
 /// # Errors
-/// If Neovim does not accept the command.
-pub async fn install_log_command(nvim: &Nvim) -> Result<(), String> {
+/// If Neovim does not accept the commands.
+pub async fn install_app_commands(nvim: &Nvim) -> Result<(), String> {
     let channel = rpc_channel(nvim).await?;
     nvim.exec_lua(
         r#"
@@ -261,6 +261,9 @@ local channel = ...
 vim.api.nvim_create_user_command("QuerymoonLog", function()
   vim.rpcnotify(channel, "querymoon", {event = "open_log"})
 end, { desc = "Open the querymoon log" })
+vim.api.nvim_create_user_command("QuerymoonSettings", function()
+  vim.rpcnotify(channel, "querymoon", {event = "open_settings"})
+end, { desc = "Edit querymoon's settings" })
 "#,
         vec![channel.into()],
     )

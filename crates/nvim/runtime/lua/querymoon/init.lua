@@ -655,6 +655,8 @@ function M._welcome_lines()
   add("Open a SQL file from the connection tree, or create one:")
   add("right-click a connection, New SQL file…")
   add("")
+  add("  :QuerymoonSettings  change the text size and other settings", "Special", 2, 20)
+  add("")
   add("In a SQL file (keys from [keymaps] in config.toml):", "Title")
   local width, rows = 0, {}
   for _, entry in ipairs(welcome_actions) do

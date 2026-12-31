@@ -11,6 +11,7 @@
 :QuerymoonRollback	querymoon.txt	/*:QuerymoonRollback*
 :QuerymoonRun	querymoon.txt	/*:QuerymoonRun*
 :QuerymoonRunFile	querymoon.txt	/*:QuerymoonRunFile*
+:QuerymoonSettings	querymoon.txt	/*:QuerymoonSettings*
 <Plug>(querymoon-auto-commit)	querymoon.txt	/*<Plug>(querymoon-auto-commit)*
 <Plug>(querymoon-cancel)	querymoon.txt	/*<Plug>(querymoon-cancel)*
 <Plug>(querymoon-commit)	querymoon.txt	/*<Plug>(querymoon-commit)*
@@ -59,6 +60,7 @@ querymoon-saving	querymoon.txt	/*querymoon-saving*
 querymoon-schema	querymoon.txt	/*querymoon-schema*
 querymoon-search	querymoon.txt	/*querymoon-search*
 querymoon-session	querymoon.txt	/*querymoon-session*
+querymoon-settings	querymoon.txt	/*querymoon-settings*
 querymoon-shortcuts	querymoon.txt	/*querymoon-shortcuts*
 querymoon-signs	querymoon.txt	/*querymoon-signs*
 querymoon-sort	querymoon.txt	/*querymoon-sort*

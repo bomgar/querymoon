@@ -93,6 +93,19 @@ Restart the app to reload config.toml. All settings are optional. A missing
 file uses defaults. A broken file shows an error above the workspace and
 uses defaults. Put top-level settings before the first [section].
 
+Settings dialog                       *querymoon-settings* *:QuerymoonSettings*
+
+:QuerymoonSettings or the gear at the top right of the window opens a dialog
+for [ui], [editor], [history] and the page_size and idle_close_secs settings
+of [results]. Save writes only what you changed to config.toml and keeps the
+comments and layout of [section] tables. Inline tables and dotted keys may
+be laid out differently. Reset removes a setting from the file, so it follows the default
+again. If the file changed in the meantime, nothing is saved until you reload
+it. An invalid file has to be fixed by hand; Open file shows it in Neovim.
+Restart the app to apply changes. No key is mapped by default. To add one: >lua
+    vim.keymap.set("n", "<leader>,", "<Cmd>QuerymoonSettings<CR>")
+<
+
 Example with custom paths and colors, otherwise showing defaults: >toml
     working_dir = "~/databases"
     nvim = "/opt/homebrew/bin/nvim"

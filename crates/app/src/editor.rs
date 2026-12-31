@@ -119,7 +119,7 @@ impl ActiveBuffer {
                     connection_id,
                 })
             }
-            PluginEvent::Theme { .. } | PluginEvent::OpenLog => None,
+            PluginEvent::Theme { .. } | PluginEvent::OpenLog | PluginEvent::OpenSettings => None,
         }
     }
 }
@@ -132,6 +132,9 @@ pub type BufferPublisher = Arc<dyn Fn(&ActiveBuffer) + Send + Sync>;
 
 /// Receives the colorscheme whenever Neovim reports it.
 pub type ThemePublisher = Arc<dyn Fn(crate::theme::NvimColors) + Send + Sync>;
+
+/// Called when the user asks for the settings in Neovim.
+pub type SettingsOpener = Arc<dyn Fn() + Send + Sync>;
 
 /// The colorscheme a theme event describes.
 #[must_use]
@@ -260,8 +263,8 @@ pub async fn finish_startup(
     // outlasting the startup wait cannot leave the command unregistered.
     let task_nvim = nvim.clone();
     let command = tokio::spawn(async move {
-        if let Err(err) = querymoon_nvim::session::install_log_command(&task_nvim).await {
-            tracing::warn!(sensitive = %err, "cannot register QuerymoonLog");
+        if let Err(err) = querymoon_nvim::session::install_app_commands(&task_nvim).await {
+            tracing::warn!(sensitive = %err, "cannot register QuerymoonLog and QuerymoonSettings");
         }
     });
     let info = async {
@@ -417,6 +420,7 @@ pub struct Editor {
     active: Mutex<ActiveBuffer>,
     buffer_publisher: Mutex<Option<BufferPublisher>>,
     theme_publisher: Mutex<Option<ThemePublisher>>,
+    settings_opener: Mutex<Option<SettingsOpener>>,
     /// Incremented per start, so exits of replaced sessions are ignored.
     generation: AtomicU64,
 }
@@ -438,6 +442,7 @@ impl Default for Editor {
             active: Mutex::new(ActiveBuffer::default()),
             buffer_publisher: Mutex::new(None),
             theme_publisher: Mutex::new(None),
+            settings_opener: Mutex::new(None),
             generation: AtomicU64::new(0),
         }
     }
@@ -567,6 +572,11 @@ impl Editor {
         *lock(&self.theme_publisher) = Some(publisher);
     }
 
+    /// Sets what `:QuerymoonSettings` does.
+    pub fn on_open_settings(&self, opener: SettingsOpener) {
+        *lock(&self.settings_opener) = Some(opener);
+    }
+
     /// The buffer currently shown in Neovim.
     #[must_use]
     pub fn active_buffer(&self) -> ActiveBuffer {
@@ -578,6 +588,13 @@ impl Editor {
             let publisher = lock(&self.theme_publisher).clone();
             if let Some(publish) = publisher {
                 publish(colors);
+            }
+            return;
+        }
+        if *event == PluginEvent::OpenSettings {
+            let opener = lock(&self.settings_opener).clone();
+            if let Some(open) = opener {
+                open();
             }
             return;
         }
@@ -1522,6 +1539,22 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
     }
 
     #[tokio::test]
+    async fn settings_command_asks_the_app() {
+        let home = tempfile::tempdir().unwrap();
+        let editor = Arc::new(Editor::default());
+        let (sent, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        editor.on_open_settings(Arc::new(move || sent.send(()).unwrap()));
+        editor.configure(input(home.path(), home.path()), Arc::new(|_| {}));
+        editor.start().await.unwrap();
+        let nvim = editor.nvim().await.unwrap();
+        nvim.command("QuerymoonSettings").await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn start_requires_configuration() {
         let editor = Arc::new(Editor::default());
         assert_eq!(editor.start().await, Err(NOT_CONFIGURED.to_owned()));
@@ -1685,7 +1718,8 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
         // The attach still completes once Neovim answers: the plugin's
         // autocommands exist.
         let attached = "local ok, cmds = pcall(vim.api.nvim_get_autocmds, { group = 'querymoon' }) \
-                        return ok and #cmds > 0 and vim.fn.exists(':QuerymoonLog') == 2";
+                        return ok and #cmds > 0 and vim.fn.exists(':QuerymoonLog') == 2 \
+                        and vim.fn.exists(':QuerymoonSettings') == 2";
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while session
             .nvim

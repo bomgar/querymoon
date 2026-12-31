@@ -1,0 +1,43 @@
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  border: 0;
+}
+
+.group legend {
+  padding: 0 0 var(--space-1);
+  font-weight: 600;
+}
+
+.setting {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gap-control);
+}
+
+.setting:has(> :global(.form-check)) {
+  align-items: center;
+}
+
+.setting > :first-child {
+  flex: 1;
+}
+
+/* Beside the control, below its label. */
+.setting > :global(.form-field) + button {
+  margin-top: calc(1lh + 3px);
+}
+
+/* Paths have no spaces to break at. */
+.hint {
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}

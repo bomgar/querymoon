@@ -125,6 +125,13 @@ accent = "#c4a7e7"
 The config is read at startup. A broken file does not stop the app: the defaults
 are used and the problem is shown at the top of the window.
 
+The gear at the top right of the window or `:QuerymoonSettings` opens a dialog for
+the settings in `[ui]`, `[editor]` and `[history]`, and for `page_size` and
+`idle_close_secs`. It writes only what you change to the file and keeps the comments and
+layout of `[section]` tables. Inline tables and dotted keys may be laid out differently.
+Reset removes a setting from the file, so it follows the default again. Restart
+querymoon to apply changes. Edit the other settings in the file.
+
 Environment variables:
 
 | Variable | Effect |

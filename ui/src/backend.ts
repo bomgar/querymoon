@@ -36,6 +36,7 @@ import type {
   GroupKind,
   HlAttrs,
   Index as IndexInfo,
+  LoadedSettings,
   LogCounts,
   FrontendLogLevel as LogLevel,
   MouseInput,
@@ -61,8 +62,13 @@ import type {
   Routine as RoutineInfo,
   RowEdit,
   RunStatus,
+  SaveOutcome,
   Sequence as SequenceInfo,
   SessionState,
+  Setting,
+  SettingChange,
+  SettingName,
+  SettingValue,
   SingleResult,
   SslMode,
   StatementResult,
@@ -111,6 +117,7 @@ export type {
   GroupKind,
   HlAttrs,
   IndexInfo,
+  LoadedSettings,
   LogCounts,
   LogLevel,
   MouseInput,
@@ -136,8 +143,13 @@ export type {
   RoutineInfo,
   RowEdit,
   RunStatus,
+  SaveOutcome,
   SequenceInfo,
   SessionState,
+  Setting,
+  SettingChange,
+  SettingName,
+  SettingValue,
   SingleResult,
   SslMode,
   StatementResult,
@@ -600,6 +612,29 @@ export function switchDatabase(id: string, database: string): Promise<void> {
 
 export function setDefaultSchema(id: string, schema: string | null): Promise<void> {
   return invoke<void>("connection_set_default_schema", { id, schema });
+}
+
+/** The settings in `config.toml` as the file is now. */
+export function loadSettings(): Promise<LoadedSettings> {
+  return invoke<LoadedSettings>("settings_load");
+}
+
+/** Writes changed settings unless the file no longer has the `loaded` text. */
+export function saveSettings(
+  loaded: string | null,
+  changes: SettingChange[],
+): Promise<SaveOutcome> {
+  return invoke<SaveOutcome>("settings_save", { loaded, changes });
+}
+
+/** Opens `config.toml` in Neovim. */
+export function openSettingsFile(): Promise<void> {
+  return invoke<void>("settings_open_file");
+}
+
+/** `:QuerymoonSettings` was run. */
+export function onOpenSettings(handler: () => void): Promise<UnlistenFn> {
+  return listen<null>("settings-open", () => handler());
 }
 
 export function getLogCounts(): Promise<LogCounts> {
