@@ -18,6 +18,10 @@ pub type EventSink = Arc<dyn Fn(PluginEvent) + Send + Sync>;
 pub enum PluginEvent {
     OpenLog,
     OpenSettings,
+    /// The preview closed without a language server to answer through.
+    EditPreviewClosed {
+        id: u64,
+    },
     /// The current buffer changed.
     BufEnter {
         /// File path; `None` for unnamed buffers.
@@ -40,15 +44,18 @@ impl PluginEvent {
     #[must_use]
     pub fn parse(args: &[Value]) -> Option<Self> {
         let map = args.first()?.as_map()?;
-        let get = |key: &str| {
+        let field = |key: &str| {
             map.iter()
                 .find(|(k, _)| k.as_str() == Some(key))
-                .and_then(|(_, v)| v.as_str())
-                .map(str::to_owned)
+                .map(|(_, v)| v)
         };
+        let get = |key: &str| field(key).and_then(Value::as_str).map(str::to_owned);
         match get("event")?.as_str() {
             "open_log" => Some(Self::OpenLog),
             "open_settings" => Some(Self::OpenSettings),
+            "edit_preview_closed" => Some(Self::EditPreviewClosed {
+                id: field("id")?.as_u64()?,
+            }),
             "buf_enter" => Some(Self::BufEnter {
                 path: get("path")
                     .filter(|p| !p.is_empty())
@@ -61,23 +68,22 @@ impl PluginEvent {
                     v.and_then(Value::as_i64)
                         .and_then(|c| u32::try_from(c).ok())
                 };
-                let groups = map
-                    .iter()
-                    .find(|(k, _)| k.as_str() == Some("groups"))
-                    .and_then(|(_, v)| v.as_array())
-                    .map_or_else(Vec::new, |groups| {
-                        groups
-                            .iter()
-                            .filter_map(|g| {
-                                let g = g.as_array()?;
-                                Some((
-                                    g.first()?.as_str()?.to_owned(),
-                                    color(g.get(1)),
-                                    color(g.get(2)),
-                                ))
-                            })
-                            .collect()
-                    });
+                let groups =
+                    field("groups")
+                        .and_then(Value::as_array)
+                        .map_or_else(Vec::new, |groups| {
+                            groups
+                                .iter()
+                                .filter_map(|g| {
+                                    let g = g.as_array()?;
+                                    Some((
+                                        g.first()?.as_str()?.to_owned(),
+                                        color(g.get(1)),
+                                        color(g.get(2)),
+                                    ))
+                                })
+                                .collect()
+                        });
                 Some(Self::Theme {
                     background: get("background").unwrap_or_default(),
                     groups,

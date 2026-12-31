@@ -663,7 +663,10 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   menu. Changed cells are highlighted. **Save** shows the `UPDATE` statements in
   a floating window in Neovim: `<CR>` applies them, `q` or `<Esc>` closes it
   without applying (`:QuerymoonApplyEdits`, `:QuerymoonAbortEdits`); **Cancel**
-  undoes all changes. A row matches only if it still has the values you loaded:
+  undoes all changes. If the language server stops during review, closing the
+  preview or trying to apply keeps your changes editable in the grid. Try
+  **Save** again once the server is running.
+  A row matches only if it still has the values you loaded:
   if someone changed it meanwhile, nothing is saved and the row is marked. With
   auto-commit on the changes commit together; with a transaction open they become
   part of it. After saving, the statement runs again; if that fails, the

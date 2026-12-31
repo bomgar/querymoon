@@ -119,7 +119,10 @@ impl ActiveBuffer {
                     connection_id,
                 })
             }
-            PluginEvent::Theme { .. } | PluginEvent::OpenLog | PluginEvent::OpenSettings => None,
+            PluginEvent::Theme { .. }
+            | PluginEvent::OpenLog
+            | PluginEvent::OpenSettings
+            | PluginEvent::EditPreviewClosed { .. } => None,
         }
     }
 }
@@ -135,6 +138,8 @@ pub type ThemePublisher = Arc<dyn Fn(crate::theme::NvimColors) + Send + Sync>;
 
 /// Called when the user asks for the settings in Neovim.
 pub type SettingsOpener = Arc<dyn Fn() + Send + Sync>;
+
+type PreviewClosed = Arc<dyn Fn(u64) + Send + Sync>;
 
 /// The colorscheme a theme event describes.
 #[must_use]
@@ -421,6 +426,7 @@ pub struct Editor {
     buffer_publisher: Mutex<Option<BufferPublisher>>,
     theme_publisher: Mutex<Option<ThemePublisher>>,
     settings_opener: Mutex<Option<SettingsOpener>>,
+    preview_closed: Mutex<Option<PreviewClosed>>,
     /// Incremented per start, so exits of replaced sessions are ignored.
     generation: AtomicU64,
 }
@@ -443,6 +449,7 @@ impl Default for Editor {
             buffer_publisher: Mutex::new(None),
             theme_publisher: Mutex::new(None),
             settings_opener: Mutex::new(None),
+            preview_closed: Mutex::new(None),
             generation: AtomicU64::new(0),
         }
     }
@@ -583,7 +590,19 @@ impl Editor {
         lock(&self.active).clone()
     }
 
+    /// Handles previews closed when the language server is unavailable.
+    pub fn on_preview_closed(&self, handler: PreviewClosed) {
+        *lock(&self.preview_closed) = Some(handler);
+    }
+
     fn on_plugin_event(&self, event: &PluginEvent) {
+        if let PluginEvent::EditPreviewClosed { id } = event {
+            let handler = lock(&self.preview_closed).clone();
+            if let Some(closed) = handler {
+                closed(*id);
+            }
+            return;
+        }
         if let Some(colors) = colors_from_event(event) {
             let publisher = lock(&self.theme_publisher).clone();
             if let Some(publish) = publisher {
@@ -2799,6 +2818,91 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
         // Nothing waiting.
         nvim.command("QuerymoonAbortEdits").await.unwrap();
         wait_for_lua(&nvim, &messages("no changes are waiting")).await;
+
+        let (sent, mut closed) = tokio::sync::mpsc::unbounded_channel();
+        editor.on_preview_closed(Arc::new(move |id| sent.send(id).unwrap()));
+        let mut expect_closed = async |id| {
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(5), closed.recv())
+                    .await
+                    .unwrap(),
+                Some(id)
+            );
+        };
+
+        let answer = async |id, lua: &str| {
+            editor.preview_edits(&preview(id)).await.unwrap();
+            wait_for_lua(&nvim, shown).await;
+            nvim.exec_lua(lua, vec![]).await.unwrap();
+        };
+
+        // During restart a stopping client can precede a working one.
+        answer(
+            9,
+            r"
+            local clients = vim.lsp.get_clients
+            vim.lsp.get_clients = function(filter)
+              local result = clients(filter)
+              table.insert(result, 1, { is_stopped = function() return true end })
+              return result
+            end
+            require('querymoon').abort_edits()
+            vim.lsp.get_clients = clients
+            ",
+        )
+        .await;
+        wait_for_lua(&nvim, &messages("aborted 9")).await;
+
+        // A request accepted by the transport can still get an LSP error.
+        answer(
+            10,
+            r"
+            local client = vim.lsp.get_clients({ name = 'querymoon' })[1]
+            local request = client.request
+            client.request = function(_, _, _, reply)
+              vim.schedule(function() reply({ code = -32600 }) end)
+              return true
+            end
+            require('querymoon').apply_edits()
+            client.request = request
+            ",
+        )
+        .await;
+        expect_closed(10).await;
+
+        // No reply at all before exit. Also close another preview during
+        // graceful shutdown, while the transport may still accept requests.
+        answer(
+            11,
+            r"
+            local client = vim.lsp.get_clients({ name = 'querymoon' })[1]
+            client.request = function() return true end
+            require('querymoon').apply_edits()
+            ",
+        )
+        .await;
+        answer(
+            12,
+            r"
+            vim.lsp.get_clients({ name = 'querymoon' })[1]:stop()
+            require('querymoon').abort_edits()
+            ",
+        )
+        .await;
+        expect_closed(12).await;
+        expect_closed(11).await;
+        wait_for_lua(
+            &nvim,
+            "return #vim.lsp.get_clients({ name = 'querymoon' }) == 0",
+        )
+        .await;
+        for (id, keys) in [(13, "q"), (14, ":close<CR>"), (15, "<CR>")] {
+            editor.preview_edits(&preview(id)).await.unwrap();
+            wait_for_lua(&nvim, shown).await;
+            nvim.input(keys).await.unwrap();
+            expect_closed(id).await;
+        }
+        wait_for_lua(&nvim, &messages("Changes are still in the grid")).await;
         drop(nvim);
         editor.set_session(None).await;
     }

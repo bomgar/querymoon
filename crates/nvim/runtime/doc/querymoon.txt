@@ -883,6 +883,8 @@ Neovim preview of the UPDATE statements. Review before applying.
     q      |:QuerymoonAbortEdits|  Close without applying. Esc also works.
 
 Aborting the preview keeps your edits in the grid for revision or Cancel.
+If the language server stops, Enter also closes the preview without applying.
+You can keep editing and try Save again when the server is running.
 Each update must match exactly one row using the key and loaded values
 of edited columns. On conflict the row is marked and nothing is saved.
 Reload and compare before retrying. With auto-commit on, changes commit
