@@ -75,6 +75,20 @@ describe("SettingsDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it("focuses the first setting after a slow load", async () => {
+    let finish: (loaded: LoadedSettings) => void = () => {};
+    const load = () =>
+      new Promise<LoadedSettings>((resolve) => {
+        finish = resolve;
+      });
+    render(
+      <SettingsDialog backend={{ load, save: vi.fn(), openFile: vi.fn() }} onClose={vi.fn()} />,
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await act(async () => finish(ready()));
+    expect(await size()).toHaveFocus();
+  });
+
   it("resets a setting to its default and keeps the focus on it", async () => {
     const { user, save } = show(ready({ fontSize: 14 }));
     const input = await size();

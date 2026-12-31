@@ -259,6 +259,7 @@ impl SettingsFile {
         if !errors.is_empty() {
             return Ok(SaveOutcome::Rejected { errors });
         }
+        let text = with_style_of(loaded.unwrap_or_default(), &text);
         // Never leave a file behind that the next start would ignore.
         config::parse(&text)?;
         self.write(&text)
@@ -357,18 +358,40 @@ fn unset(text: &str, section: &str, key: &str) -> Result<String, String> {
     let Some(table) = doc.get(section) else {
         return Ok(text.to_owned());
     };
+    let inline = table.is_inline_table();
     let found = table
-        .as_table()
+        .as_table_like()
         .and_then(|table| table.get_key_value(key))
         .and_then(|(key, item)| Some((key.span()?.start, item.span()?.end)));
     if let Some((start, end)) = found {
         let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
         let next = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
-        return Ok(format!("{}{}", &text[..line], &text[next..]));
+        // An inline table may have more on the line, such as its braces.
+        let after = text[end..next].trim_start();
+        let after = after.strip_prefix(',').unwrap_or(after).trim_start();
+        let alone =
+            text[line..start].trim().is_empty() && (after.is_empty() || after.starts_with('#'));
+        if !inline || alone {
+            return Ok(format!("{}{}", &text[..line], &text[next..]));
+        }
     }
     edit_section(text, section, |table| {
         table.remove(key);
     })
+}
+
+/// `text` with the byte order mark and line endings of `original`, which
+/// `toml_edit` does not keep.
+fn with_style_of(original: &str, text: &str) -> String {
+    const BOM: char = '\u{feff}';
+    let mut text = text.to_owned();
+    if original.contains("\r\n") && !original.replace("\r\n", "").contains('\n') {
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    if original.starts_with(BOM) && !text.starts_with(BOM) {
+        text.insert(0, BOM);
+    }
+    text
 }
 
 fn edit_section(
@@ -543,6 +566,35 @@ mod tests {
         }
         let inline = saved("ui = { font_size = 13 }\n", &change);
         assert_eq!(config::parse(&inline), Ok(AppConfig::default()));
+    }
+
+    #[test]
+    fn reset_in_a_multi_line_inline_table_keeps_comments() {
+        let change = [reset(SettingName::FontSize)];
+        assert_eq!(
+            saved("ui = {\n  # text\n  font_size = 13, # big\n}\n", &change),
+            "ui = {\n  # text\n}\n"
+        );
+        assert_eq!(
+            saved(
+                "history = {\n  enabled = true,\n  # many\n  max_entries = 5\n}\n",
+                &[reset(SettingName::HistoryMaxEntries)]
+            ),
+            "history = {\n  enabled = true,\n  # many\n}\n"
+        );
+    }
+
+    #[test]
+    fn keeps_line_endings_and_byte_order_mark() {
+        let text = "\u{feff}# mine\r\n[history]\r\nenabled = true\r\n";
+        let changes = [
+            number(SettingName::HistoryMaxEntries, 5.0),
+            number(SettingName::FontSize, 12.0),
+        ];
+        assert_eq!(
+            saved(text, &changes),
+            format!("{text}max_entries = 5\r\n\r\n[ui]\r\nfont_size = 12\r\n")
+        );
     }
 
     #[test]

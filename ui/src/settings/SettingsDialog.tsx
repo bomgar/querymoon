@@ -212,10 +212,18 @@ export function SettingsDialog({
       {failure}
     </p>
   );
+  if (!loaded && !failure) {
+    // No buttons yet: one would keep the focus from the first setting.
+    return (
+      <Modal title="Settings" onClose={onClose}>
+        <p className="placeholder">Loading…</p>
+      </Modal>
+    );
+  }
   if (loaded?.state !== "ready") {
     return (
       <Modal title="Settings" onClose={onClose}>
-        {loaded ? (
+        {loaded && (
           <div className="form">
             <p className={`${styles.hint} form-hint`}>
               {loaded.file} has a problem and is not changed here. Fix it in the file, then open the
@@ -225,8 +233,6 @@ export function SettingsDialog({
               {loaded.problem}
             </pre>
           </div>
-        ) : (
-          !failure && <p className="placeholder">Loading…</p>
         )}
         {alert}
         <div className="modal-actions">
