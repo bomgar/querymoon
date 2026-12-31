@@ -30,6 +30,8 @@ local state = {
   attached = false,
   -- The open preview of edited result cells: { id, win, buf }.
   preview = nil,
+  -- Edits with this id or a lower one are over; their preview never opens (again).
+  edits_over = 0,
   -- The open window of SQL to read (M.show_sql): { win, buf }.
   shown = nil,
 }
@@ -292,7 +294,10 @@ end
 
 -- Edited result cells (decision record 0032): the app shows the statements
 -- that save them in a floating window; applying or aborting goes through the
--- language server, which owns the waiting edits.
+-- language server to the app, which owns the waiting edits (0055). This side
+-- owns only the window: it opens for an id, and closing it answers for that id
+-- exactly once, unless the app closed or replaced it. Ids only grow, and the
+-- app's requests can arrive out of order, so `edits_over` keeps old ones out.
 
 --- Closes the preview window (without answering the app); returns what it showed.
 local function close_preview()
@@ -326,10 +331,13 @@ local function finish_edits(command)
   answer_edits(command, preview)
 end
 
---- Closes the preview window without answering: the app dropped its edits
---- (Cancel in the result panel).
-function M._close_preview()
-  close_preview()
+--- Closes the preview of the edits `id` without answering: the app dropped
+--- them (Cancel in the result panel). A newer preview stays.
+function M._close_preview(id)
+  state.edits_over = math.max(state.edits_over, id)
+  if state.preview and state.preview.id <= id then
+    close_preview()
+  end
 end
 
 --- Applies the changes shown in the preview window.
@@ -409,6 +417,10 @@ end
 --- window with keys to apply (default <CR>) or abort (q, <Esc>). Called by the
 --- app; a preview still open is replaced (the app dropped its edits).
 function M.preview_edits(id, title, lines)
+  if id <= state.edits_over then
+    return
+  end
+  state.edits_over = id - 1
   close_preview()
   local keys = state.keymaps or {}
   local apply, abort = keys.apply_edits, keys.abort_edits

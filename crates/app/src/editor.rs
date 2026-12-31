@@ -742,14 +742,14 @@ impl Editor {
         }
     }
 
-    /// Closes the preview of edited result cells in Neovim, if one is open.
+    /// Closes the preview of the edits with this id (or older ones) in Neovim.
     ///
     /// # Errors
     ///
     /// [`NOT_RUNNING`] without a session, or the RPC error.
-    pub async fn close_edit_preview(&self) -> Result<(), String> {
+    pub async fn close_edit_preview(&self, id: u64) -> Result<(), String> {
         let nvim = self.nvim().await?;
-        querymoon_nvim::session::close_edit_preview(&nvim).await
+        querymoon_nvim::session::close_edit_preview(&nvim, id).await
     }
 
     fn publish(&self, status: EditorStatus) {
@@ -2740,7 +2740,7 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
         wait_for_lua(&nvim, &messages("applied 1")).await;
         wait_for_lua(&nvim, "return require('querymoon')._state().preview == nil").await;
 
-        // q aborts; a failed apply is reported.
+        // q aborts; a failed apply is reported. Ids only grow, as in the app.
         editor.preview_edits(&preview(2)).await.unwrap();
         wait_for_lua(&nvim, shown).await;
         nvim.input("q").await.unwrap();
@@ -2753,14 +2753,21 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
         // Closing the window some other way aborts; a new preview replaces one.
         editor.preview_edits(&preview(5)).await.unwrap();
         wait_for_lua(&nvim, shown).await;
-        editor.preview_edits(&preview(3)).await.unwrap();
+        editor.preview_edits(&preview(6)).await.unwrap();
+        let sixth = "local p = require('querymoon')._state().preview return p ~= nil and p.id == 6";
+        wait_for_lua(&nvim, sixth).await;
+        // An older one arriving late neither shows nor closes the newer one.
+        editor.preview_edits(&preview(5)).await.unwrap();
+        editor.close_edit_preview(5).await.unwrap();
         wait_for_lua(
             &nvim,
-            "local p = require('querymoon')._state().preview return p ~= nil and p.id == 3",
+            "vim.schedule(function() vim.g.scheduled = true end) \
+             vim.wait(1000, function() return vim.g.scheduled end) return vim.g.scheduled",
         )
         .await;
+        wait_for_lua(&nvim, sixth).await;
         nvim.command("close").await.unwrap();
-        wait_for_lua(&nvim, &messages("aborted 3")).await;
+        wait_for_lua(&nvim, &messages("aborted 6")).await;
         let replaced = nvim
             .exec_lua(
                 "return vim.fn.execute('messages'):find('aborted 5', 1, true) == nil",
@@ -2774,18 +2781,21 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
             "a replaced preview is not answered"
         );
         // Cancel in the panel closes the preview without an answer.
-        editor.preview_edits(&preview(6)).await.unwrap();
+        editor.preview_edits(&preview(7)).await.unwrap();
         wait_for_lua(&nvim, shown).await;
-        editor.close_edit_preview().await.unwrap();
+        editor.close_edit_preview(7).await.unwrap();
         wait_for_lua(&nvim, "return require('querymoon')._state().preview == nil").await;
         let answered = nvim
             .exec_lua(
-                "return vim.fn.execute('messages'):find('aborted 6', 1, true) ~= nil",
+                "return vim.fn.execute('messages'):find('aborted 7', 1, true) ~= nil",
                 vec![],
             )
             .await
             .unwrap();
         assert_eq!(answered.as_bool(), Some(false));
+        // Cancelled before Neovim got to show it: it stays closed.
+        editor.close_edit_preview(8).await.unwrap();
+        editor.preview_edits(&preview(8)).await.unwrap();
         // Nothing waiting.
         nvim.command("QuerymoonAbortEdits").await.unwrap();
         wait_for_lua(&nvim, &messages("no changes are waiting")).await;

@@ -455,17 +455,20 @@ pub async fn preview_edits(
     .map_err(|e| e.to_string())
 }
 
-/// Closes the preview of edited result cells, if one is open, without
-/// answering (the app dropped the edits).
+/// Closes the preview of the edits with this `id` without answering (the app
+/// dropped them), also one that is yet to open; a newer one stays.
 ///
 /// # Errors
 ///
 /// The RPC call fails or the plugin is not loaded.
-pub async fn close_edit_preview(nvim: &Nvim) -> Result<(), String> {
-    nvim.exec_lua("require('querymoon')._close_preview()", vec![])
-        .await
-        .map(drop)
-        .map_err(|e| e.to_string())
+pub async fn close_edit_preview(nvim: &Nvim, id: u64) -> Result<(), String> {
+    nvim.exec_lua(
+        "require('querymoon')._close_preview(...)",
+        vec![Value::from(id)],
+    )
+    .await
+    .map(drop)
+    .map_err(|e| e.to_string())
 }
 
 /// Lua for [`show_sql`]: scheduled, like [`OPEN_LUA`], so a pending prompt

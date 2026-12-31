@@ -9,6 +9,7 @@ import {
   editBlocker,
   editedRow,
   formatDuration,
+  isSaving,
   nextSort,
   type RunState,
   type StatementState,
@@ -114,11 +115,16 @@ function RowsView({
       ?.focus({ preventScroll: true });
   };
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
-  const [notice, setNotice] = useState<string | null>(null);
   const columns = statement.columns ?? [];
   const [order, setOrder] = useState<number[]>(() => columns.map((_, i) => i));
   const { loadEditability, editCell, revertCell } = results;
-  const { editability, changes, previewing, failedRow } = statement.edit;
+  const { editability, changes, phase, failedRow, message } = statement.edit;
+  // A notice (copied, why a cell is locked) holds for the state it was given in:
+  // once that moves on, it must not hide how saving went.
+  const [given, setGiven] = useState<{ text: string; during: unknown[] } | null>(null);
+  const during = [editability, phase, message, statement.sorting];
+  const notice = given?.during.every((value, i) => value === during[i]) ? given.text : null;
+  const setNotice = (text: string | null) => setGiven(text === null ? null : { text, during });
   const loaded = selected === null ? undefined : statement.rows[selected];
   // The detail view shows what the grid shows: edited values where cells changed.
   const row = loaded && selected !== null ? editedRow(loaded, changes[selected]) : undefined;
@@ -140,7 +146,7 @@ function RowsView({
           failedRow,
         };
   const help = useShortcutHelp("Result grid", { editable: !!editing?.editable });
-  const pending = changedCells(statement.edit) > 0 || previewing;
+  const pending = changedCells(statement.edit) > 0 || isSaving(statement.edit);
   const copy = (payload: CopyPayload) => {
     results.copy(payload).then(
       () => setNotice("Copied"),
@@ -418,7 +424,9 @@ function RunView({
         <div className={styles.status}>
           <span>{summarize(statement)}</span>
           {statement.loadingMore && <span>Loading more…</span>}
-          {statement.sorting && <span>Sorting…</span>}
+          {statement.sorting && (
+            <span>{statement.edit.phase.type === "refreshing" ? "Reloading…" : "Sorting…"}</span>
+          )}
           {statement.status === "done" && statement.message && (
             <span className={styles.statusError}>{statement.message}</span>
           )}

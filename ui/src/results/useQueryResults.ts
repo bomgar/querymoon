@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   abortEdits,
   type Cell,
@@ -14,7 +14,7 @@ import {
   getResultSettings,
   onQueryEvent,
   type Page,
-  previewEdits,
+  prepareEdits,
   type QueryEvent,
   type ResultColumn,
   type ResultSettings,
@@ -22,11 +22,13 @@ import {
   resultEditability,
   type SingleResult,
   setResultSettings,
+  showEdits,
   sortResult,
 } from "../backend";
 import { focusEditor } from "../editor/focus";
 import {
   type DatabaseMessage,
+  type EditPhase,
   EMPTY_RESULTS,
   type ResultsState,
   resultsReducer,
@@ -59,8 +61,9 @@ export type ResultsSource = {
   exportResult: typeof exportResult;
   cancelExport: (exportId: number) => Promise<void>;
   editability: (runId: number, index: number) => Promise<Editability>;
-  previewEdits: (runId: number, index: number, edits: RowEdit[]) => Promise<void>;
-  abortEdits: (runId: number, index: number) => Promise<void>;
+  prepareEdits: (runId: number, index: number, edits: RowEdit[]) => Promise<number>;
+  showEdits: (id: number) => Promise<void>;
+  abortEdits: (id: number) => Promise<void>;
 };
 
 const backendSource: ResultsSource = {
@@ -75,7 +78,8 @@ const backendSource: ResultsSource = {
   exportResult,
   cancelExport,
   editability: resultEditability,
-  previewEdits,
+  prepareEdits,
+  showEdits,
   abortEdits,
 };
 
@@ -83,6 +87,7 @@ const backendSource: ResultsSource = {
 export const DEFAULT_SETTINGS: ResultSettings = { copyFormat: "tsv", header: true };
 
 let nextExportId = 1;
+let nextEditRequest = 1;
 
 /** An export of a statement's result: going on, or how it ended. */
 export type ExportState =
@@ -149,10 +154,19 @@ function findStatement(state: ResultsState, runId: number, index: number): State
 
 /** Collects query results per buffer from the backend's events. */
 export function useQueryResults(source: ResultsSource = backendSource): QueryResults {
-  const [state, dispatch] = useReducer(resultsReducer, EMPTY_RESULTS);
-  // The latest state, for callbacks that need a statement's rows or sort.
+  const [state, setState] = useState(EMPTY_RESULTS);
+  // The latest state, also before React rendered it: callbacks decide what to do
+  // next by the phase a statement is in right after an event or answer.
   const current = useRef(state);
-  current.current = state;
+  const dispatch = useCallback((action: Parameters<typeof resultsReducer>[1]) => {
+    current.current = resultsReducer(current.current, action);
+    setState(current.current);
+  }, []);
+  const editPhase = useCallback(
+    (runId: number, index: number): EditPhase | undefined =>
+      findStatement(current.current, runId, index)?.edit.phase,
+    [],
+  );
 
   const sort = useCallback(
     (runId: number, index: number, order: SortOrder | null) => {
@@ -164,7 +178,7 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
           dispatch({ type: "sortFailed", runId, index, message: String(err) }),
         );
     },
-    [source],
+    [source, dispatch],
   );
 
   useEffect(() => {
@@ -198,7 +212,7 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
           // Saved: show what the database stored (in the current sort).
           if (event.type === "editsApplied") {
             const statement = findStatement(current.current, event.runId, event.index);
-            if (statement) {
+            if (statement?.edit.phase.type === "refreshing") {
               sort(event.runId, event.index, statement.sort);
             }
           }
@@ -217,16 +231,16 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
       window.clearTimeout(timer);
       unsubscribe?.();
     };
-  }, [source, sort]);
+  }, [source, sort, dispatch]);
 
   const select = useCallback(
     (path: string | null, index: number | "messages") => dispatch({ type: "select", path, index }),
-    [],
+    [dispatch],
   );
 
   const dismissRejection = useCallback(
     (path: string | null) => dispatch({ type: "dismissRejection", path }),
-    [],
+    [dispatch],
   );
 
   const loadMore = useCallback(
@@ -239,7 +253,7 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
           dispatch({ type: "pageFailed", runId, index, resultId, message: String(err) }),
         );
     },
-    [source],
+    [source, dispatch],
   );
 
   const cancel = useCallback(
@@ -354,50 +368,74 @@ export function useQueryResults(source: ResultsSource = backendSource): QueryRes
         .catch((err: unknown): Editability => ({ type: "readOnly", reason: String(err) }))
         .then((editability) => dispatch({ type: "editability", runId, index, editability }));
     },
-    [source],
+    [source, dispatch],
   );
 
   const editCell = useCallback(
     (runId: number, index: number, row: number, column: number, value: Cell) =>
       dispatch({ type: "editCell", runId, index, row, column, value }),
-    [],
+    [dispatch],
   );
 
   const revertCell = useCallback(
     (runId: number, index: number, row: number, column: number) =>
       dispatch({ type: "revertCell", runId, index, row, column }),
-    [],
+    [dispatch],
   );
 
   const discardEdits = useCallback(
     (runId: number, index: number) => {
       // Shown in Neovim: drop them there too (also when no answer would come).
-      if (findStatement(current.current, runId, index)?.edit.previewing) {
-        source.abortEdits(runId, index).catch(() => {});
+      // Still being prepared: `saveEdits` drops them once it knows their id.
+      const phase = editPhase(runId, index);
+      if (phase?.type === "reviewing") {
+        source.abortEdits(phase.id).catch(() => {});
       }
       dispatch({ type: "discardEdits", runId, index });
     },
-    [source],
+    [source, dispatch, editPhase],
   );
 
   const saveEdits = useCallback(
     (runId: number, index: number) => {
       const statement = findStatement(current.current, runId, index);
-      if (!statement || statement.edit.previewing) {
+      if (statement?.edit.phase.type !== "editing") {
         return;
       }
       const edits = rowEdits(statement);
       if (edits.length === 0) {
         return;
       }
-      dispatch({ type: "previewStarted", runId, index });
+      const request = nextEditRequest++;
+      const reviewing = (id: number) => {
+        const phase = editPhase(runId, index);
+        return phase?.type === "reviewing" && phase.id === id;
+      };
+      const review = async (id: number) => {
+        dispatch({ type: "reviewStarted", runId, index, request, id });
+        if (!reviewing(id)) {
+          // Cancelled, or the buffer ran again: nobody waits for them any more.
+          source.abortEdits(id).catch(() => {});
+          return;
+        }
+        try {
+          await source.showEdits(id);
+        } catch (err) {
+          dispatch({ type: "reviewFailed", runId, index, id, message: String(err) });
+          return;
+        }
+        if (reviewing(id)) {
+          focusEditor();
+        }
+      };
+      dispatch({ type: "prepareStarted", runId, index, request });
       source
-        .previewEdits(runId, index, edits)
-        .then(focusEditor, (err: unknown) =>
-          dispatch({ type: "previewFailed", runId, index, message: String(err) }),
+        .prepareEdits(runId, index, edits)
+        .then(review, (err: unknown) =>
+          dispatch({ type: "prepareFailed", runId, index, request, message: String(err) }),
         );
     },
-    [source],
+    [source, dispatch, editPhase],
   );
 
   return {

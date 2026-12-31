@@ -41,7 +41,9 @@ export function fakeResultsSource() {
   const editabilityAsked: { runId: number; index: number }[] = [];
   const previews: { runId: number; index: number; edits: RowEdit[] }[] = [];
   let previewError: Error | null = null;
-  const aborts: { runId: number; index: number }[] = [];
+  let heldPrepare: Promise<void> | null = null;
+  const shown: number[] = [];
+  const aborts: number[] = [];
   const source: ResultsSource = {
     subscribe: (h) => {
       handler = h;
@@ -97,12 +99,17 @@ export function fakeResultsSource() {
         ? Promise.reject(editability)
         : Promise.resolve(editability);
     },
-    previewEdits: (runId, index, edits) => {
-      previews.push({ runId, index, edits });
+    prepareEdits: async (runId, index, edits) => {
+      const id = previews.push({ runId, index, edits });
+      await heldPrepare;
+      return id;
+    },
+    showEdits: (id) => {
+      shown.push(id);
       return previewError ? Promise.reject(previewError) : Promise.resolve();
     },
-    abortEdits: (runId, index) => {
-      aborts.push({ runId, index });
+    abortEdits: (id) => {
+      aborts.push(id);
       return Promise.resolve();
     },
   };
@@ -137,8 +144,24 @@ export function fakeResultsSource() {
       editability = next;
     },
     editabilityAsked,
+    /** Edits to prepare; the first gets the id 1, and so on. */
     previews,
+    /** Ids shown in the editor. */
+    shown,
+    /** Ids aborted by the panel. */
     aborts,
+    /** Holds back the answers to prepare requests until the returned function is called. */
+    holdPrepare: () => {
+      let release = () => {};
+      heldPrepare = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () =>
+        act(async () => {
+          release();
+          heldPrepare = null;
+        });
+    },
     /** Makes previews fail (`null`: succeed). */
     failPreviews: (error: Error | null) => {
       previewError = error;

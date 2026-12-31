@@ -413,13 +413,15 @@ exported.
   (kept in the backend, not sent). When a result is shown the panel asks whether
   it can be edited (`result_editability`: one table, its primary key in the
   result; `editing.rs` decides, `execution/edits.rs` asks the database once per
-  result). Save sends the loaded and new values per row (`result_preview_edits`);
-  the backend writes the `UPDATE`s, keeps them under an id and has the Lua plugin
-  show them in a floating window. Its keys send `querymoon.applyEdits` /
+  result). Save sends the loaded and new values per row (`result_prepare_edits`);
+  the backend writes the `UPDATE`s and keeps them under an id, by which
+  `result_show_edits` has the Lua plugin show them in a floating window. Its keys send `querymoon.applyEdits` /
   `querymoon.abortEdits` to the language server, which calls the `Executor`: the
   app runs them in the connection's session (own transaction, or a savepoint in
   an open one), requires one matched row each, and reports `edits*` query
-  events; after `editsApplied` the panel re-runs the statement.
+  events with that id; after `editsApplied` the panel re-runs the statement. The
+  grid's `EditPhase` (`model.ts`) and the transitions across the three sides are
+  in ADR 0055.
 
 The webview runs under a strict content security policy (`tauri.conf.json`:
 only the app's own scripts, styles, images and fonts, `connect-src` only Tauri

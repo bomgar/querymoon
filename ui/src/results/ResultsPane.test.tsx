@@ -1,7 +1,14 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ActiveBuffer, Cell, Page, QueryEvent, ResultSettings } from "../backend";
+import type {
+  ActiveBuffer,
+  Cell,
+  Page,
+  QueryEvent,
+  ResultSettings,
+  SingleResult,
+} from "../backend";
 import { FOCUS_EDITOR_EVENT } from "../editor/focus";
 import { deferred } from "../test/deferred";
 import { fakeResultsSource, NUMBER_COLUMN, numberRows, TEXT_COLUMN } from "../test/resultsSource";
@@ -1208,6 +1215,8 @@ describe("ResultsPane", () => {
       });
       fake.push({
         type: "editsApplied",
+        id: 1,
+        committed: true,
         runId: 1,
         index: 0,
         message: "pg: saved 1 row of public.t",
@@ -1278,7 +1287,7 @@ describe("ResultsPane", () => {
       expect(texts()).toEqual(["1", "a", "2", "B"]);
       expect(grid.querySelector("[data-cursor]")?.textContent).toBe("2");
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      fake.push({ type: "editsAborted", runId: 1, index: 0 });
+      fake.push({ type: "editsAborted", id: 1, runId: 1, index: 0 });
       expect(
         await screen.findByText("Not applied; the changes are still here"),
       ).toBeInTheDocument();
@@ -1293,7 +1302,7 @@ describe("ResultsPane", () => {
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(screen.getByText("Review the changes in the editor")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(fake.aborts).toEqual([{ runId: 1, index: 0 }]);
+      expect(fake.aborts).toEqual([2]);
       expect(texts()).toEqual(["1", "a", "2", "b"]);
       expect(screen.getByText("Editable")).toBeInTheDocument();
     });
@@ -1376,6 +1385,7 @@ describe("ResultsPane", () => {
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       fake.push({
         type: "editsFailed",
+        id: 2,
         runId: 1,
         index: 0,
         row: 0,
@@ -1384,6 +1394,120 @@ describe("ResultsPane", () => {
       expect(await screen.findByText(/row 1 was changed or deleted/)).toBeInTheDocument();
       expect(screen.getAllByRole("row")[1]).toHaveAttribute("data-failed");
       expect(screen.getByText("1 changed cell")).toBeInTheDocument();
+    });
+
+    /** Changes the name in the first row and saves. */
+    async function saveFirst(grid: HTMLElement) {
+      fireEvent.click(screen.getAllByRole("cell")[1] as HTMLElement);
+      fireEvent.keyDown(grid, { key: "x" });
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    }
+
+    it("drops edits cancelled while they were being prepared, without showing them", async () => {
+      const { fake, grid } = await editable();
+      const release = fake.holdPrepare();
+      await saveFirst(grid);
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(texts()).toEqual(["1", "a", "2", "b"]);
+      expect(fake.aborts).toEqual([]);
+      await release();
+      expect(fake.aborts).toEqual([1]);
+      expect(fake.shown).toEqual([]);
+      expect(screen.getByText("Editable")).toBeInTheDocument();
+      // The next review is its own.
+      await saveFirst(grid);
+      expect(fake.shown).toEqual([2]);
+      fake.push({ type: "editsAborted", id: 1, runId: 1, index: 0 });
+      expect(screen.getByText("Review the changes in the editor")).toBeInTheDocument();
+    });
+
+    it("drops edits whose result was replaced while they were being prepared", async () => {
+      const { fake, grid } = await editable();
+      const release = fake.holdPrepare();
+      await saveFirst(grid);
+      fake.push(startRun(["select 2"], 2));
+      await release();
+      expect(fake.aborts).toEqual([1]);
+      expect(fake.shown).toEqual([]);
+    });
+
+    it("cannot cancel edits that are being applied", async () => {
+      const { fake, grid } = await editable();
+      await saveFirst(grid);
+      fake.push({ type: "editsApplying", id: 1, runId: 1, index: 0 });
+      expect(screen.getByText("Saving the changes…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    });
+
+    it.each([
+      {
+        outcome: "a failure",
+        event: { type: "editsFailed", id: 1, runId: 1, index: 0, row: 0, message: "conflict" },
+        shown: "conflict",
+      },
+      {
+        outcome: "a save",
+        event: {
+          type: "editsApplied",
+          id: 1,
+          runId: 1,
+          index: 0,
+          committed: true,
+          message: "pg: saved 1 row",
+        },
+        shown: "pg: saved 1 row",
+      },
+    ] satisfies { outcome: string; event: QueryEvent; shown: string }[])(
+      "shows $outcome instead of why a cell was locked meanwhile",
+      async ({ event, shown }) => {
+        const { fake, grid } = await editable();
+        await saveFirst(grid);
+        fake.push({ type: "editsApplying", id: 1, runId: 1, index: 0 });
+        fireEvent.click(screen.getByText("b"));
+        fireEvent.keyDown(grid, { key: "i" });
+        expect(screen.getByText("The changes are being saved")).toBeInTheDocument();
+        fake.push(event);
+        expect(await screen.findByText(shown)).toBeInTheDocument();
+        expect(screen.queryByText("The changes are being saved")).toBeNull();
+      },
+    );
+
+    it("reloads in the current sort and tells a failed reload from a failed save", async () => {
+      const { fake, grid } = await editable();
+      const sorted: SingleResult = {
+        outcome: {
+          type: "rows",
+          columns: [NUMBER_COLUMN, TEXT_COLUMN],
+          page: { rows: [["1", "a"]], more: false },
+        },
+        resultId: null,
+        elapsedMs: 1,
+      };
+      fake.queueSorts(sorted, new Error("timeout"));
+      await userEvent.click(screen.getByRole("columnheader", { name: "n" }));
+      await vi.waitFor(() => expect(texts()).toEqual(["1", "a"]));
+      await saveFirst(grid);
+      fake.push(
+        { type: "editsApplying", id: 1, runId: 1, index: 0 },
+        {
+          type: "editsApplied",
+          id: 1,
+          committed: true,
+          runId: 1,
+          index: 0,
+          message: "pg: saved 1 row",
+        },
+      );
+      expect(
+        await screen.findByText(/^The changes are saved, but the rows could not be loaded again/),
+      ).toHaveTextContent("Error: timeout");
+      expect(fake.sorts).toEqual([
+        { runId: 1, index: 0, column: 0, descending: false },
+        { runId: 1, index: 0, column: 0, descending: false },
+      ]);
+      expect(screen.getByText("pg: saved 1 row")).toBeInTheDocument();
+      expect(grid.querySelector("[data-failed]")).toBeNull();
+      expect(screen.getByText("Editable")).toBeInTheDocument();
     });
 
     it("says why a result cannot be edited", async () => {

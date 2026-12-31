@@ -916,31 +916,47 @@ pub async fn result_editability(
     execution.editability(run_id, index).await
 }
 
-/// Shows the statements that save edited cells of a result in Neovim, to be
-/// applied or aborted there (the outcome arrives as a query event).
+/// Prepares the statements that save edited cells of a result and returns the
+/// id of their review, which every later step and `Edits*` event refers to.
+/// Nothing is shown yet ([`result_show_edits`]), so the panel knows the id
+/// before anything can happen to the review.
 ///
 /// # Errors
 ///
-/// The result cannot be edited, an edit does not fit it, nothing changed, or
-/// Neovim cannot show the preview.
+/// The result cannot be edited, an edit does not fit it, or nothing changed.
 #[tauri::command]
-pub async fn result_preview_edits(
+pub async fn result_prepare_edits(
     execution: tauri::State<'_, Arc<Execution>>,
-    editor: tauri::State<'_, Arc<Editor>>,
     run_id: u64,
     index: usize,
     edits: Vec<crate::editing::RowEdit>,
+) -> Result<u64, String> {
+    execution.prepare_edits(run_id, index, &edits).await
+}
+
+/// Shows prepared edits in Neovim, to be applied or aborted there (the outcome
+/// arrives as a query event).
+///
+/// # Errors
+///
+/// They are not waiting any more, or Neovim cannot show them; either way the
+/// review is over.
+#[tauri::command]
+pub async fn result_show_edits(
+    execution: tauri::State<'_, Arc<Execution>>,
+    editor: tauri::State<'_, Arc<Editor>>,
+    id: u64,
 ) -> Result<(), String> {
-    let preview = execution.preview_edits(run_id, index, &edits).await?;
+    let preview = execution.edit_preview(id)?;
     if let Err(err) = editor.preview_edits(&preview).await {
-        let _ = execution.abort_edits(preview.id);
+        execution.drop_edits(id);
         return Err(format!("Cannot show the changes in the editor: {err}"));
     }
     Ok(())
 }
 
-/// Drops the edits of a result that wait in Neovim's preview and closes it
-/// (Cancel in the panel while the changes are shown); nothing if none wait.
+/// Aborts a review from the panel (Cancel) and closes its preview; nothing if
+/// it is not waiting any more.
 ///
 /// # Errors
 ///
@@ -950,11 +966,10 @@ pub async fn result_preview_edits(
 pub async fn result_abort_edits(
     execution: tauri::State<'_, Arc<Execution>>,
     editor: tauri::State<'_, Arc<Editor>>,
-    run_id: u64,
-    index: usize,
+    id: u64,
 ) -> Result<(), String> {
-    if execution.abort_edits_of(run_id, index)
-        && let Err(err) = editor.close_edit_preview().await
+    if execution.abort_edits(id).is_ok()
+        && let Err(err) = editor.close_edit_preview(id).await
     {
         tracing::debug!(sensitive = %err, "closing the edit preview");
     }

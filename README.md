@@ -666,9 +666,11 @@ Running anywhere else (a buffer without a file, a file outside a connection's
   undoes all changes. A row matches only if it still has the values you loaded:
   if someone changed it meanwhile, nothing is saved and the row is marked. With
   auto-commit on the changes commit together; with a transaction open they become
-  part of it. After saving, the statement runs again. Key and binary columns,
-  and values cut for the grid, are not edited; neither are results that read
-  their table more than once (self-joins) or combine queries (`UNION`, …).
+  part of it. After saving, the statement runs again; if that fails, the
+  panel says that the rows are outdated and whether the changes are committed (on
+  PostgreSQL a failed query also fails an open transaction). Key and binary
+  columns, and values cut for the grid, are not edited; neither are results that
+  read their table more than once (self-joins) or combine queries (`UNION`, …).
 - Hover over a result row or execution plan node to highlight it across all
   columns without changing the selection.
 - Row numbers stay visible at the left edge while you scroll across results.

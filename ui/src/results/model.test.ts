@@ -635,64 +635,131 @@ describe("editing cells", () => {
     expect(isClipped(null)).toBe(false);
   });
 
-  it("locks the changes while they are previewed and follows the outcome", () => {
-    const changed = act(withEditability, cell(0, 1, "b"));
-    const previewing = act(changed, { type: "previewStarted", runId: 1, index: 0 });
-    expect(edit(previewing).previewing).toBe(true);
-    expect(editBlocker(run(previewing).statements[0] as StatementState, 0, 1)).toMatch(
-      /apply or abort/,
+  const at = { runId: 1, index: 0 };
+  const event = (e: QueryEvent) => ({ type: "event", at: 0, event: e }) as const;
+  const changed = act(withEditability, cell(0, 1, "b"));
+  const preparing = act(changed, { type: "prepareStarted", ...at, request: 1 });
+  const reviewing = act(preparing, { type: "reviewStarted", ...at, request: 1, id: 7 });
+  const applying = act(reviewing, event({ type: "editsApplying", id: 7, ...at }));
+  const refreshing = act(
+    applying,
+    event({ type: "editsApplied", id: 7, ...at, committed: true, message: "saved" }),
+  );
+  const blocker = (state: ResultsState) =>
+    editBlocker(run(state).statements[0] as StatementState, 0, 1);
+
+  it("locks the changes from preparing until the rows are loaded again", () => {
+    expect(edit(preparing).phase).toEqual({ type: "preparing", request: 1 });
+    expect(edit(reviewing).phase).toEqual({ type: "reviewing", id: 7 });
+    expect(edit(applying).phase).toEqual({ type: "applying", id: 7 });
+    expect(edit(refreshing)).toMatchObject({
+      phase: { type: "refreshing", committed: true },
+      changes: {},
+      message: "saved",
+    });
+    expect(blocker(preparing)).toMatch(/apply or abort/);
+    expect(blocker(reviewing)).toMatch(/apply or abort/);
+    expect(blocker(applying)).toMatch(/being saved/);
+    expect(blocker(refreshing)).toMatch(/loaded again/);
+    for (const state of [preparing, reviewing, applying]) {
+      const locked = act(
+        state,
+        cell(1, 1, "z"),
+        { type: "revertCell", ...at, row: 0, column: 1 },
+        { type: "prepareStarted", ...at, request: 2 },
+      );
+      expect(edit(locked)).toEqual(edit(state));
+    }
+    // Too late to take back once they are applied.
+    expect(edit(act(applying, { type: "discardEdits", ...at }))).toEqual(edit(applying));
+  });
+
+  it("keeps the changes however a review ends without saving", () => {
+    const aborted = act(reviewing, event({ type: "editsAborted", id: 7, ...at }));
+    const failed = act(
+      applying,
+      event({ type: "editsFailed", id: 7, ...at, row: 0, message: "conflict" }),
     );
-    // Locked: no new values or reverts; discarding ends the preview too.
-    const locked = act(previewing, cell(1, 1, "z"), {
-      type: "revertCell",
-      runId: 1,
-      index: 0,
-      row: 0,
-      column: 1,
+    const unprepared = act(preparing, {
+      type: "prepareFailed",
+      ...at,
+      request: 1,
+      message: "no such row",
     });
-    expect(edit(locked).changes).toEqual({ 0: { 1: "b" } });
-    const discarded = act(previewing, { type: "discardEdits", runId: 1, index: 0 });
-    expect(edit(discarded)).toMatchObject({ previewing: false, changes: {} });
-    // The abort that follows says nothing about changes that are gone.
-    const quiet = act(discarded, {
-      type: "event",
-      at: 0,
-      event: { type: "editsAborted", runId: 1, index: 0 },
-    });
-    expect(edit(quiet).message).toBeNull();
-    const aborted = act(previewing, {
-      type: "event",
-      at: 0,
-      event: { type: "editsAborted", runId: 1, index: 0 },
-    });
-    expect(edit(aborted)).toMatchObject({ previewing: false, changes: { 0: { 1: "b" } } });
+    const notShown = act(reviewing, { type: "reviewFailed", ...at, id: 7, message: "no editor" });
+    for (const state of [aborted, failed, unprepared, notShown]) {
+      expect(edit(state)).toMatchObject({ phase: { type: "editing" }, changes: { 0: { 1: "b" } } });
+      expect(blocker(state)).toBeNull();
+    }
     expect(edit(aborted).message).toMatch(/Not applied/);
-    const failed = act(previewing, {
-      type: "event",
-      at: 0,
-      event: { type: "editsFailed", runId: 1, index: 0, row: 0, message: "conflict" },
-    });
-    expect(edit(failed)).toMatchObject({
-      previewing: false,
-      failedRow: 0,
-      message: "conflict",
-      changes: { 0: { 1: "b" } },
-    });
-    // Editing again clears the message; a new preview clears the failed row.
+    expect(edit(failed)).toMatchObject({ failedRow: 0, message: "conflict" });
+    expect(edit(unprepared).message).toBe("no such row");
+    expect(edit(notShown).message).toBe("no editor");
+    // Editing again clears the message; a new review clears the failed row.
     expect(edit(act(failed, cell(1, 1, "q"))).message).toBeNull();
-    expect(edit(act(failed, { type: "previewStarted", runId: 1, index: 0 })).failedRow).toBeNull();
-    const applied = act(previewing, {
-      type: "event",
-      at: 0,
-      event: { type: "editsApplied", runId: 1, index: 0, message: "saved" },
+    expect(edit(act(failed, { type: "prepareStarted", ...at, request: 2 })).failedRow).toBeNull();
+  });
+
+  it("ignores answers and events of another review", () => {
+    for (const stale of [
+      event({ type: "editsApplying", id: 6, ...at }),
+      event({ type: "editsFailed", id: 6, ...at, row: 0, message: "old" }),
+      event({ type: "editsAborted", id: 6, ...at }),
+      { type: "reviewFailed", ...at, id: 6, message: "old" } as const,
+      { type: "prepareFailed", ...at, request: 0, message: "old" } as const,
+      { type: "reviewStarted", ...at, request: 0, id: 6 } as const,
+    ]) {
+      for (const state of [changed, preparing, reviewing, applying]) {
+        expect(edit(act(state, stale))).toEqual(edit(state));
+      }
+    }
+    // Cancelled: its abort says nothing about changes that are gone.
+    const discarded = act(reviewing, { type: "discardEdits", ...at });
+    expect(edit(discarded)).toEqual({ ...NO_EDITS, editability: editable });
+    const quiet = act(discarded, event({ type: "editsAborted", id: 7, ...at }));
+    expect(edit(quiet)).toEqual(edit(discarded));
+    // Cancelled too late: they are saved, so the rows are loaded again.
+    const late = act(
+      discarded,
+      event({ type: "editsApplied", id: 7, ...at, committed: true, message: "saved" }),
+    );
+    expect(edit(late)).toMatchObject({
+      phase: { type: "refreshing", committed: true },
+      message: "saved",
     });
-    expect(edit(applied)).toMatchObject({ previewing: false, changes: {}, message: "saved" });
-    const notShown = act(previewing, {
-      type: "previewFailed",
-      runId: 1,
-      index: 0,
-      message: "no editor",
+    // With new changes since, they are not reloaded away, but the save is reported.
+    for (const state of [changed, preparing, reviewing]) {
+      const told = act(
+        state,
+        event({ type: "editsApplied", id: 6, ...at, committed: true, message: "saved" }),
+      );
+      expect(edit(told)).toEqual({ ...edit(state), message: "saved" });
+    }
+  });
+
+  it("tells a failed reload after saving from a failed save", () => {
+    const rerun = act(refreshing, { type: "sortStarted", ...at });
+    const failed = act(rerun, { type: "sortFailed", ...at, message: "timeout" });
+    expect(edit(failed)).toMatchObject({
+      phase: { type: "editing" },
+      changes: {},
+      failedRow: null,
+      message: "saved",
     });
-    expect(edit(notShown)).toMatchObject({ previewing: false, message: "no editor" });
+    expect(run(failed).statements[0]?.message).toMatch(/^The changes are saved, but .*: timeout$/);
+    // In an open transaction the failed query may have undone them: nothing is "saved".
+    const open = act(
+      applying,
+      event({ type: "editsApplied", id: 7, ...at, committed: false, message: "commit to keep" }),
+      { type: "sortStarted", ...at },
+      { type: "sortFailed", ...at, message: "timeout" },
+    );
+    expect(edit(open)).toMatchObject({ phase: { type: "editing" }, message: null });
+    expect(run(open).statements[0]?.message).toMatch(/open transaction and are not committed/);
+    expect(run(open).statements[0]?.message).not.toMatch(/saved/);
+    const sorting = act(withEditability, { type: "sortStarted", ...at });
+    expect(blocker(sorting)).toMatch(/loaded again/);
+    const plain = act(sorting, { type: "sortFailed", ...at, message: "timeout" });
+    expect(run(plain).statements[0]?.message).toBe("timeout");
   });
 });
