@@ -161,6 +161,38 @@ describe("ResultsPane", () => {
     },
   );
 
+  it("keeps the same rows in view when the editor's font size changes", async () => {
+    const fake = fakeResultsSource();
+    const pane = (mono: number) => (
+      <UiSizesContext value={uiSizes(9.75, mono)}>
+        <Harness source={fake.source} active={FILE} />
+      </UiSizesContext>
+    );
+    const { rerender } = render(pane(13));
+    await screen.findByText("Run a query to see results");
+    fake.push(startRun(["select n from big"]), rows(0, numberRows(1, 10_000)));
+    const grid = screen.getByRole("table").parentElement as HTMLElement;
+    const body = grid.querySelector("tbody") as HTMLElement;
+    // Like a browser, never scroll past the content.
+    let offset = 0;
+    Object.defineProperty(grid, "scrollTop", {
+      get: () => offset,
+      set: (top: number) => {
+        offset = Math.min(top, Number.parseFloat(body.style.height) + 22 - 400);
+      },
+    });
+    grid.scrollTop = 9_900 * 22;
+    fireEvent.scroll(grid);
+    rerender(pane(26));
+    expect(grid.scrollTop).toBe(9_900 * 44);
+    fireEvent.scroll(grid);
+    expect(screen.getByText("9901", { selector: 'th[scope="row"]' }).closest("tr")?.style.top).toBe(
+      `${9_900 * 44}px`,
+    );
+    rerender(pane(13));
+    expect(grid.scrollTop).toBe(9_900 * 22);
+  });
+
   it("keeps the scroll offset when appending a page and resets it after a sort", async () => {
     const { fake } = await setup();
     fake.queuePages({ rows: numberRows(201, 400), more: false });

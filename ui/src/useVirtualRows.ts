@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
-import { type RefObject, useCallback, useLayoutEffect } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 
 /** Keep one extra row mounted for aria-activedescendant or a focused cell editor. */
 export function useVirtualRows(
@@ -41,5 +41,18 @@ export function useVirtualRows(
     void rowHeight; // Runs when the height changes.
     virtualizer.measure();
   }, [rowHeight, virtualizer]);
+  // Then keep the same rows in view. Only once the content has its new height,
+  // or the browser would limit the offset to the old one.
+  const total = virtualizer.getTotalSize();
+  const shownHeight = useRef(rowHeight);
+  useLayoutEffect(() => {
+    if (shownHeight.current === rowHeight || total !== count * rowHeight) {
+      return;
+    }
+    if (scroller.current) {
+      scroller.current.scrollTop *= rowHeight / shownHeight.current;
+    }
+    shownHeight.current = rowHeight;
+  }, [rowHeight, total, count, scroller]);
   return virtualizer;
 }
