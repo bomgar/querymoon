@@ -163,19 +163,3 @@ export function moveColumn(order: number[], from: number, to: number): number[] 
   next.splice(to, 0, moved as number);
   return next;
 }
-
-/** The horizontal scroll position that shows the span `[left, left + width)`. */
-export function scrollToSpan(
-  left: number,
-  width: number,
-  scrollLeft: number,
-  viewport: number,
-): number {
-  if (left < scrollLeft) {
-    return left;
-  }
-  if (left + width > scrollLeft + viewport) {
-    return Math.max(0, left + width - viewport);
-  }
-  return scrollLeft;
-}

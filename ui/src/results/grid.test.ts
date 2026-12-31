@@ -12,7 +12,6 @@ import {
   resizedWidth,
   rowNumberWidth,
   SORT_INDICATOR_WIDTH,
-  scrollToSpan,
   shouldFetchMore,
 } from "./grid";
 
@@ -111,14 +110,11 @@ describe("grid helpers", () => {
     expect(keyAction(key("j"), null, 0, 2, 10, false)).toEqual({ type: "none" });
   });
 
-  it("moves columns and scrolls spans into view", () => {
+  it("moves columns", () => {
     expect(moveColumn([0, 1, 2, 3], 0, 2)).toEqual([1, 2, 0, 3]);
     expect(moveColumn([0, 1, 2, 3], 3, 0)).toEqual([3, 0, 1, 2]);
     const same = [0, 1];
     expect(moveColumn(same, 1, 1)).toBe(same);
     expect(moveColumn(same, 0, 5)).toBe(same);
-    expect(scrollToSpan(500, 100, 0, 300)).toBe(300);
-    expect(scrollToSpan(50, 100, 200, 300)).toBe(50);
-    expect(scrollToSpan(250, 100, 200, 300)).toBe(200);
   });
 });

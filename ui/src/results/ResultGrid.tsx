@@ -2,6 +2,7 @@ import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Cell, ResultColumn } from "../backend";
 import { keys, panelKey } from "../panelKeys";
+import { isInView, keepPosition, scrollToSpan, startOf } from "../scrollSpan";
 import { ContextMenu, type MenuGroup, type MenuItem } from "../tree/ContextMenu";
 import { UiSizesContext } from "../uiSizes";
 import { useVirtualRows } from "../useVirtualRows";
@@ -14,7 +15,6 @@ import {
   moveColumn,
   resizedWidth,
   rowNumberWidth,
-  scrollToSpan,
   shouldFetchMore,
 } from "./grid";
 import { editedRows, type SortOrder } from "./model";
@@ -190,7 +190,43 @@ export function ResultGrid({
   const totalWidth = numberWidth + shown.reduce((sum, i) => sum + (widths[i] ?? 0), 0);
   const template = `${numberWidth}px ${shown.map((i) => `${widths[i]}px`).join(" ")}`;
 
-  const virtual = useVirtualRows(scroller, rows.length, rowHeight, inline?.row, rowHeight);
+  const virtual = useVirtualRows(
+    scroller,
+    rows.length,
+    rowHeight,
+    inline?.row,
+    rowHeight,
+    selected ?? undefined,
+  );
+  // The same for the columns: a new text size changes the fitted widths, so keep
+  // the same columns in view, and the cursor's if it was.
+  const scrolledLeft = useRef(0);
+  const laidOut = useRef<{ scale: number; monoScale: number; widths: number[]; number: number }>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    const before = laidOut.current;
+    const shownWidths = shown.map((i) => widths[i] ?? 0);
+    laidOut.current = { scale, monoScale, widths: shownWidths, number: numberWidth };
+    const element = scroller.current;
+    if (!element || !before || (before.scale === scale && before.monoScale === monoScale)) {
+      return;
+    }
+    const old = scrolledLeft.current;
+    let left = keepPosition(before.widths, shownWidths, old);
+    const start = startOf(before.widths, cursorCol);
+    const width = before.widths[cursorCol] ?? 0;
+    if (selected !== null && isInView(start, width, old, element.clientWidth - before.number)) {
+      left = scrollToSpan(
+        startOf(shownWidths, cursorCol),
+        shownWidths[cursorCol] ?? 0,
+        left,
+        element.clientWidth - numberWidth,
+      );
+    }
+    element.scrollLeft = left;
+    scrolledLeft.current = element.scrollLeft;
+  });
   const items = virtual.getVirtualItems();
   // Prefetch from the viewport, ignoring any off-screen editor.
   const end = virtual.range ? virtual.range.endIndex + 1 + virtual.options.overscan : 0;
@@ -452,6 +488,9 @@ export function ResultGrid({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so it can take those keys.
       tabIndex={0}
       onKeyDown={onKeyDown}
+      onScroll={(e) => {
+        scrolledLeft.current = e.currentTarget.scrollLeft;
+      }}
       onBlur={() => {
         pendingG.current = false;
       }}

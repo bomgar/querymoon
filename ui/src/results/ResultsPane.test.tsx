@@ -173,12 +173,16 @@ describe("ResultsPane", () => {
     fake.push(startRun(["select n from big"]), rows(0, numberRows(1, 10_000)));
     const grid = screen.getByRole("table").parentElement as HTMLElement;
     const body = grid.querySelector("tbody") as HTMLElement;
-    // Like a browser, never scroll past the content.
+    // Like a browser, never past the content, also when the content shrinks.
     let offset = 0;
+    const limit = (top: number) => Math.min(top, Number.parseFloat(body.style.height) + 22 - 400);
     Object.defineProperty(grid, "scrollTop", {
-      get: () => offset,
+      get: () => {
+        offset = limit(offset);
+        return offset;
+      },
       set: (top: number) => {
-        offset = Math.min(top, Number.parseFloat(body.style.height) + 22 - 400);
+        offset = limit(top);
       },
     });
     grid.scrollTop = 9_900 * 22;
@@ -191,6 +195,36 @@ describe("ResultsPane", () => {
     );
     rerender(pane(13));
     expect(grid.scrollTop).toBe(9_900 * 22);
+  });
+
+  it("keeps the cursor and the same columns in view when the editor's font size changes", async () => {
+    const viewport = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    const fake = fakeResultsSource();
+    const pane = (mono: number) => (
+      <UiSizesContext value={uiSizes(9.75, mono)}>
+        <Harness source={fake.source} active={FILE} />
+      </UiSizesContext>
+    );
+    const { rerender } = render(pane(13));
+    await screen.findByText("Run a query to see results");
+    fake.push(startRun(["select n from big"]), rows(0, numberRows(1, 100)));
+    const grid = screen.getByRole("table").parentElement as HTMLElement;
+    const widths = () =>
+      (grid.querySelector("tr") as HTMLElement).style.gridTemplateColumns
+        .split(" ")
+        .map(Number.parseFloat);
+    // Row 17 is the last one that fits below the header.
+    fireEvent.keyDown(grid, { key: "g" });
+    fireEvent.keyDown(grid, { key: "g" });
+    for (let i = 0; i < 16; i++) fireEvent.keyDown(grid, { key: "j" });
+    grid.scrollTop = 0;
+    // Half way into the first column.
+    grid.scrollLeft = (widths()[1] ?? 0) / 2;
+    fireEvent.scroll(grid);
+    rerender(pane(26));
+    expect(grid.scrollLeft).toBeCloseTo((widths()[1] ?? 0) / 2);
+    expect(grid.scrollTop).toBe(17 * 44 - (400 - 44));
+    viewport.mockRestore();
   });
 
   it("keeps the scroll offset when appending a page and resets it after a sort", async () => {
