@@ -443,6 +443,11 @@ Example for init.lua: >lua
       vim.o.linespace = 2                   -- extra pixels
     end
 <
+Neovim's built-in 'guifont' list is cleared before your config runs, so
+init.lua sees an empty 'guifont'. To extend that list, restore it first: >vim
+    set guifont&
+    set guifont+=Noto\ Color\ Emoji
+<
                                                         *querymoon-font-size*
 Set font_size in [ui] to change the rest of the UI: the tree, headings,
 toolbars, dialogs and status bar. It takes points from 7.5 to 18 (default 11).

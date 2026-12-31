@@ -354,7 +354,9 @@ end
   A `guifont` without a size gets 12 points too. The result
   table, messages and plans use the editor's font and size too. Nerd Font icons are found
   automatically among your installed fonts, even if `guifont` names a font
-  without them.
+  without them. Neovim's built-in `guifont` list is cleared before your config
+  runs, so `init.lua` sees an empty `guifont`. To extend that list, restore it
+  first with `:set guifont&`, then append (`:set guifont+=...`).
 - **Cursor:** shape and blinking follow `guicursor`, like other Neovim GUIs. A mode
   blinks only when its `blinkwait`, `blinkon` and `blinkoff` are all set and
   non-zero (Neovim's default blinks only in terminal mode), e.g.
