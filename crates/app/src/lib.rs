@@ -609,6 +609,11 @@ fn start_editor(
     }));
     let emitter = handle.clone();
     let execution = Arc::clone(handle.state::<Arc<execution::Execution>>().inner());
+    let reviews = Arc::clone(&execution);
+    editor.on_preview_closed(Arc::new(move |id| {
+        // A cancelled or replaced review is already gone.
+        let _ = reviews.abort_edits(id);
+    }));
     editor.configure(
         input,
         Arc::new(move |status| {

@@ -312,14 +312,18 @@ end
 --- Tells the server to apply or abort the previewed edits.
 local function answer_edits(command, preview)
   local client = vim.lsp.get_clients({ name = "querymoon" })[1]
-  if not client then
-    vim.notify(
-      "querymoon: the language server is not running, so the changes were not applied",
-      vim.log.levels.ERROR
-    )
+  local params = { command = command, arguments = { { id = preview.id } } }
+  if client and client:request("workspace/executeCommand", params, function() end) then
     return
   end
-  client:request("workspace/executeCommand", { command = command, arguments = { { id = preview.id } } }, function() end)
+  -- The window is already gone. Release this review even if the client stopped.
+  notify_app("edit_preview_closed", { id = preview.id })
+  if command == "querymoon.applyEdits" then
+    vim.notify(
+      "querymoon: the language server is not running. Changes are still in the grid",
+      vim.log.levels.ERROR
+    )
+  end
 end
 
 local function finish_edits(command)

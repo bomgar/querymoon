@@ -37,6 +37,9 @@ failed sort (#247).
   | `refreshing` | rows loaded again, or that failed → `editing` |
 
   Only Cancel and `EditsApplied` drop the changes.
+- 2026-12-31: If the LSP client is unavailable when the preview closes, Neovim sends
+  `edit_preview_closed` with the review id on the app channel (#290). This
+  ends a matching review with `EditsAborted`. Applying still requires LSP.
 - **Applying is a step of its own** (`EditsApplying`): Cancel is off, since it
   could no longer keep the changes from being saved.
 - **A failed reload says the changes are saved** and that the rows show the
