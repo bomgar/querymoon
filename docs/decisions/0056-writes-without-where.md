@@ -21,7 +21,8 @@ a stray `;`. With auto-commit on (the default, ADR 0027) it cannot be undone (#2
   `UPDATE` or `DELETE` has no `WHERE` at its own parenthesis level. Data-modifying
   CTEs, `COPY (DELETE …)`, MariaDB's `SET STATEMENT … FOR DELETE …` and
   `EXPLAIN ANALYZE` of a write (it executes) count.
-  Any `WHERE` is enough, so `WHERE true` states the intent in the SQL. `LIMIT` or
+  A `WHERE` inside a MySQL version comment (`/*!50000 … */`) does not count, since
+  the server may skip it. Any other `WHERE` is enough, so `WHERE true` states the intent in the SQL. `LIMIT` or
   a join condition alone still asks. Not seen: writes inside functions,
   procedures, anonymous blocks and dynamic SQL. This guards against accidents and
   is no security boundary. Rejected: `TRUNCATE` and `DROP`, which are explicit.

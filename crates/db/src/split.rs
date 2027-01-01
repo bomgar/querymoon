@@ -69,6 +69,11 @@ impl Scanner<'_> {
                 }
                 (Token::Trivia, j)
             }
+            // PostgreSQL and MySQL also skip a vertical tab, SQLite a byte order mark.
+            b'\x0b' if self.dialect != Dialect::Sqlite => (Token::Trivia, i + 1),
+            _ if self.dialect == Dialect::Sqlite && s[i..].starts_with("\u{feff}".as_bytes()) => {
+                (Token::Trivia, i + 3)
+            }
             // MySQL needs whitespace after `--` (`1--1` is arithmetic).
             b'-' if next == Some(b'-')
                 && (self.dialect != Dialect::Mysql
@@ -487,12 +492,59 @@ enum Sig {
 #[must_use]
 pub fn unfiltered_writes(sql: &str, dialect: Dialect) -> Vec<usize> {
     let tokens = located(sql, dialect);
+    let is_comment = |at: usize| dialect == Dialect::Mysql && sql[at..].starts_with("/*");
+    let (comments, plain): (Vec<_>, Vec<_>) =
+        tokens.iter().cloned().partition(|(_, at)| is_comment(*at));
+    let mut found = find_unfiltered(&plain, dialect);
+    // Whether the server runs the SQL in `/*!50000 ... */` depends on its
+    // version, so a write counts both with and without it.
+    if !comments.is_empty() {
+        let expanded: Vec<_> = tokens
+            .into_iter()
+            .flat_map(|token| {
+                if is_comment(token.1) {
+                    executable_comment(sql, token.1)
+                } else {
+                    vec![token]
+                }
+            })
+            .collect();
+        found.extend(find_unfiltered(&expanded, dialect));
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// The tokens in the MySQL or MariaDB comment at `at` that the server may run;
+/// none for an optimizer hint. A `WHERE` in it may be skipped: it is no word.
+fn executable_comment(sql: &str, at: usize) -> Vec<(Sig, usize)> {
+    let text = &sql[at..];
+    let Some(inner) = ["/*!", "/*M!", "/*m!"]
+        .iter()
+        .find_map(|start| text.strip_prefix(start))
+    else {
+        return Vec::new();
+    };
+    let inner = inner.trim_start_matches(|c: char| c.is_ascii_digit());
+    let start = sql.len() - inner.len();
+    let inner = inner.find("*/").map_or(inner, |end| &inner[..end]);
+    located(inner, Dialect::Mysql)
+        .into_iter()
+        .map(|(token, i)| match token {
+            Sig::Word(w) if w == "WHERE" => (Sig::Other, start + i),
+            token => (token, start + i),
+        })
+        .collect()
+}
+
+/// [`unfiltered_writes`] in the tokens of a statement.
+fn find_unfiltered(tokens: &[(Sig, usize)], dialect: Dialect) -> Vec<usize> {
     let word = |i: usize| match tokens.get(i) {
         Some((Sig::Word(w), _)) => w.as_str(),
         _ => "",
     };
     let is_punct = |i: usize, b: u8| matches!(tokens.get(i), Some((Sig::Punct(p), _)) if *p == b);
-    let writes = |i: usize| matches!(word(i), "UPDATE" | "DELETE");
     // Parenthesis depth of each token; parentheses have the depth around them.
     let mut depth = 0_usize;
     let depths: Vec<usize> = (0..tokens.len())
@@ -507,40 +559,42 @@ pub fn unfiltered_writes(sql: &str, dialect: Dialect) -> Vec<usize> {
             here
         })
         .collect();
-    // The statement itself: after an EXPLAIN and after the CTEs.
-    let verb_from = |from: usize| {
-        (from..tokens.len()).find(|&i| {
-            depths[i] == 0
-                && matches!(
-                    word(i),
-                    "SELECT"
-                        | "INSERT"
-                        | "UPDATE"
-                        | "DELETE"
-                        | "MERGE"
-                        | "REPLACE"
-                        | "VALUES"
-                        | "TABLE"
-                )
-                // Not the name of a CTE.
-                && !(i > 0 && (is_punct(i - 1, b',') || matches!(word(i - 1), "WITH" | "RECURSIVE")))
+    let depths = &depths;
+    // The tokens from `from` to the end of the parenthesis around it.
+    let scope = |from: usize| {
+        (from..tokens.len())
+            .take_while(move |&i| depths[i] >= depths[from])
+            .filter(move |&i| depths[i] == depths[from])
+    };
+    // The main word of the statement at `from`, after its CTEs.
+    let verb = |from: usize| {
+        scope(from).find(|&i| {
+            matches!(
+                word(i),
+                "SELECT"
+                    | "INSERT"
+                    | "UPDATE"
+                    | "DELETE"
+                    | "MERGE"
+                    | "REPLACE"
+                    | "VALUES"
+                    | "TABLE"
+            )
+            // Not the name of a CTE.
+            && !(i > 0 && (is_punct(i - 1, b',') || matches!(word(i - 1), "WITH" | "RECURSIVE")))
         })
     };
     let mut start = 0;
     // MariaDB: `SET STATEMENT variable = value FOR statement`.
     if dialect == Dialect::Mysql && word(0) == "SET" && word(1) == "STATEMENT" {
-        let Some(at) = (2..tokens.len()).find(|&i| depths[i] == 0 && word(i) == "FOR") else {
+        let Some(at) = scope(0).find(|&i| word(i) == "FOR") else {
             return Vec::new();
         };
         start = at + 1;
     }
     if matches!(word(start), "EXPLAIN" | "DESCRIBE" | "DESC" | "ANALYZE") {
-        let Some(body) = (start + 1..tokens.len())
-            .find(|&i| depths[i] == 0 && word(i) == "WITH")
-            .into_iter()
-            .chain(verb_from(start + 1))
-            .min()
-        else {
+        let with = scope(start).find(|&i| word(i) == "WITH");
+        let Some(body) = with.into_iter().chain(verb(start)).min() else {
             return Vec::new();
         };
         let executes = dialect != Dialect::Sqlite
@@ -553,31 +607,27 @@ pub fn unfiltered_writes(sql: &str, dialect: Dialect) -> Vec<usize> {
         }
         start = body;
     }
-    let mut found = Vec::new();
-    match word(start) {
-        "UPDATE" | "DELETE" => found.push(start),
-        "WITH" | "COPY" => {
-            // Bodies of CTEs (`AS (`, `AS MATERIALIZED (`), and `COPY (`.
-            found.extend((start + 2..tokens.len()).filter(|&i| {
-                writes(i)
-                    && is_punct(i - 1, b'(')
-                    && matches!(word(i - 2), "AS" | "MATERIALIZED" | "COPY")
-            }));
-            if word(start) == "WITH" {
-                found.extend(verb_from(start).filter(|&i| writes(i)));
-            }
-        }
-        _ => {}
-    }
-    found
-        .into_iter()
-        .filter(|&i| {
-            // Up to the end of the statement or the parenthesis around it.
-            !(i..tokens.len())
-                .take_while(|&j| depths[j] >= depths[i])
-                .any(|j| depths[j] == depths[i] && word(j) == "WHERE")
+    // The statement, and the bodies of its CTEs (`AS (`, `AS MATERIALIZED (`) or
+    // `COPY (`, each of which may have CTEs of its own.
+    let bodies = (start + 2..tokens.len()).filter(|&i| {
+        matches!(word(start), "WITH" | "COPY")
+            && is_punct(i - 1, b'(')
+            && matches!(word(i - 2), "AS" | "MATERIALIZED" | "COPY")
+    });
+    // `:where`, `@where`, `$where`, `t.where` and `AS where` are names.
+    let is_where = |i: usize| {
+        word(i) == "WHERE"
+            && !(i > 0 && (word(i - 1) == "AS" || b":@$.".iter().any(|&b| is_punct(i - 1, b))))
+    };
+    std::iter::once(start)
+        .chain(bodies)
+        .filter_map(|body| match word(body) {
+            "UPDATE" | "DELETE" => Some(body),
+            "WITH" => verb(body).filter(|&i| matches!(word(i), "UPDATE" | "DELETE")),
+            _ => None,
         })
-        .map(|i| tokens[i].1)
+        .filter(|&write| !scope(write).any(is_where))
+        .map(|write| tokens[write].1)
         .collect()
 }
 
@@ -1106,6 +1156,49 @@ mod tests {
             ),
             (&[Mysql], "set statement", &[]),
             (&all, "analyze t", &[]),
+            // A body with CTEs of its own.
+            (
+                &[Postgres],
+                "with d as (with x as (select 1 where true) delete from t returning *) \
+                 select * from d where a = 1",
+                &["delete from t"],
+            ),
+            (
+                &[Postgres],
+                "with d as (with x as (select 1) delete from t where a = 1) select 1",
+                &[],
+            ),
+            (
+                &[Postgres],
+                "copy (with x as (select 1) delete from t returning *) to stdout",
+                &["delete from t"],
+            ),
+            // Names that look like the keyword.
+            (&all, "update t set a = :where", &["update"]),
+            (&all, "update t set a = @where", &["update"]),
+            (&[Sqlite], "update t set a = $where", &["update"]),
+            (&all, "update t set a = :where where b = :where", &[]),
+            (&all, "update t set a = t.where + 1", &["update"]),
+            (
+                &[Postgres],
+                "delete from t returning a as where",
+                &["delete"],
+            ),
+            // What servers skip before a statement.
+            (&[Sqlite], "\u{feff}delete from t", &["delete"]),
+            (&[Postgres, Mysql], "\u{b}delete from t", &["delete"]),
+            (&[Mysql], "/*+ hint */ delete from t", &["delete"]),
+            (&[Mysql], "/*!99999 select */ delete from t", &["delete"]),
+            (&[Mysql], "/*+ hint */ delete from t where a = 1", &[]),
+            // Comments that MySQL and MariaDB may run.
+            (&[Mysql], "/*!50000 delete from t */", &["delete"]),
+            (&[Mysql], "/*M!100100 delete */ from t", &["delete"]),
+            (
+                &[Mysql],
+                "delete from t /*!99999 where a = 1 */",
+                &["delete"],
+            ),
+            (&[Mysql], "delete /*! quick */ from t where a = 1", &[]),
             (&all, "explain", &[]),
             // Other uses of the words.
             (&all, "select * from t for update", &[]),
@@ -1149,6 +1242,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_a_sqlite_statement() {
+        let sql = "select 1;\n\u{feff}delete from t;\u{feff}";
+        let statements = split(sql, Dialect::Sqlite);
+        let texts: Vec<_> = statements.iter().map(|s| s.text(sql)).collect();
+        assert_eq!(texts, ["select 1", "delete from t"]);
+        // Inside a word it belongs to the name.
+        assert_eq!(split("a\u{feff}b", Dialect::Sqlite)[0].range, 0..5);
     }
 
     #[test]
