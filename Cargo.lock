@@ -4061,7 +4061,7 @@ checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
 
 [[package]]
 name = "querymoon"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "fontdb",
@@ -4097,7 +4097,7 @@ dependencies = [
 
 [[package]]
 name = "querymoon-db"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "apple-native-keyring-store",
  "futures-util",
@@ -4122,7 +4122,7 @@ dependencies = [
 
 [[package]]
 name = "querymoon-lsp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "querymoon-db",
  "serde",
@@ -4136,7 +4136,7 @@ dependencies = [
 
 [[package]]
 name = "querymoon-nvim"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "nvim-rs",
  "serde",
@@ -4149,7 +4149,7 @@ dependencies = [
 
 [[package]]
 name = "querymoon-testdb"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "testcontainers",
  "tokio",
