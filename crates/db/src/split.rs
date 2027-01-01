@@ -527,17 +527,24 @@ pub fn unfiltered_writes(sql: &str, dialect: Dialect) -> Vec<usize> {
         })
     };
     let mut start = 0;
-    if matches!(word(0), "EXPLAIN" | "DESCRIBE" | "DESC" | "ANALYZE") {
-        let Some(body) = (1..tokens.len())
+    // MariaDB: `SET STATEMENT variable = value FOR statement`.
+    if dialect == Dialect::Mysql && word(0) == "SET" && word(1) == "STATEMENT" {
+        let Some(at) = (2..tokens.len()).find(|&i| depths[i] == 0 && word(i) == "FOR") else {
+            return Vec::new();
+        };
+        start = at + 1;
+    }
+    if matches!(word(start), "EXPLAIN" | "DESCRIBE" | "DESC" | "ANALYZE") {
+        let Some(body) = (start + 1..tokens.len())
             .find(|&i| depths[i] == 0 && word(i) == "WITH")
             .into_iter()
-            .chain(verb_from(1))
+            .chain(verb_from(start + 1))
             .min()
         else {
             return Vec::new();
         };
         let executes = dialect != Dialect::Sqlite
-            && (0..body).any(|i| {
+            && (start..body).any(|i| {
                 matches!(word(i), "ANALYZE" | "ANALYSE")
                     && !matches!(word(i + 1), "FALSE" | "OFF" | "0")
             });
@@ -1076,6 +1083,28 @@ mod tests {
                 &["delete"],
             ),
             (&[Mysql], "analyze format=json delete from t", &["delete"]),
+            // MariaDB's variables for one statement.
+            (
+                &[Mysql],
+                "set statement max_statement_time = 60 for delete from t",
+                &["delete from t"],
+            ),
+            (
+                &[Mysql],
+                "set statement a = (select 1), b = 2 for analyze update t set a = 1",
+                &["update t"],
+            ),
+            (
+                &[Mysql],
+                "set statement a = 1 for delete from t where a = 1",
+                &[],
+            ),
+            (
+                &[Mysql],
+                "set statement a = 1 for select * from t for update",
+                &[],
+            ),
+            (&[Mysql], "set statement", &[]),
             (&all, "analyze t", &[]),
             (&all, "explain", &[]),
             // Other uses of the words.
