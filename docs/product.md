@@ -44,7 +44,8 @@ into the app. It runs on Linux and macOS and talks to PostgreSQL, MySQL / MariaD
   and shows, copies or saves an object's DDL. A default schema (PostgreSQL) or
   database (MySQL) is chosen per connection; PostgreSQL connections can switch databases.
 - **Running SQL:** run a statement, selection or file, with several result tabs,
-  run state in the sign column and cancellation. Query history per connection,
+  run state in the sign column and cancellation. `UPDATE` and `DELETE` without
+  `WHERE` ask first, or are allowed or refused per connection. Query history per connection,
   execution plans, and transactions with an auto-commit toggle, commit and rollback.
 - **SQL intelligence:** diagnostics checked by the database, schema-aware
   completion, hover, go to definition and whitespace-only formatting.

@@ -1,10 +1,10 @@
 //! Drives the language server through the LSP wire protocol, like Neovim does.
 
-use querymoon_db::config::ConnectionId;
+use querymoon_db::config::{ConnectionId, UnfilteredWrites};
 use querymoon_db::split::Dialect;
 use querymoon_lsp::execute::{
-    BoxFuture, CheckUnavailable, Executor, Problem, ProgressSink, RunOutcome, RunRequest, Severity,
-    TransactionAction,
+    BoxFuture, CheckUnavailable, Confirmed, Executor, Problem, ProgressSink, RunOutcome,
+    RunRequest, Severity, TransactionAction, WriteCheck,
 };
 use querymoon_lsp::{Context, Documents};
 use serde_json::{Value, json};
@@ -19,6 +19,8 @@ struct Client<R, W> {
     next_id: i64,
     /// Notifications that arrived while waiting for a response.
     skipped: std::collections::VecDeque<Value>,
+    /// The answer to `querymoon/confirmRun`.
+    confirm: Value,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Client<R, W> {
@@ -28,6 +30,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Client<R, W> {
             writer,
             next_id: 1,
             skipped: std::collections::VecDeque::new(),
+            confirm: Value::Null,
         }
     }
 
@@ -82,7 +85,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Client<R, W> {
             .expect("message in time");
         if message.get("method").is_some() && message.get("id").is_some() {
             let id = message["id"].clone();
-            self.send(json!({"jsonrpc": "2.0", "id": id, "result": null}))
+            let result = if message["method"] == "querymoon/confirmRun" {
+                self.confirm.clone()
+            } else {
+                Value::Null
+            };
+            self.send(json!({"jsonrpc": "2.0", "id": id, "result": result}))
                 .await;
         }
         message
@@ -165,6 +173,8 @@ struct FakeExecutor {
     transactions: Mutex<Vec<(String, TransactionAction)>>,
     /// Edits applied or aborted: (what, id).
     edits: Mutex<Vec<(&'static str, u64)>>,
+    /// The connection's setting for writes without `WHERE`.
+    unfiltered: Mutex<UnfilteredWrites>,
 }
 
 fn test_catalog() -> querymoon_db::driver::catalog::Catalog {
@@ -194,6 +204,14 @@ fn test_catalog() -> querymoon_db::driver::catalog::Catalog {
 }
 
 impl Executor for FakeExecutor {
+    fn write_check(&self, connection: &ConnectionId) -> Result<WriteCheck, String> {
+        Ok(WriteCheck {
+            setting: *self.unfiltered.lock().unwrap(),
+            label: format!("My {connection}"),
+            target: 7,
+        })
+    }
+
     fn dialect(&self, connection: &ConnectionId) -> Result<Dialect, String> {
         if connection.as_str() == "broken" {
             Err("connection broken has an invalid config".into())
@@ -706,6 +724,98 @@ async fn reports_the_state_of_each_statement() {
         next = f.client.expect("querymoon/runState").await;
     }
     assert_eq!(next["statements"].as_array().unwrap().len(), 1);
+}
+
+const UNFILTERED: &str = "select 1;\ndelete from t\nwhere id = 1;\nupdate t set a = 1;";
+
+#[tokio::test]
+async fn asks_before_writes_without_where() {
+    let mut f = fixture("pg", UNFILTERED).await;
+    let whole = run_args(&f.uri, "buffer", json!({}));
+
+    // Cancelled: nothing runs, not even the statement before it.
+    f.client.confirm = json!({"run": false, "remember": true});
+    f.client
+        .request("workspace/executeCommand", whole.clone())
+        .await;
+    let asked = f.client.expect("querymoon/confirmRun").await;
+    assert_eq!(
+        asked,
+        json!({"connection": "My pg", "statements": [{"line": 4, "sql": "update t set a = 1"}]})
+    );
+    // No usable answer: nothing runs either, and the user is told.
+    f.client.confirm = Value::Null;
+    f.client
+        .request("workspace/executeCommand", whole.clone())
+        .await;
+    let message = f.client.expect("window/showMessage").await;
+    assert!(
+        message["message"].as_str().unwrap().starts_with("Not run"),
+        "{message}"
+    );
+    assert!(f.executor.runs.lock().unwrap().is_empty());
+
+    f.client.confirm = json!({"run": true, "remember": true});
+    f.client.request("workspace/executeCommand", whole).await;
+    f.client.expect("querymoon/runState").await;
+    let run = f.executor.runs.lock().unwrap()[0].clone();
+    assert_eq!(run.statements.len(), 3);
+    assert_eq!(
+        run.confirmed,
+        Some(Confirmed {
+            target: 7,
+            remember: true
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_selection_without_its_where_asks_and_filtered_writes_do_not() {
+    let mut f = fixture("pg", UNFILTERED).await;
+    f.client.confirm = json!({"run": true, "remember": false});
+    let range = |end: u32| json!({"range": {"start": {"line": 1, "character": 0}, "end": {"line": end, "character": 0}}});
+    // With the WHERE line nothing is asked.
+    f.client
+        .request(
+            "workspace/executeCommand",
+            run_args(&f.uri, "selection", range(3)),
+        )
+        .await;
+    f.client.expect("querymoon/runState").await;
+    assert_eq!(f.executor.runs.lock().unwrap()[0].confirmed, None);
+    f.client
+        .request(
+            "workspace/executeCommand",
+            run_args(&f.uri, "selection", range(2)),
+        )
+        .await;
+    let asked = f.client.expect("querymoon/confirmRun").await;
+    assert_eq!(
+        asked["statements"],
+        json!([{"line": 2, "sql": "delete from t"}])
+    );
+}
+
+#[tokio::test]
+async fn a_connection_can_allow_or_refuse_writes_without_where() {
+    let mut f = fixture("pg", UNFILTERED).await;
+    let whole = run_args(&f.uri, "buffer", json!({}));
+    *f.executor.unfiltered.lock().unwrap() = UnfilteredWrites::Refuse;
+    f.client
+        .request("workspace/executeCommand", whole.clone())
+        .await;
+    let message = f.client.expect("window/showMessage").await;
+    assert_eq!(
+        message["message"],
+        "My pg refuses UPDATE/DELETE without WHERE (line 4)"
+    );
+    assert!(f.executor.runs.lock().unwrap().is_empty());
+
+    // Allowed: not asked (an unanswered prompt would not run).
+    *f.executor.unfiltered.lock().unwrap() = UnfilteredWrites::Allow;
+    f.client.request("workspace/executeCommand", whole).await;
+    f.client.expect("querymoon/runState").await;
+    assert_eq!(f.executor.runs.lock().unwrap()[0].confirmed, None);
 }
 
 #[tokio::test]

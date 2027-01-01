@@ -275,6 +275,7 @@ mod tests {
     fn sqlite(path: &str) -> ConnectionConfig {
         ConnectionConfig {
             name: None,
+            unfiltered_writes: crate::config::UnfilteredWrites::default(),
             engine: Engine::Sqlite(SqliteConfig { path: path.into() }),
         }
     }

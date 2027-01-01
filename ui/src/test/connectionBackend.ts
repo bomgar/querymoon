@@ -32,6 +32,7 @@ export const pgDetails: ConnectionDetails = {
   hasStoredPassword: true,
   config: {
     name: "Local",
+    unfilteredWrites: "ask",
     engine: {
       engine: "postgres",
       host: "db",

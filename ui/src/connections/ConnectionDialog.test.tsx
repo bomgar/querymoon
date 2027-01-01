@@ -15,7 +15,7 @@ describe("ConnectionDialog", () => {
   it("keeps the themed dropdowns labelled and their arrows decorative", () => {
     const { backend } = fakeConnectionBackend();
     render(<ConnectionDialog backend={backend} onClose={vi.fn()} onSaved={vi.fn()} />);
-    for (const name of ["Engine", "TLS", "Password source"]) {
+    for (const name of ["Engine", "TLS", "Password source", "UPDATE or DELETE without WHERE"]) {
       const select = screen.getByRole("combobox", { name });
       expect(select).toBeInstanceOf(HTMLSelectElement);
       expect(select.nextElementSibling).toHaveAttribute("aria-hidden", "true");
@@ -61,6 +61,7 @@ describe("ConnectionDialog", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith("shop"));
     expect(fake.save.mock.calls[0]?.[2]).toEqual({
       name: null,
+      unfilteredWrites: "ask",
       engine: {
         engine: "mysql",
         host: "localhost",
@@ -131,6 +132,7 @@ describe("ConnectionDialog", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(fake.save.mock.calls[0]?.[2]).toEqual({
       name: null,
+      unfilteredWrites: "ask",
       engine: { engine: "sqlite", path: "app.db" },
     });
   });
@@ -353,6 +355,24 @@ describe("ConnectionDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2));
     expect(fake.save.mock.calls[1]?.[3]).toEqual({ action: "clear" });
+  });
+
+  it("sets what happens with writes without WHERE", async () => {
+    const fake = fakeConnectionBackend(pgDetails);
+    render(
+      <ConnectionDialog
+        editId="local"
+        backend={fake.backend}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    const select = await screen.findByRole("combobox", { name: "UPDATE or DELETE without WHERE" });
+    expect(select).toHaveValue("ask");
+    fireEvent.change(select, { target: { value: "refuse" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.save).toHaveBeenCalled());
+    expect(fake.save.mock.calls[0]?.[2]).toMatchObject({ unfilteredWrites: "refuse" });
   });
 
   it("shows load and save errors", async () => {

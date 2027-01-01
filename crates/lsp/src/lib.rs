@@ -12,6 +12,7 @@ pub mod reserved;
 pub mod run_state;
 pub mod server;
 pub mod socket;
+pub mod unfiltered;
 
 pub use documents::Documents;
 pub use server::Context;

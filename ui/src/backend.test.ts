@@ -164,7 +164,11 @@ describe("backend", () => {
       calls.push({ cmd, payload });
       return cmd === "connection_test" ? "SQLite 3" : [];
     });
-    const config = { name: null, engine: { engine: "sqlite", path: "a.db" } } as const;
+    const config = {
+      name: null,
+      unfilteredWrites: "ask",
+      engine: { engine: "sqlite", path: "a.db" },
+    } as const;
     const node = { kind: "sqlFolder", connectionId: "a" } as const;
     await listConnections();
     await connectionChildren(node);

@@ -201,6 +201,13 @@ engine = "sqlite"
 path = "app.db"              # relative to the connection folder, ~/…, or absolute
 ```
 
+Every engine also takes `unfiltered_writes`: what happens when you run an `UPDATE`
+or `DELETE` without `WHERE`.
+
+```toml
+unfiltered_writes = "ask"    # ask (default) | allow | refuse
+```
+
 Passwords are never written to `connection.toml`: they go to the OS keychain
 (macOS Keychain, Secret Service on Linux) or come from an environment variable,
 so the working directory can be put under version control. With
@@ -629,6 +636,15 @@ there for your own mappings (turn the defaults off in `[keymaps]`).
 Running anywhere else (a buffer without a file, a file outside a connection's
 `sql/` folder) runs nothing and shows a message saying so.
 
+- **`UPDATE` or `DELETE` without `WHERE`** asks first: a window in Neovim lists the
+  statements and the connection. `y` runs, `q` or `<Esc>` cancels the whole run
+  (Enter does nothing, so it cannot confirm by accident). `<Space>` checks
+  **Remember for this session**: that connection then stops asking until you
+  disconnect, switch its database, change its settings or quit. To run on purpose
+  without being asked, write `WHERE true`. Set `unfiltered_writes` in
+  `connection.toml` or the connection dialog to always allow or refuse them. This
+  guards against slips only: writes inside functions, procedures or dynamic SQL
+  are not seen, and `TRUNCATE` and `DROP` run as usual.
 - **Results** appear in the result panel, one tab per statement. Results belong to
   the file they were run from: switching buffers switches the panel. Large results
   load page by page while you scroll.

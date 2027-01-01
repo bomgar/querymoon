@@ -53,6 +53,7 @@ describe("connection form", () => {
     const my = pg({ engine: "mysql", port: "3306" });
     expect(toConfig(my)).toEqual({
       name: null,
+      unfilteredWrites: "ask",
       engine: {
         engine: "mysql",
         host: "localhost",
@@ -67,7 +68,7 @@ describe("connection form", () => {
     const details = {
       id: "my",
       hasStoredPassword: false,
-      config: { name: null, engine: toConfig(my).engine },
+      config: { name: null, unfilteredWrites: "ask" as const, engine: toConfig(my).engine },
     };
     expect(formFromDetails(details)).toMatchObject({ engine: "mysql", database: "", port: "3306" });
     expect(takesPassword(my)).toBe(true);
@@ -81,6 +82,15 @@ describe("connection form", () => {
     });
   });
 
+  it("keeps the setting for writes without WHERE for every engine", () => {
+    for (const engine of ["postgres", "mysql", "sqlite"] as const) {
+      const config = toConfig(pg({ engine, path: "a.db", unfilteredWrites: "refuse" }));
+      expect(config.unfilteredWrites).toBe("refuse");
+      const details = { id: "local", hasStoredPassword: false, config };
+      expect(formFromDetails(details).unfilteredWrites).toBe("refuse");
+    }
+  });
+
   it("switches default ports with the engine", () => {
     expect(withEngine(pg(), "mysql")).toMatchObject({ engine: "mysql", port: "3306" });
     expect(withEngine(pg({ engine: "mysql", port: "3306" }), "postgres").port).toBe("5432");
@@ -91,6 +101,7 @@ describe("connection form", () => {
   it("builds configs", () => {
     expect(toConfig(pg({ name: " ", database: "" }))).toEqual({
       name: null,
+      unfilteredWrites: "ask",
       engine: {
         engine: "postgres",
         host: "localhost",
@@ -114,6 +125,7 @@ describe("connection form", () => {
     });
     expect(toConfig({ ...emptyForm(), id: "f", engine: "sqlite", path: " app.db " })).toEqual({
       name: null,
+      unfilteredWrites: "ask",
       engine: { engine: "sqlite", path: "app.db" },
     });
   });
@@ -138,7 +150,11 @@ describe("connection form", () => {
     const sqlite = formFromDetails({
       id: "f",
       hasStoredPassword: false,
-      config: { name: null, engine: { engine: "sqlite", path: "a.db" } },
+      config: {
+        name: null,
+        unfilteredWrites: "ask" as const,
+        engine: { engine: "sqlite", path: "a.db" },
+      },
     });
     expect(sqlite).toMatchObject({ engine: "sqlite", path: "a.db", name: "" });
   });

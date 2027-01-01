@@ -79,6 +79,7 @@ import type {
   TreeState,
   Trigger as TriggerInfo,
   Underline,
+  UnfilteredWrites,
   WorkingDirSource,
   WorkspaceInfo,
 } from "./generated/bindings";
@@ -160,6 +161,7 @@ export type {
   TreeState,
   TriggerInfo,
   Underline,
+  UnfilteredWrites,
   WorkingDirSource,
   WorkspaceInfo,
 };

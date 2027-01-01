@@ -1723,6 +1723,7 @@ mod tests {
     fn sqlite(path: &str) -> ConnectionConfig {
         ConnectionConfig {
             name: None,
+            unfiltered_writes: querymoon_db::config::UnfilteredWrites::default(),
             engine: Engine::Sqlite(SqliteConfig { path: path.into() }),
         }
     }
@@ -1730,6 +1731,7 @@ mod tests {
     fn postgres(password: PasswordSource) -> ConnectionConfig {
         ConnectionConfig {
             name: Some("PG".into()),
+            unfiltered_writes: querymoon_db::config::UnfilteredWrites::default(),
             engine: Engine::Postgres(PostgresConfig {
                 host: "127.0.0.1".into(),
                 port: 1,
@@ -1745,6 +1747,7 @@ mod tests {
     fn mysql(password: PasswordSource) -> ConnectionConfig {
         ConnectionConfig {
             name: Some("My".into()),
+            unfiltered_writes: querymoon_db::config::UnfilteredWrites::default(),
             engine: Engine::Mysql(MysqlConfig {
                 host: "127.0.0.1".into(),
                 port: 1,
@@ -3134,6 +3137,7 @@ mod tests {
         let server = querymoon_testdb::postgres()?;
         let config = ConnectionConfig {
             name: None,
+            unfiltered_writes: querymoon_db::config::UnfilteredWrites::default(),
             engine: Engine::Postgres(PostgresConfig {
                 host: server.host,
                 port: server.port,
@@ -3156,6 +3160,7 @@ mod tests {
         let server = querymoon_testdb::mysql()?;
         let config = ConnectionConfig {
             name: None,
+            unfiltered_writes: querymoon_db::config::UnfilteredWrites::default(),
             engine: Engine::Mysql(MysqlConfig {
                 host: server.host,
                 port: server.port,

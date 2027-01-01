@@ -65,3 +65,4 @@ decision, add a new record and mark the old one `Superseded by NNNN`.
 | 0053 | [Spacing tokens of our own](0053-spacing-tokens.md) | Accepted |
 | 0054 | [A settings dialog that edits config.toml](0054-settings-dialog.md) | Accepted |
 | 0055 | [One id and one owner per step for reviewing edited cells](0055-edit-review-lifecycle.md) | Accepted |
+| 0056 | [Ask in Neovim before running UPDATE or DELETE without WHERE](0056-writes-without-where.md) | Accepted |

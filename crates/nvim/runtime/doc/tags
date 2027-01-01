@@ -26,6 +26,7 @@ querymoon	querymoon.txt	/*querymoon*
 querymoon-clipboard	querymoon.txt	/*querymoon-clipboard*
 querymoon-commands	querymoon.txt	/*querymoon-commands*
 querymoon-config	querymoon.txt	/*querymoon-config*
+querymoon-confirm	querymoon.txt	/*querymoon-confirm*
 querymoon-connections	querymoon.txt	/*querymoon-connections*
 querymoon-copy	querymoon.txt	/*querymoon-copy*
 querymoon-credentials	querymoon.txt	/*querymoon-credentials*
@@ -69,5 +70,6 @@ querymoon-theme	querymoon.txt	/*querymoon-theme*
 querymoon-transactions	querymoon.txt	/*querymoon-transactions*
 querymoon-tree	querymoon.txt	/*querymoon-tree*
 querymoon-troubleshooting	querymoon.txt	/*querymoon-troubleshooting*
+querymoon-unfiltered_writes	querymoon.txt	/*querymoon-unfiltered_writes*
 querymoon-working-dir	querymoon.txt	/*querymoon-working-dir*
 querymoon.txt	querymoon.txt	/*querymoon.txt*

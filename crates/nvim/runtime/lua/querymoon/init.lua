@@ -10,6 +10,7 @@
 
 local M = {}
 
+local confirm = require("querymoon.confirm")
 local signs = require("querymoon.signs")
 
 local config = {
@@ -317,6 +318,10 @@ local function preview_closed(id)
 end
 
 local function client_exited(_, _, client_id)
+  -- on_exit runs in a fast context, where windows cannot be closed.
+  vim.schedule(function()
+    confirm.client_exited(client_id)
+  end)
   for id, owner in pairs(pending_answers) do
     if owner == client_id then
       preview_closed(id)
@@ -619,7 +624,10 @@ local function start_client(buf)
     cmd = vim.lsp.rpc.connect(state.socket),
     root_dir = state.working_dir,
     on_exit = client_exited,
-    handlers = { ["querymoon/runState"] = signs.handler },
+    handlers = {
+      ["querymoon/runState"] = signs.handler,
+      ["querymoon/confirmRun"] = confirm.handler,
+    },
     commands = { ["querymoon.format"] = M.format_command, ["querymoon.run"] = M.run_command },
     on_attach = function(client, bufnr)
       request_buffer_info(client, bufnr)

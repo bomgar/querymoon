@@ -2239,7 +2239,7 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
             (!execution.session_state(&local).auto_commit).then_some(())
         })
         .await;
-        lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'delete from t;' })").await;
+        lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'delete from t where true;' })").await;
         let runs_before = finished_runs(&events.lock().unwrap());
         editor.input("gg<C-CR>").unwrap();
         wait_for("the delete", async || {
@@ -2281,6 +2281,13 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
             &self,
             _: &querymoon_db::config::ConnectionId,
         ) -> Result<querymoon_db::split::Dialect, String> {
+            Err("no execution in this test".into())
+        }
+
+        fn write_check(
+            &self,
+            _: &querymoon_db::config::ConnectionId,
+        ) -> Result<querymoon_lsp::execute::WriteCheck, String> {
             Err("no execution in this test".into())
         }
 
@@ -2630,6 +2637,152 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
             assert!(std::time::Instant::now() < deadline, "never true: {code}");
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // One scenario; splitting it restarts Neovim per step.
+    async fn writes_without_where_are_confirmed_in_neovim() {
+        use querymoon_db::{config::ConnectionId, secrets::MemorySecrets, store::Store};
+
+        let home = tempfile::tempdir().unwrap();
+        let wd = home.path().join("work");
+        let connection = wd.join("connections/local");
+        std::fs::create_dir_all(connection.join("sql")).unwrap();
+        std::fs::write(
+            connection.join("connection.toml"),
+            "engine = \"sqlite\"\npath = \"x.db\"\n",
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(connection.join("x.db")).unwrap();
+        db.execute_batch("create table t (a integer); insert into t values (0), (0);")
+            .unwrap();
+        let sum = || -> i64 {
+            db.query_row("select sum(a) from t", [], |row| row.get(0))
+                .unwrap()
+        };
+        let reaches = async |expected: i64| {
+            for _ in 0..500 {
+                if sum() == expected {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            panic!("the sum is {}, not {expected}", sum());
+        };
+        let file = connection.join("sql/q.sql");
+        std::fs::write(&file, "select 1;\nupdate t set a = a + 1;\n").unwrap();
+
+        let connections = Arc::new(crate::connections::Connections::new(
+            Store::new(&wd),
+            home.path().to_path_buf(),
+            Arc::new(MemorySecrets::default()),
+            Arc::new(|_| None),
+        ));
+        let execution =
+            crate::execution::Execution::new(connections, Arc::new(|_| {}), 10, None).shared();
+        let runtime = crate::runtime_dir::RuntimeDir::create_in(home.path()).unwrap();
+        let documents = querymoon_lsp::Documents::new(&wd);
+        let context = querymoon_lsp::Context::new(documents, execution.clone());
+        let _socket = querymoon_lsp::socket::LspSocket::bind(&runtime.socket(), context).unwrap();
+        let editor = Arc::new(Editor::default());
+        let mut launch_input = input(&wd, home.path());
+        launch_input.plugin = Some(PluginSetup {
+            runtime: runtime.runtime(),
+            socket: runtime.socket(),
+            keymaps: crate::config::Keymaps::default().enabled(),
+            icon_fonts: Arc::new(crate::fonts::IconFonts::known(Vec::new())),
+        });
+        editor.configure(launch_input, Arc::new(|_| {}));
+        editor.start().await.unwrap();
+        editor.open_file(&file).await.unwrap();
+        let nvim = editor.nvim().await.unwrap();
+        wait_for_lua(
+            &nvim,
+            "return #vim.lsp.get_clients({ name = 'querymoon' }) > 0",
+        )
+        .await;
+        let shown = "return require('querymoon.confirm')._open() ~= nil";
+        let gone = "return require('querymoon.confirm')._open() == nil";
+        let run = "QuerymoonRunFile";
+
+        nvim.command(run).await.unwrap();
+        wait_for_lua(&nvim, shown).await;
+        let prompt = nvim
+            .exec_lua(
+                "local p = require('querymoon.confirm')._open() \
+                 local c = vim.api.nvim_win_get_config(p.win) \
+                 return { c.title[1][1], c.footer[1][1], \
+                   table.concat(vim.api.nvim_buf_get_lines(p.buf, 0, -1, false), '\\n'), \
+                   vim.api.nvim_get_current_win() == p.win }",
+                vec![],
+            )
+            .await
+            .unwrap();
+        let prompt = prompt.as_array().unwrap();
+        assert_eq!(prompt[0].as_str(), Some(" Run without WHERE on local? "));
+        assert_eq!(
+            prompt[1].as_str(),
+            Some(" <Space> remember  ·  y run  ·  q / <Esc> cancel ")
+        );
+        assert_eq!(
+            prompt[2].as_str(),
+            Some(
+                "\nWithout WHERE, every row can change:\n\n  line 2  update t set a = a + 1\n\n\
+                 [ ] Remember for this session\n"
+            )
+        );
+        assert_eq!(prompt[3].as_bool(), Some(true), "has focus");
+        // <CR> does nothing; everything that dismisses the prompt cancels.
+        nvim.input("<CR>").await.unwrap();
+        for keys in ["<Space>q", "<Esc>", ":q<CR>", "<C-w>c"] {
+            wait_for_lua(&nvim, shown).await;
+            nvim.input(keys).await.unwrap();
+            wait_for_lua(&nvim, gone).await;
+            nvim.command(run).await.unwrap();
+        }
+        // A newer prompt replaces one that is still open.
+        wait_for_lua(&nvim, shown).await;
+        nvim.exec_lua(
+            "first = require('querymoon.confirm')._open().win \
+             vim.cmd.wincmd('p') vim.cmd.QuerymoonRunFile()",
+            vec![],
+        )
+        .await
+        .unwrap();
+        wait_for_lua(
+            &nvim,
+            "local p = require('querymoon.confirm')._open() \
+             return p ~= nil and p.win ~= first and not vim.api.nvim_win_is_valid(first)",
+        )
+        .await;
+        assert_eq!(sum(), 0, "nothing ran so far");
+
+        // Confirmed and remembered: the next run does not ask.
+        nvim.input("<Space>").await.unwrap();
+        wait_for_lua(
+            &nvim,
+            "local p = require('querymoon.confirm')._open() return p.remember and \
+             vim.api.nvim_get_current_line() == '[x] Remember for this session'",
+        )
+        .await;
+        nvim.input("y").await.unwrap();
+        reaches(2).await;
+        wait_for_lua(&nvim, gone).await;
+        nvim.command(run).await.unwrap();
+        reaches(4).await;
+
+        // The session ended: asked again. The prompt closes with its server.
+        execution.connection_closed(&ConnectionId::new("local").unwrap());
+        nvim.command(run).await.unwrap();
+        wait_for_lua(&nvim, shown).await;
+        nvim.exec_lua(
+            "for _, c in ipairs(vim.lsp.get_clients({ name = 'querymoon' })) do c:stop(true) end",
+            vec![],
+        )
+        .await
+        .unwrap();
+        wait_for_lua(&nvim, gone).await;
+        assert_eq!(sum(), 4);
     }
 
     #[tokio::test]

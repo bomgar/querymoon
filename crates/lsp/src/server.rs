@@ -7,8 +7,8 @@ use crate::diagnostics::{DocumentDiagnostics, RunFailure, remap};
 use crate::documents::Documents;
 use crate::execute::{
     ABORT_EDITS_COMMAND, ANALYZE_COMMAND, APPLY_EDITS_COMMAND, CANCEL_COMMAND, COMMIT_COMMAND,
-    CheckUnavailable, DocumentArgs, EXPLAIN_COMMAND, EditsArgs, Executor, PlannedStatement,
-    ROLLBACK_COMMAND, RUN_COMMAND, RunArgs, RunMode, RunOutcome, RunRequest,
+    CheckUnavailable, Confirmed, DocumentArgs, EXPLAIN_COMMAND, EditsArgs, Executor,
+    PlannedStatement, ROLLBACK_COMMAND, RUN_COMMAND, RunArgs, RunMode, RunOutcome, RunRequest,
     TOGGLE_AUTO_COMMIT_COMMAND, TransactionAction, plan,
 };
 use crate::format::{self, Indent, Scope};
@@ -16,6 +16,9 @@ use crate::intelligence;
 use crate::position::Encoding;
 use crate::position::offset_of;
 use crate::run_state::{RunStateNotification, RunTracker};
+use crate::unfiltered::{self, ConfirmRun, ConfirmRunParams};
+use querymoon_db::config::{ConnectionId, UnfilteredWrites};
+use querymoon_db::split::Dialect;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -519,6 +522,15 @@ async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explai
             .await;
         return;
     }
+    // A plan command never changes data.
+    let confirmed = if explain.is_some() {
+        None
+    } else {
+        match confirm_writes(&shared, &connection, &document.text, &planned, dialect).await {
+            Ok(confirmed) => confirmed,
+            Err(NotConfirmed) => return,
+        }
+    };
     // A new run replaces the last run's failure.
     if let Some(entry) = shared.state().get_mut(&args.uri) {
         entry.run_failure = None;
@@ -536,6 +548,7 @@ async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explai
         connection: connection.clone(),
         originals: planned.iter().map(|p| p.original.clone()).collect(),
         statements: planned.iter().map(|p| p.sql.clone()).collect(),
+        confirmed,
     };
     let report = async {
         while let Some(index) = started.recv().await {
@@ -550,7 +563,25 @@ async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explai
     };
     let (outcome, ()) = tokio::join!(context.executor.run(request, sink), report);
     signs.finished(&outcome).await;
-    let summary = match outcome {
+    let summary = report_outcome(&shared, &args.uri, &document.text, &planned, outcome).await;
+    if let Some(progress) = progress {
+        progress.finish_with_message(summary).await;
+    }
+    if explain.is_none() {
+        shared.recheck_connection(&connection);
+    }
+}
+
+/// Shows how a run ended (a failure as a diagnostic, a rejection as a message);
+/// returns the last progress message.
+async fn report_outcome(
+    shared: &Shared,
+    uri: &str,
+    text: &str,
+    planned: &[PlannedStatement],
+    outcome: RunOutcome,
+) -> String {
+    match outcome {
         RunOutcome::Completed => "done".to_owned(),
         RunOutcome::Failed {
             index,
@@ -559,22 +590,72 @@ async fn run(shared: Shared, args: RunArgs, explain: Option<querymoon_db::explai
         } => {
             if let Some(statement) = planned.get(index) {
                 shared
-                    .record_failure(&args.uri, &document.text, statement, &message, position)
+                    .record_failure(uri, text, statement, &message, position)
                     .await;
             }
             format!("failed: {message}")
         }
         RunOutcome::Cancelled => "cancelled".to_owned(),
         RunOutcome::Rejected(message) => {
-            client.show_message(MessageType::ERROR, &message).await;
+            shared
+                .client
+                .show_message(MessageType::ERROR, &message)
+                .await;
             format!("not run: {message}")
         }
-    };
-    if let Some(progress) = progress {
-        progress.finish_with_message(summary).await;
     }
-    if explain.is_none() {
-        shared.recheck_connection(&connection);
+}
+
+/// A run stops before it starts.
+struct NotConfirmed;
+
+/// Before a run: writes without `WHERE` are refused or confirmed by the user,
+/// as the connection is set up (decision record 0056). No answer (no prompt, or
+/// the client went away) never runs them.
+async fn confirm_writes(
+    shared: &Shared,
+    connection: &ConnectionId,
+    text: &str,
+    planned: &[PlannedStatement],
+    dialect: Dialect,
+) -> std::result::Result<Option<Confirmed>, NotConfirmed> {
+    let found = unfiltered::find(text, planned, dialect);
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let client = &shared.client;
+    let check = match shared.context.executor.write_check(connection) {
+        Ok(check) => check,
+        Err(err) => {
+            client.show_message(MessageType::ERROR, err).await;
+            return Err(NotConfirmed);
+        }
+    };
+    match check.setting {
+        UnfilteredWrites::Allow => Ok(None),
+        UnfilteredWrites::Refuse => {
+            let message = unfiltered::refusal(&check.label, &found);
+            client.show_message(MessageType::ERROR, message).await;
+            Err(NotConfirmed)
+        }
+        UnfilteredWrites::Ask => {
+            let params = ConfirmRunParams {
+                connection: check.label,
+                statements: found,
+            };
+            match client.send_request::<ConfirmRun>(params).await {
+                Ok(answer) if answer.run => Ok(Some(Confirmed {
+                    target: check.target,
+                    remember: answer.remember,
+                })),
+                Ok(_) => Err(NotConfirmed),
+                Err(err) => {
+                    let message = format!("Not run, cannot ask for confirmation: {err}");
+                    client.show_message(MessageType::ERROR, message).await;
+                    Err(NotConfirmed)
+                }
+            }
+        }
     }
 }
 
