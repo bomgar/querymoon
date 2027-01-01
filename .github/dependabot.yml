@@ -3,15 +3,12 @@ version: 2
 # Monthly updates, grouped so each ecosystem opens few pull requests: minor and
 # patch updates together, majors together (so one breaking major does not hold
 # back the rest), security updates together.
-
-multi-ecosystem-groups:
-  # The Tauri crates and the @tauri-apps packages must agree on major.minor
-  # (`tauri build` fails on a mismatch), so they are bumped in one pull request.
-  tauri:
-    schedule:
-      interval: monthly
-    commit-message:
-      prefix: Deps
+#
+# The Tauri crates and the @tauri-apps packages get a group of their own in each
+# ecosystem, so a new Tauri minor arrives as two pull requests. `just
+# tauri-versions` fails on both until they are combined. A multi-ecosystem group
+# would make one pull request, but Dependabot then ignores the entry's `groups`
+# and updates nothing except Tauri.
 
 updates:
   # Actions are pinned to commit SHAs (with a `# vX.Y.Z` comment); Dependabot
@@ -35,10 +32,11 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    # commit-message is group-only for entries in a multi-ecosystem group.
-    multi-ecosystem-group: tauri
-    patterns: ["tauri*"]
+    commit-message:
+      prefix: Deps
     groups:
+      tauri:
+        patterns: ["tauri*"]
       rust:
         patterns: ["*"]
         exclude-patterns: ["tauri*"]
@@ -56,10 +54,11 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    # commit-message is group-only for entries in a multi-ecosystem group.
-    multi-ecosystem-group: tauri
-    patterns: ["@tauri-apps/*"]
+    commit-message:
+      prefix: Deps
     groups:
+      tauri:
+        patterns: ["@tauri-apps/*"]
       js:
         patterns: ["*"]
         exclude-patterns: ["@tauri-apps/*"]

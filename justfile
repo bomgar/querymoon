@@ -177,7 +177,7 @@ demo-db:
     echo "testdata/demo/demo.sqlite ($(du -h testdata/demo/demo.sqlite | cut -f1))"
 
 # Everything CI runs: versions, formatting, lints, license allowlist, tests with coverage gate
-check: version-check fmt-check lint notices coverage
+check: version-check tauri-versions fmt-check lint notices coverage
 
 # The version (from the Cargo workspace; the app bundle uses it too)
 version:
@@ -212,6 +212,23 @@ version-check tag="":
         exit 1
     fi
     echo "version $cargo"
+
+# Fail unless the tauri crate and @tauri-apps/api agree on major.minor
+# (`tauri build` requires it, but only runs for releases)
+tauri-versions:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    crate=$(sed -n '/^name = "tauri"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+    api=$(sed -n "s/^  '@tauri-apps\/api@\([^']*\)':\$/\1/p" pnpm-lock.yaml)
+    if ! [[ "$crate" =~ ^[0-9]+\.[0-9]+\.[^[:space:]]+$ && "$api" =~ ^[0-9]+\.[0-9]+\.[^[:space:]]+$ ]]; then
+        echo "expected one version each: tauri '$crate', @tauri-apps/api '$api'" >&2
+        exit 1
+    fi
+    if [ "$(cut -d. -f1,2 <<< "$crate")" != "$(cut -d. -f1,2 <<< "$api")" ]; then
+        echo "Tauri version mismatch: crate $crate, @tauri-apps/api $api; update both together" >&2
+        exit 1
+    fi
+    echo "tauri $crate, @tauri-apps/api $api"
 
 # Generate SQLite schemas for large tree benchmarks
 large-db:

@@ -30,8 +30,9 @@ builds the packages and keeps them as workflow artifacts, but publishes nothing.
 Actions in the workflows and in `.github/actions/setup` are pinned to commit SHAs
 with a `# vX.Y.Z` comment; Dependabot bumps them. It also updates the Rust and
 frontend dependencies (`.github/dependabot.yml`): monthly, in grouped pull
-requests (minor + patch, majors, security per ecosystem), with the Tauri crates
-and `@tauri-apps/*` packages bumped together in one.
+requests (Tauri, minor + patch, majors, security per ecosystem). The `tauri` crate
+and `@tauri-apps/api` must agree on major.minor, so for a new Tauri minor combine
+the Cargo and npm pull requests in one branch; `just check` fails until then.
 
 ## Third-party notices
 
