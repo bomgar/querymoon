@@ -495,71 +495,85 @@ pub fn unfiltered_writes(sql: &str, dialect: Dialect) -> Vec<usize> {
     let is_comment = |at: usize| dialect == Dialect::Mysql && sql[at..].starts_with("/*");
     let (comments, plain): (Vec<_>, Vec<_>) =
         tokens.iter().cloned().partition(|(_, at)| is_comment(*at));
-    let mut found = find_unfiltered(&plain, dialect);
+    let mut found = find_unfiltered(&plain, &[], dialect);
     // Whether the server runs the SQL in `/*!50000 ... */` depends on its
     // version, so a write counts both with and without it.
     if !comments.is_empty() {
-        let expanded: Vec<_> = tokens
-            .into_iter()
-            .flat_map(|token| {
-                if is_comment(token.1) {
-                    executable_comment(sql, token.1)
-                } else {
-                    vec![token]
-                }
-            })
-            .collect();
-        found.extend(find_unfiltered(&expanded, dialect));
+        let mut optional = Vec::new();
+        let mut expanded = Vec::new();
+        for (token, at) in tokens {
+            if is_comment(at) {
+                let inner = executable_comment(sql, at);
+                expanded.extend(
+                    located(&sql[inner.clone()], dialect)
+                        .into_iter()
+                        .map(|(token, i)| (token, inner.start + i)),
+                );
+                optional.push(inner);
+            } else {
+                expanded.push((token, at));
+            }
+        }
+        found.extend(find_unfiltered(&expanded, &optional, dialect));
     }
     found.sort_unstable();
     found.dedup();
     found
 }
 
-/// The tokens in the MySQL or MariaDB comment at `at` that the server may run;
-/// none for an optimizer hint. A `WHERE` in it may be skipped: it is no word.
-fn executable_comment(sql: &str, at: usize) -> Vec<(Sig, usize)> {
+/// Whether a word is digits (`1_000`).
+fn is_number(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_digit())
+        && word.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+}
+
+/// The SQL in the MySQL or MariaDB comment at `at` that the server may run;
+/// empty for an optimizer hint.
+fn executable_comment(sql: &str, at: usize) -> Range<usize> {
     let text = &sql[at..];
     let Some(inner) = ["/*!", "/*M!", "/*m!"]
         .iter()
         .find_map(|start| text.strip_prefix(start))
     else {
-        return Vec::new();
+        return at..at;
     };
     let inner = inner.trim_start_matches(|c: char| c.is_ascii_digit());
     let start = sql.len() - inner.len();
-    let inner = inner.find("*/").map_or(inner, |end| &inner[..end]);
-    located(inner, Dialect::Mysql)
-        .into_iter()
-        .map(|(token, i)| match token {
-            Sig::Word(w) if w == "WHERE" => (Sig::Other, start + i),
-            token => (token, start + i),
+    start..start + inner.find("*/").unwrap_or(inner.len())
+}
+
+/// Parenthesis depth of each token; parentheses have the depth around them.
+fn depths(tokens: &[(Sig, usize)]) -> Vec<usize> {
+    let mut depth = 0_usize;
+    tokens
+        .iter()
+        .map(|(token, _)| {
+            if *token == Sig::Punct(b')') {
+                depth = depth.saturating_sub(1);
+            }
+            let here = depth;
+            if *token == Sig::Punct(b'(') {
+                depth += 1;
+            }
+            here
         })
         .collect()
 }
 
-/// [`unfiltered_writes`] in the tokens of a statement.
-fn find_unfiltered(tokens: &[(Sig, usize)], dialect: Dialect) -> Vec<usize> {
+/// [`unfiltered_writes`] in the tokens of a statement. The server may skip the
+/// SQL in the ranges `optional`: a `WHERE` there only counts for a write in the
+/// same range.
+fn find_unfiltered(
+    tokens: &[(Sig, usize)],
+    optional: &[Range<usize>],
+    dialect: Dialect,
+) -> Vec<usize> {
     let word = |i: usize| match tokens.get(i) {
         Some((Sig::Word(w), _)) => w.as_str(),
         _ => "",
     };
     let is_punct = |i: usize, b: u8| matches!(tokens.get(i), Some((Sig::Punct(p), _)) if *p == b);
-    // Parenthesis depth of each token; parentheses have the depth around them.
-    let mut depth = 0_usize;
-    let depths: Vec<usize> = (0..tokens.len())
-        .map(|i| {
-            if is_punct(i, b')') {
-                depth = depth.saturating_sub(1);
-            }
-            let here = depth;
-            if is_punct(i, b'(') {
-                depth += 1;
-            }
-            here
-        })
-        .collect();
-    let depths = &depths;
+    let depths = &depths(tokens);
     // The tokens from `from` to the end of the parenthesis around it.
     let scope = |from: usize| {
         (from..tokens.len())
@@ -594,7 +608,15 @@ fn find_unfiltered(tokens: &[(Sig, usize)], dialect: Dialect) -> Vec<usize> {
     }
     if matches!(word(start), "EXPLAIN" | "DESCRIBE" | "DESC" | "ANALYZE") {
         let with = scope(start).find(|&i| word(i) == "WITH");
-        let Some(body) = with.into_iter().chain(verb(start)).min() else {
+        // A query in parentheses, not EXPLAIN's options.
+        let parenthesised = scope(start).find(|&i| {
+            is_punct(i, b'(') && (is_punct(i + 1, b'(') || matches!(word(i + 1), "WITH" | "SELECT"))
+        });
+        let Some(body) = [with, verb(start), parenthesised]
+            .into_iter()
+            .flatten()
+            .min()
+        else {
             return Vec::new();
         };
         let executes = dialect != Dialect::Sqlite
@@ -608,16 +630,33 @@ fn find_unfiltered(tokens: &[(Sig, usize)], dialect: Dialect) -> Vec<usize> {
         start = body;
     }
     // The statement, and the bodies of its CTEs (`AS (`, `AS MATERIALIZED (`) or
-    // `COPY (`, each of which may have CTEs of its own.
+    // `COPY (`, each of which may have CTEs of its own. Other definitions than
+    // `CREATE TABLE ... AS` only store theirs.
+    let stores = match word(start) {
+        "CREATE" => !(1..=4).any(|i| word(start + i) == "TABLE"),
+        "PREPARE" => true,
+        _ => false,
+    };
     let bodies = (start + 2..tokens.len()).filter(|&i| {
-        matches!(word(start), "WITH" | "COPY")
-            && is_punct(i - 1, b'(')
-            && matches!(word(i - 2), "AS" | "MATERIALIZED" | "COPY")
+        !stores && is_punct(i - 1, b'(') && matches!(word(i - 2), "AS" | "MATERIALIZED" | "COPY")
     });
-    // `:where`, `@where`, `$where`, `t.where` and `AS where` are names.
+    // `:where`, `@where`, `$where` and `t.where` (but not `1. where`).
+    let is_name = |i: usize| {
+        i > 0
+            && (b":@$".iter().any(|&b| is_punct(i - 1, b))
+                || is_punct(i - 1, b'.') && !(i > 1 && is_number(word(i - 2))))
+    };
     let is_where = |i: usize| {
         word(i) == "WHERE"
-            && !(i > 0 && (word(i - 1) == "AS" || b":@$.".iter().any(|&b| is_punct(i - 1, b))))
+            && !is_name(i)
+            // `a AS where`, where `AS` is no name itself (`@as`).
+            && !(i > 0 && word(i - 1) == "AS" && !is_name(i - 1))
+    };
+    let counts = |i: usize, write: usize| {
+        optional
+            .iter()
+            .find(|range| range.contains(&tokens[i].1))
+            .is_none_or(|range| range.contains(&tokens[write].1))
     };
     std::iter::once(start)
         .chain(bodies)
@@ -626,7 +665,7 @@ fn find_unfiltered(tokens: &[(Sig, usize)], dialect: Dialect) -> Vec<usize> {
             "WITH" => verb(body).filter(|&i| matches!(word(i), "UPDATE" | "DELETE")),
             _ => None,
         })
-        .filter(|&write| !scope(write).any(is_where))
+        .filter(|&write| !scope(write).any(|i| is_where(i) && counts(i, write)))
         .map(|write| tokens[write].1)
         .collect()
 }
@@ -1184,6 +1223,52 @@ mod tests {
                 "delete from t returning a as where",
                 &["delete"],
             ),
+            (&all, "update t set a = 1. where id = 1", &[]),
+            (&all, "update t set a = t1.where", &["update"]),
+            (&all, "update t set a = @as where id = 1", &[]),
+            (&all, "update t set a = t.as where id = 1", &[]),
+            // Queries in parentheses, and CREATE TABLE AS.
+            (
+                &[Postgres],
+                "(with d as (delete from t returning *) select * from d)",
+                &["delete from t"],
+            ),
+            (
+                &[Postgres],
+                "explain analyze (with d as (delete from t returning *) select * from d)",
+                &["delete from t"],
+            ),
+            (
+                &[Postgres],
+                "explain (analyze) ((with d as (delete from t) select 1))",
+                &["delete from t"],
+            ),
+            (
+                &[Postgres],
+                "explain (verbose) (with d as (delete from t) select 1)",
+                &[],
+            ),
+            (
+                &[Postgres],
+                "create temp table c as with d as (delete from t returning *) select * from d",
+                &["delete from t"],
+            ),
+            (
+                &[Postgres],
+                "create table c as with d as (delete from t where a = 1 returning *) select 1",
+                &[],
+            ),
+            (
+                &[Postgres],
+                "create function f() returns int begin atomic \
+                 with d as (delete from t returning 1) select 1; end",
+                &[],
+            ),
+            (
+                &[Postgres],
+                "prepare p as with d as (delete from t) select 1",
+                &[],
+            ),
             // What servers skip before a statement.
             (&[Sqlite], "\u{feff}delete from t", &["delete"]),
             (&[Postgres, Mysql], "\u{b}delete from t", &["delete"]),
@@ -1199,6 +1284,12 @@ mod tests {
                 &["delete"],
             ),
             (&[Mysql], "delete /*! quick */ from t where a = 1", &[]),
+            (&[Mysql], "/*!50000 delete from t where a = 1 */", &[]),
+            (
+                &[Mysql],
+                "/*!50000 delete from t */ /*!99999 where a = 1 */",
+                &["delete"],
+            ),
             (&all, "explain", &[]),
             // Other uses of the words.
             (&all, "select * from t for update", &[]),

@@ -21,10 +21,12 @@ a stray `;`. With auto-commit on (the default, ADR 0027) it cannot be undone (#2
   `UPDATE` or `DELETE` has no `WHERE` at its own parenthesis level. Data-modifying
   CTEs, `COPY (DELETE …)`, MariaDB's `SET STATEMENT … FOR DELETE …` and
   `EXPLAIN ANALYZE` of a write (it executes) count.
-  A `WHERE` inside a MySQL version comment (`/*!50000 … */`) does not count, since
-  the server may skip it. Any other `WHERE` is enough, so `WHERE true` states the intent in the SQL. `LIMIT` or
+  A `WHERE` inside a MySQL version comment (`/*!50000 … */`) only counts for a
+  write in the same comment, since the server may skip it. Any other `WHERE` is
+  enough, so `WHERE true` states the intent in the SQL. `LIMIT` or
   a join condition alone still asks. Not seen: writes inside functions,
-  procedures, anonymous blocks and dynamic SQL. This guards against accidents and
+  procedures, anonymous blocks, prepared statements and dynamic SQL, and mixes of
+  version comments of which the server runs only some. This guards against accidents and
   is no security boundary. Rejected: `TRUNCATE` and `DROP`, which are explicit.
 - **The prompt is a floating window in Neovim**, where the SQL is (as in ADR 0032).
   The server sends the request `querymoon/confirmRun` (connection, statements,
