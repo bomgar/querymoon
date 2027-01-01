@@ -100,6 +100,9 @@ function M.show(params, client_id, finish)
     title_pos = "center",
     footer = footer,
     footer_pos = "center",
+    -- No BufEnter: the app keeps showing the connection and results of the file
+    -- the question is about.
+    noautocmd = true,
   })
   for option, value in pairs({
     wrap = true,

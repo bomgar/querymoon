@@ -2732,6 +2732,11 @@ return vim.bo.readonly and not vim.bo.modifiable and vim.bo.filetype == 'log'
             )
         );
         assert_eq!(prompt[3].as_bool(), Some(true), "has focus");
+        assert_eq!(
+            editor.active_buffer().path.as_deref(),
+            Some(file.as_path()),
+            "the app still shows the file and its connection"
+        );
         // <CR> does nothing; everything that dismisses the prompt cancels.
         nvim.input("<CR>").await.unwrap();
         for keys in ["<Space>q", "<Esc>", ":q<CR>", "<C-w>c"] {
