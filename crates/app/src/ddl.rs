@@ -162,6 +162,7 @@ mod tests {
         let id = ConnectionId::new("local").unwrap();
         let config = ConnectionConfig {
             name: None,
+            unfiltered_writes: querymoon_db::config::UnfilteredWrites::default(),
             engine: Engine::Sqlite(SqliteConfig {
                 path: "db.sqlite".into(),
             }),

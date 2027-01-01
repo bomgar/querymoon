@@ -329,6 +329,18 @@ export function ConnectionDialog({
               </div>
             </Field>
           )}
+          <Field label="UPDATE or DELETE without WHERE">
+            <FormSelect
+              value={form.unfilteredWrites}
+              onChange={(e) =>
+                update({ unfilteredWrites: e.target.value as ConnectionForm["unfilteredWrites"] })
+              }
+            >
+              <option value="ask">Ask before running</option>
+              <option value="allow">Run without asking</option>
+              <option value="refuse">Refuse</option>
+            </FormSelect>
+          </Field>
         </fieldset>
         <p className="form-hint">Saved to connections/{form.id || "<id>"}/connection.toml</p>
         {test.state !== "idle" && (

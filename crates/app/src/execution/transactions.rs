@@ -364,6 +364,7 @@ mod tests {
     async fn run_outcome(f: &Fixture, sql: &str) -> RunOutcome {
         let (progress, _) = tokio::sync::mpsc::unbounded_channel();
         let request = RunRequest {
+            confirmed: None,
             originals: vec![],
             explain: None,
             uri: "file:///w/e.sql".into(),
@@ -522,6 +523,7 @@ mod tests {
         );
         let (progress, _) = tokio::sync::mpsc::unbounded_channel();
         let both = RunRequest {
+            confirmed: None,
             originals: vec![],
             explain: None,
             uri: "file:///w/e.sql".into(),

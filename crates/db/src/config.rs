@@ -204,6 +204,32 @@ impl Engine {
     }
 }
 
+/// What happens with an `UPDATE` or `DELETE` without `WHERE` (ADR 0056).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum UnfilteredWrites {
+    /// Ask before running it.
+    #[default]
+    Ask,
+    /// Run it like any other statement.
+    Allow,
+    /// Do not run it.
+    Refuse,
+}
+
+impl UnfilteredWrites {
+    /// The value in `connection.toml`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Allow => "allow",
+            Self::Refuse => "refuse",
+        }
+    }
+}
+
 /// A validated `connection.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -211,6 +237,8 @@ impl Engine {
 pub struct ConnectionConfig {
     /// Display name; the id is shown when absent.
     pub name: Option<String>,
+    /// `UPDATE` and `DELETE` without `WHERE`.
+    pub unfiltered_writes: UnfilteredWrites,
     pub engine: Engine,
 }
 
@@ -241,6 +269,7 @@ struct RawPostgres {
     #[allow(dead_code)] // Checked before; present so the key is allowed.
     engine: String,
     name: Option<String>,
+    unfiltered_writes: Option<UnfilteredWrites>,
     host: Option<String>,
     port: Option<u16>,
     database: Option<String>,
@@ -256,6 +285,7 @@ struct RawMysql {
     #[allow(dead_code)] // Checked before; present so the key is allowed.
     engine: String,
     name: Option<String>,
+    unfiltered_writes: Option<UnfilteredWrites>,
     host: Option<String>,
     port: Option<u16>,
     database: Option<String>,
@@ -270,6 +300,7 @@ struct RawSqlite {
     #[allow(dead_code)] // Checked before; present so the key is allowed.
     engine: String,
     name: Option<String>,
+    unfiltered_writes: Option<UnfilteredWrites>,
     path: Option<String>,
 }
 
@@ -341,6 +372,7 @@ pub fn parse(text: &str) -> Result<ConnectionConfig, String> {
             let user = non_empty(raw.user).ok_or("`user` is required for postgres")?;
             Ok(ConnectionConfig {
                 name: non_empty(raw.name),
+                unfiltered_writes: raw.unfiltered_writes.unwrap_or_default(),
                 engine: Engine::Postgres(PostgresConfig {
                     host: non_empty(raw.host).unwrap_or_else(|| "localhost".into()),
                     port: raw.port.unwrap_or(DEFAULT_PORT),
@@ -356,6 +388,7 @@ pub fn parse(text: &str) -> Result<ConnectionConfig, String> {
             let raw: RawMysql = toml::from_str(text).map_err(|e| describe_toml_error(text, &e))?;
             Ok(ConnectionConfig {
                 name: non_empty(raw.name),
+                unfiltered_writes: raw.unfiltered_writes.unwrap_or_default(),
                 engine: Engine::Mysql(MysqlConfig {
                     host: non_empty(raw.host).unwrap_or_else(|| "localhost".into()),
                     port: raw.port.unwrap_or(DEFAULT_MYSQL_PORT),
@@ -370,6 +403,7 @@ pub fn parse(text: &str) -> Result<ConnectionConfig, String> {
             let raw: RawSqlite = toml::from_str(text).map_err(|e| describe_toml_error(text, &e))?;
             Ok(ConnectionConfig {
                 name: non_empty(raw.name),
+                unfiltered_writes: raw.unfiltered_writes.unwrap_or_default(),
                 engine: Engine::Sqlite(SqliteConfig {
                     path: non_empty(raw.path).ok_or("`path` is required for sqlite")?,
                 }),
@@ -391,6 +425,7 @@ const SERVER_KEYS: [&str; 7] = [
     "password",
     "default_schema",
 ];
+const UNFILTERED_WRITES_KEY: &str = "unfiltered_writes";
 const SQLITE_KEYS: [&str; 1] = ["path"];
 
 fn password_item(source: &PasswordSource) -> Item {
@@ -421,6 +456,12 @@ pub fn update_document(doc: &mut DocumentMut, config: &ConnectionConfig) {
         }
     }
     doc["engine"] = value(config.engine.name());
+    // The default is only written over another value.
+    if config.unfiltered_writes != UnfilteredWrites::default()
+        || doc.contains_key(UNFILTERED_WRITES_KEY)
+    {
+        doc[UNFILTERED_WRITES_KEY] = value(config.unfiltered_writes.as_str());
+    }
     match &config.engine {
         Engine::Postgres(pg) => {
             for key in SQLITE_KEYS {
@@ -516,6 +557,33 @@ mod tests {
             let engine = parse(text).unwrap().engine;
             let json = serde_json::to_value(&engine).unwrap();
             assert_eq!(json["engine"], engine.name(), "{text}");
+        }
+    }
+
+    #[test]
+    fn unfiltered_writes_are_read_and_written_for_every_engine() {
+        for text in [
+            "engine = \"postgres\"\nuser = \"me\"\n",
+            "engine = \"mysql\"\nuser = \"me\"\n",
+            "engine = \"sqlite\"\npath = \"db.sqlite\"\n",
+        ] {
+            let mut config = parse(text).unwrap();
+            assert_eq!(config.unfiltered_writes, UnfilteredWrites::Ask);
+            assert!(!to_toml(&config).contains("unfiltered_writes"), "{text}");
+            for setting in [UnfilteredWrites::Allow, UnfilteredWrites::Refuse] {
+                config.unfiltered_writes = setting;
+                let saved = update_toml(text, &config);
+                assert_eq!(parse(&saved).unwrap(), config, "{saved}");
+            }
+            // Back to the default.
+            let refuse = format!("{text}unfiltered_writes = \"refuse\"\n");
+            config.unfiltered_writes = UnfilteredWrites::Ask;
+            let saved = update_toml(&refuse, &config);
+            assert!(saved.contains("unfiltered_writes = \"ask\""), "{saved}");
+
+            let err = parse(&format!("{text}unfiltered_writes = \"never\"\n")).unwrap_err();
+            assert!(err.contains("line 3"), "{err}");
+            assert!(err.contains("`ask`, `allow`"), "{err}");
         }
     }
 
@@ -823,6 +891,7 @@ password = {{ {fields} }}"#
             "# my prod database\nname = \"Old\" # trailing\nengine = \"sqlite\"\npath = \"a.db\"\n";
         let config = ConnectionConfig {
             name: Some("New".into()),
+            unfiltered_writes: UnfilteredWrites::default(),
             engine: Engine::Postgres(PostgresConfig {
                 host: "h".into(),
                 port: 5432,

@@ -4,6 +4,7 @@
 
 mod edits;
 mod transactions;
+mod unfiltered;
 
 pub use edits::{EditPreview, NOTHING_PENDING};
 
@@ -13,7 +14,7 @@ pub use transactions::{
 
 use crate::connections::Connections;
 use crate::history::History;
-use querymoon_db::config::{ConnectionId, Engine};
+use querymoon_db::config::{ConnectionId, Engine, UnfilteredWrites};
 use querymoon_db::driver::catalog::Catalog;
 use querymoon_db::driver::{
     Canceller, CellValues, ExecError, LOST_TRANSACTION, Outcome, Page, ResultColumn, Session,
@@ -22,7 +23,7 @@ use querymoon_db::explain;
 use querymoon_db::split::Dialect;
 use querymoon_lsp::execute::{
     BoxFuture, CheckUnavailable, Executor, Problem, ProgressSink, RunOutcome, RunRequest,
-    TransactionAction,
+    TransactionAction, WriteCheck,
 };
 use querymoon_lsp::execute::{HistoryAction, HistoryEntry};
 use serde::Serialize;
@@ -252,6 +253,19 @@ pub trait Sessions: Send + Sync + 'static {
     ///
     /// The connection does not exist or its config is invalid.
     fn dialect(&self, id: &ConnectionId) -> Result<Dialect, String>;
+    /// What to do with writes without `WHERE`.
+    ///
+    /// # Errors
+    ///
+    /// The connection does not exist or its config is invalid.
+    fn unfiltered_writes(&self, _id: &ConnectionId) -> Result<UnfilteredWrites, String> {
+        Ok(UnfilteredWrites::default())
+    }
+    /// Everything that decides what the connection points at, as text to
+    /// compare (its config and the active database).
+    fn target(&self, id: &ConnectionId) -> String {
+        id.to_string()
+    }
     /// The connection's name for users (its id when it has none).
     fn label(&self, id: &ConnectionId) -> String {
         id.to_string()
@@ -297,6 +311,18 @@ impl Sessions for Connections {
             Engine::Mysql(_) => Dialect::Mysql,
             Engine::Sqlite(_) => Dialect::Sqlite,
         })
+    }
+
+    fn unfiltered_writes(&self, id: &ConnectionId) -> Result<UnfilteredWrites, String> {
+        self.store()
+            .load(id)
+            .map(|config| config.unfiltered_writes)
+            .map_err(|e| format!("connection {id}: {e}"))
+    }
+
+    fn target(&self, id: &ConnectionId) -> String {
+        let config = self.store().load(id).ok();
+        format!("{config:?} {:?}", self.active_database(id))
     }
 
     fn label(&self, id: &ConnectionId) -> String {
@@ -425,6 +451,7 @@ pub struct Execution {
     held: Mutex<HashMap<u64, HeldRun>>,
     /// Auto-commit and transaction state per connection (see the `transactions` module).
     transactions: Mutex<HashMap<ConnectionId, transactions::Flags>>,
+    unfiltered: unfiltered::Confirmations,
     session_events: SessionSink,
     /// Edits shown in Neovim, waiting to be applied or aborted (one at a time).
     pending_edits: Mutex<Option<edits::PendingEdits>>,
@@ -551,6 +578,7 @@ impl Execution {
             reveal: Arc::new(|_| {}),
             held: Mutex::default(),
             transactions: Mutex::default(),
+            unfiltered: unfiltered::Confirmations::default(),
             session_events: Arc::new(|_| {}),
             pending_edits: Mutex::default(),
             me: std::sync::Weak::new(),
@@ -902,6 +930,7 @@ impl Execution {
     /// retry at once). Registered with [`Connections::on_closed`].
     pub fn connection_closed(&self, connection: &ConnectionId) {
         self.forget_session(connection);
+        self.unfiltered.session_ended(connection);
         self.refresh_catalog(connection);
         lock(&self.check_failures).remove(connection);
         self.close_open_result(
@@ -1256,6 +1285,9 @@ impl Execution {
             Ok(session) => session,
             Err(err) => return reject(format!("Cannot connect to {connection_id}: {err}")),
         };
+        if let Err(err) = self.accept_confirmation(&request) {
+            return reject(err);
+        }
         // Open the execution connection first, so cancelling can reach it at once.
         let prepared = session.prepare_execution().await;
         guard.arm(&session);
@@ -1387,6 +1419,10 @@ impl Executor for Execution {
 
     fn dialect(&self, connection: &ConnectionId) -> Result<Dialect, String> {
         self.sessions.dialect(connection)
+    }
+
+    fn write_check(&self, connection: &ConnectionId) -> Result<WriteCheck, String> {
+        self.check_writes(connection)
     }
 
     fn supports_analyze<'a>(&'a self, connection: &'a ConnectionId) -> BoxFuture<'a, bool> {
@@ -1628,6 +1664,7 @@ mod tests {
 
     fn request(connection: &str, statements: &[&str]) -> RunRequest {
         RunRequest {
+            confirmed: None,
             originals: vec![],
             explain: None,
             uri: "file:///w/q.sql".into(),

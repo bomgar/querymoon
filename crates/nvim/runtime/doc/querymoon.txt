@@ -221,6 +221,13 @@ SQLite                                                     *querymoon-sqlite*
 Both keys are required. A relative path starts in the connection directory.
 An absolute path or ~/… works too. The file must already exist.
 
+Any engine                                     *querymoon-unfiltered_writes*
+>toml
+    unfiltered_writes = "ask"
+<
+What to do with UPDATE and DELETE without WHERE: "ask" (default), "allow" or
+"refuse". See |querymoon-confirm|.
+
 Passwords                                             *querymoon-credentials*
 
 For either server engine, choose a password source. Never put the actual
@@ -671,6 +678,25 @@ One run at a time per connection. Watch the Results toolbar or display
 vim.lsp.status() in your statusline. Use Cancel or |:QuerymoonCancel| to
 stop the run. A failure or cancellation skips remaining statements.
 Previously committed changes remain. See |querymoon-transactions|.
+
+Updates and deletes without WHERE                          *querymoon-confirm*
+
+An UPDATE or DELETE without WHERE asks before the run starts. The window lists
+the statements with their lines and names the connection.
+
+    y             Run everything that was requested.
+    <Space>       Toggle "Remember for this session".
+    q or <Esc>    Cancel. None of the statements run.
+
+Closing the window also cancels. Enter does not confirm. When remembered, the
+connection stops asking until you disconnect, switch its database, change its
+settings or quit.
+
+Any WHERE of the statement itself is enough, so write WHERE true to change
+every row on purpose. One inside a subquery does not count. LIMIT or a join
+condition alone still asks. Set |querymoon-unfiltered_writes| to always allow
+or refuse. Writes inside functions, procedures or dynamic SQL are not seen.
+TRUNCATE and DROP are not checked.
 
 Run signs                                                    *querymoon-signs*
 

@@ -334,6 +334,18 @@ It parses PostgreSQL JSON, MySQL JSON or TREE, MariaDB JSON and SQLite
 node/parent rows. A plan variant of `StatementResult` delivers the raw response
 and tree to `PlanView` through the buffer's normal event stream (ADR 0044).
 
+## Writes without WHERE
+
+Before a run the language server looks for `UPDATE` and `DELETE` without `WHERE`
+in the planned statements (`unfiltered.rs`, `split::unfiltered_writes`) and asks
+the executor how the connection treats them (`write_check`: `unfiltered_writes`
+in `connection.toml`, or "Remember for this session"). To ask, it sends the
+client the `querymoon/confirmRun` request; `confirm.lua` shows the prompt and
+answers. The run then carries the confirmation with a fingerprint of the
+connection (config, active database, sessions ended so far). The execution
+rejects it if that changed meanwhile, and keeps a remembered answer only for
+that fingerprint (`execution/unfiltered.rs`, ADR 0056).
+
 ## Transactions
 
 Per connection session (ADR 0027). The execution keeps auto-commit and the last

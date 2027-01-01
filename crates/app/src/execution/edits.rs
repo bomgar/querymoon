@@ -578,6 +578,7 @@ pub(super) mod tests {
             .execution
             .run(
                 RunRequest {
+                    confirmed: None,
                     originals: vec![],
                     explain: None,
                     uri: "file:///w/e.sql".into(),

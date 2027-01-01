@@ -4,6 +4,7 @@ import type {
   PasswordChange,
   PasswordSource,
   SslMode,
+  UnfilteredWrites,
 } from "../backend";
 import { formatCommand, parseCommand } from "./command";
 
@@ -52,6 +53,8 @@ export type ConnectionForm = {
   password: string;
   clearStoredPassword: boolean;
   path: string;
+  /** UPDATE and DELETE without WHERE. */
+  unfilteredWrites: UnfilteredWrites;
 };
 
 export type FormErrors = Partial<Record<keyof ConnectionForm, string>>;
@@ -72,11 +75,17 @@ export function emptyForm(): ConnectionForm {
     password: "",
     clearStoredPassword: false,
     path: "",
+    unfilteredWrites: "ask",
   };
 }
 
 export function formFromDetails(details: ConnectionDetails): ConnectionForm {
-  const form = { ...emptyForm(), id: details.id, name: details.config.name ?? "" };
+  const form = {
+    ...emptyForm(),
+    id: details.id,
+    name: details.config.name ?? "",
+    unfilteredWrites: details.config.unfilteredWrites,
+  };
   const engine = details.config.engine;
   if (engine.engine === "sqlite") {
     return { ...form, engine: "sqlite", path: engine.path };
@@ -163,9 +172,12 @@ function passwordSource(form: ConnectionForm): PasswordSource {
 
 /** The config to save or test. Assumes `validate(form)` passed. */
 export function toConfig(form: ConnectionForm): ConnectionConfig {
-  const name = form.name.trim() || null;
+  const common = {
+    name: form.name.trim() || null,
+    unfilteredWrites: form.unfilteredWrites,
+  };
   if (form.engine === "sqlite") {
-    return { name, engine: { engine: "sqlite", path: form.path.trim() } };
+    return { ...common, engine: { engine: "sqlite", path: form.path.trim() } };
   }
   const user = form.user.trim();
   const server = {
@@ -177,10 +189,13 @@ export function toConfig(form: ConnectionForm): ConnectionConfig {
   } as const;
   if (form.engine === "mysql") {
     // The default database is optional.
-    return { name, engine: { engine: "mysql", ...server, database: form.database.trim() || null } };
+    return {
+      ...common,
+      engine: { engine: "mysql", ...server, database: form.database.trim() || null },
+    };
   }
   return {
-    name,
+    ...common,
     engine: { engine: "postgres", ...server, database: form.database.trim() || user },
   };
 }

@@ -14,6 +14,10 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../runtime/lua/querymoon/init.lua"),
     ),
     (
+        "lua/querymoon/confirm.lua",
+        include_str!("../runtime/lua/querymoon/confirm.lua"),
+    ),
+    (
         "lua/querymoon/save.lua",
         include_str!("../runtime/lua/querymoon/save.lua"),
     ),

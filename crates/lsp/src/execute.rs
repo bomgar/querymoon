@@ -2,7 +2,7 @@
 //! that executes it, and turning failures into diagnostics.
 
 use crate::position::{Encoding, offset_of, position_of};
-use querymoon_db::config::ConnectionId;
+use querymoon_db::config::{ConnectionId, UnfilteredWrites};
 pub use querymoon_db::driver::{Problem, Severity};
 use querymoon_db::split::{Dialect, split, statement_at};
 use serde::{Deserialize, Serialize};
@@ -229,6 +229,30 @@ pub struct RunRequest {
     pub connection: ConnectionId,
     pub statements: Vec<String>,
     pub originals: Vec<String>,
+    /// Set when the user confirmed writes without `WHERE`.
+    pub confirmed: Option<Confirmed>,
+}
+
+/// How a connection treats an `UPDATE` or `DELETE` without `WHERE` now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteCheck {
+    /// Its setting; `Allow` also when the user said so for this session.
+    pub setting: UnfilteredWrites,
+    /// The connection's name for users.
+    pub label: String,
+    /// Identifies what the connection points at (see [`Confirmed::target`]).
+    pub target: u64,
+}
+
+/// The user's confirmation of a run with writes without `WHERE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Confirmed {
+    /// [`WriteCheck::target`] when the user was asked. The run is rejected if
+    /// the connection has changed since (session ended, other database or
+    /// config): the user confirmed it for what was shown.
+    pub target: u64,
+    /// Do not ask again until the session ends.
+    pub remember: bool,
 }
 
 /// How a run ended.
@@ -292,6 +316,13 @@ pub trait Executor: Send + Sync + 'static {
     ///
     /// The connection does not exist or its config is invalid.
     fn dialect(&self, connection: &ConnectionId) -> Result<Dialect, String>;
+
+    /// How a connection treats writes without `WHERE` (does not connect).
+    ///
+    /// # Errors
+    ///
+    /// The connection does not exist or its config is invalid.
+    fn write_check(&self, connection: &ConnectionId) -> Result<WriteCheck, String>;
 
     fn supports_analyze<'a>(&'a self, connection: &'a ConnectionId) -> BoxFuture<'a, bool> {
         Box::pin(async move { matches!(self.dialect(connection), Ok(Dialect::Postgres)) })
